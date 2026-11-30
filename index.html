@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.36 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.37 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -387,7 +387,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
             <svg class="ic" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 4 1.5 5.5 1.5 5.5H4.5S6 12 6 8Z"/><path d="M10 18a2 2 0 0 0 4 0"/></svg>
           </button>
         </div>
-        <div class="hdr-greet" id="home-greet">Halo, Admin</div>
+        <div class="hdr-greet" id="home-greet">Halo</div>
         <div class="hdr-greet-sub">Warehouse Stock Taking System</div>
       </header>
 
@@ -568,9 +568,14 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
           <input type="text" id="config-username" class="settings-input" placeholder="Nama Anda" value="">
         </div>
         <div class="settings-field">
-          <label class="settings-label">Toleransi Selisih STO (%)</label>
-          <input type="number" id="config-tolerance" class="settings-input" placeholder="2" min="0" max="100" step="0.1" value="2">
-          <span class="settings-hint">Standar cycle counting manufaktur: selisih di bawah toleransi ini dianggap wajar (rounding/measurement error). Di atasnya wajib hitung ulang (recount) sebelum sesi ditutup. Default 2%.</span>
+          <label class="settings-label" for="config-tolerance">Toleransi Selisih STO (%)</label>
+          <input type="number" id="config-tolerance" class="settings-input" placeholder="2" min="0.1" max="100" step="0.1" value="2" inputmode="decimal">
+          <div id="tolerance-err"></div>
+          <span class="settings-hint">Standar cycle counting manufaktur: selisih di bawah toleransi ini dianggap wajar (rounding/measurement error). Di atasnya wajib hitung ulang (recount) sebelum sesi ditutup. Isi 0,1–100. Default 2%.</span>
+        </div>
+        <div class="settings-field">
+          <label class="settings-label" for="config-blind" style="display:flex;align-items:center;gap:10px;min-height:44px"><input type="checkbox" id="config-blind" style="width:22px;height:22px"> Mode hitung buta</label>
+          <span class="settings-hint">Sembunyikan Qty Sistem di kartu saat menghitung supaya hasil hitung tidak bias. Status dan selisih tetap tampil setelah stok fisik diisi.</span>
         </div>
         <button class="btn btn-primary btn-sm" onclick="saveGeneralSettings()">
           <svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5Z"/><path d="M8 4v5h7V4"/><path d="M8 14h8v6H8Z"/></svg>Simpan Pengaturan
@@ -937,6 +942,15 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 </div>
 
 <!-- MODAL: KALKULATOR STOK ITEM -->
+<div id="modal-session-detail" class="modal-overlay" onclick="if(event.target===this)closeSessionDetail()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="sd-title">
+    <div class="modal-header"><h2 id="sd-title">Rincian Sesi</h2>
+      <button class="modal-close" onclick="closeSessionDetail()" aria-label="Tutup"><svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg></button>
+    </div>
+    <div class="modal-body" id="sd-body"></div>
+  </div>
+</div>
+
 <div id="modal-confirm" class="modal-overlay" onclick="if(event.target===this)_confirmClose(false)">
   <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
     <div class="modal-header"><h2 id="confirm-title">Konfirmasi</h2></div>
@@ -1031,7 +1045,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.36';
+const APP_VERSION = '4.37';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1187,6 +1201,7 @@ const appState = {
     company: localStorage.getItem('sto_company') || '',
     username: localStorage.getItem('sto_username') || '',
     tolerancePercent: Number(localStorage.getItem('sto_tolerance_percent')) || 2,
+    blindCount: localStorage.getItem('sto_blind_count') === '1',
   },
   auth: {
     token: localStorage.getItem('sto_auth_token') || '',
@@ -1230,7 +1245,8 @@ function refreshHomeSummary() {
   const aboutChip = document.getElementById('about-sync-chip');
   const username = appState.config.username;
   const greetEl = document.getElementById('home-greet');
-  if (greetEl) greetEl.textContent = username ? `Halo, ${username}` : 'Halo, Admin';
+  const greetName = appState.auth.username || username;
+  if (greetEl) greetEl.textContent = greetName ? `Halo, ${greetName}` : 'Halo';
 
   if (appState.currentAccount) {
     nameEl.textContent = appState.currentAccount.name || appState.currentAccount.sheetName || 'Gudang Terpilih';
@@ -1248,9 +1264,13 @@ function refreshHomeSummary() {
   if (sessionEl) sessionEl.textContent = appState.sessionId ? 'Aktif' : 'Tidak ada';
 
   if (appState.config.cloudSyncUrl) {
-    syncEl.textContent = 'Tersambung';
-    if (aboutChip) { aboutChip.textContent = 'Aktif'; aboutChip.className = 'list-row-chip on'; }
-    if (cloudChipEl) { cloudChipEl.textContent = 'Aktif'; cloudChipEl.className = 'list-row-chip on'; }
+    const ok = _cloudState === 'ok', fail = _cloudState === 'fail';
+    const lbl = ok ? 'Tersambung' : (fail ? 'Gagal terhubung' : 'Belum dicek');
+    syncEl.textContent = lbl;
+    const chip = ok ? 'Aktif' : (fail ? 'Gagal' : 'Belum dicek');
+    const cls = ok ? 'list-row-chip on' : 'list-row-chip off';
+    if (aboutChip) { aboutChip.textContent = chip; aboutChip.className = cls; }
+    if (cloudChipEl) { cloudChipEl.textContent = chip; cloudChipEl.className = cls; }
   } else {
     syncEl.textContent = 'Belum diatur';
     if (aboutChip) { aboutChip.textContent = 'Belum diatur'; aboutChip.className = 'list-row-chip off'; }
@@ -1261,8 +1281,8 @@ function refreshHomeSummary() {
   const bannerSub = document.getElementById('home-cloud-banner-sub');
   if (bannerTitle && bannerSub) {
     if (appState.config.cloudSyncUrl) {
-      bannerTitle.textContent = 'Cloud Sync aktif';
-      bannerSub.textContent = 'Data siap disinkron ke spreadsheet';
+      bannerTitle.textContent = _cloudState === 'ok' ? 'Cloud Sync aktif' : (_cloudState === 'fail' ? 'Cloud tidak terjangkau' : 'URL Cloud Sync terisi');
+      bannerSub.textContent = _cloudState === 'ok' ? 'Terhubung ke server' : (_cloudState === 'fail' ? 'Data tersimpan di HP, akan dikirim saat tersambung' : 'Belum dicek — status muncul setelah ada koneksi ke server');
     } else {
       bannerTitle.textContent = 'Belum atur Cloud Sync URL';
       bannerSub.textContent = 'Wajib diisi sebelum upload data master';
@@ -1368,12 +1388,13 @@ function saveNewAccount() {
   });
 }
 
-function selectAccount(id) {
+async function selectAccount(id) {
   const acc = appState.accounts.find(a => a.id === id);
   if (!acc) return;
   if (appState.currentAccount && appState.currentAccount.id === id) { showToast('Gudang ini sudah aktif', 'info'); return; }
   if (appState.sessionId && (appState.rows || []).length && localStorage.getItem('sto_final_sid') !== appState.sessionId) {
-    if (!confirm('Sesi STO gudang aktif masih berjalan. Pindah gudang akan menutup layar sesi itu (data tetap tersimpan sebagai draft dan bisa dilanjutkan dari banner "Lanjutkan"). Pindah gudang?')) return;
+    const ok = await confirmDialog({ title: 'Pindah gudang?', html: 'Sesi STO gudang aktif masih berjalan. Pindah gudang menutup layar sesi itu. Data tetap tersimpan sebagai draft dan bisa dilanjutkan dari banner "Lanjutkan".', okText: 'Pindah Gudang', cancelText: 'Tetap di Sini' });
+    if (ok !== 'ok') return;
     flushAutosaveNow();
   }
   appState.currentAccount = acc;
@@ -1385,11 +1406,12 @@ function selectAccount(id) {
   showToast('Gudang aktif: ' + acc.name, 'success');
 }
 
-function deleteAccount(id, evt) {
+async function deleteAccount(id, evt) {
   if (evt) evt.stopPropagation();
   const acc = appState.accounts.find(a => a.id === id);
   if (!acc) return;
-  if (!confirm('Hapus gudang "' + acc.name + '"? Data di cloud tidak akan terhapus.')) return;
+  const okDel = await confirmDialog({ title: 'Hapus gudang?', html: `Gudang "${escapeHtml(acc.name)}" dihapus dari daftar di HP ini. Data di cloud tidak akan terhapus.`, okText: 'Hapus', cancelText: 'Batal' });
+  if (okDel !== 'ok') return;
 
   appState.accounts = appState.accounts.filter(a => a.id !== id);
   persistAccounts();
@@ -1643,13 +1665,15 @@ async function startSampling() {
     const myDraftSrv = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator === myUsername) : null;
     if (myDraftSrv) {
       const d = myDraftSrv.stats.match + myDraftSrv.stats.over + myDraftSrv.stats.short;
-      if (confirm(`Anda masih punya sesi STO yang belum selesai (${d}/${myDraftSrv.stats.total} item).\n\nLanjutkan sesi itu?\n(OK = lanjutkan, Batal = lihat pilihan lain)`)) {
+      const lanjutLama = await confirmDialog({ title: 'Ada sesi belum selesai', html: `Anda masih punya sesi STO yang belum selesai (${d}/${myDraftSrv.stats.total} item). Lanjutkan sesi itu?`, okText: 'Lanjutkan Sesi Lama', cancelText: 'Pilihan Lain' });
+      if (lanjutLama === 'ok') {
         btn.disabled = false;
         btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
         resumeSampling(myDraftSrv.sessionId);
         return;
       }
-      if (!confirm('Mulai sesi BARU? Sesi lama tetap tersimpan sebagai draft di server, tetapi tidak ikut dihitung di sesi baru.')) {
+      const baru = await confirmDialog({ title: 'Mulai sesi baru?', html: 'Sesi lama tetap tersimpan sebagai draft di server, tetapi tidak ikut dihitung di sesi baru.', okText: 'Mulai Sesi Baru', cancelText: 'Batal' });
+      if (baru !== 'ok') {
         btn.disabled = false;
         btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
         return;
@@ -1659,12 +1683,12 @@ async function startSampling() {
     if (otherDraft) {
       const done = otherDraft.stats.match + otherDraft.stats.over + otherDraft.stats.short;
       const pct = otherDraft.stats.total ? Math.round((done / otherDraft.stats.total) * 100) : 0;
-      const lanjut = confirm(
-        `⚠️ ${otherDraft.operator} masih mengerjakan STO gudang ini (${pct}% selesai).\n\n` +
-        `Memulai sesi baru berisiko dobel hitung atau menimpa data mereka.\n\n` +
-        `Tetap mulai sesi baru?`
-      );
-      if (!lanjut) {
+      const lanjut = await confirmDialog({
+        title: 'Operator lain masih mengerjakan',
+        html: `<b>${escapeHtml(otherDraft.operator)}</b> masih mengerjakan STO gudang ini (${pct}% selesai).<br><br>Memulai sesi baru berisiko dobel hitung atau menimpa data mereka.`,
+        okText: 'Tetap Mulai Sesi Baru', cancelText: 'Batal'
+      });
+      if (lanjut !== 'ok') {
         btn.disabled = false;
         btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
         return;
@@ -1758,6 +1782,7 @@ function renderHistoryList() {
         <div style="font-size:11px;color:var(--tx3)">Terisi ${s.stats.match + s.stats.over + s.stats.short}/${s.stats.total} item</div>
         <div style="display:flex;gap:8px;margin-top:10px">
           ${s.status === 'draft' ? `<button class="btn btn-primary btn-sm" style="flex:1" onclick="continueHistorySession('${s.sessionId}')">Lanjutkan</button>` : ''}
+          <button class="btn btn-secondary btn-sm" style="flex:1" onclick="openSessionDetail('${s.sessionId}')">Lihat</button>
           <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportHistorySessionPdf('${s.sessionId}')">Export PDF</button>
           <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportHistorySessionExcel('${s.sessionId}')">Export Excel</button>
         </div>
@@ -1777,6 +1802,51 @@ async function exportHistorySession(sessionId, kind) {
   // Data riwayat dikirim sebagai argumen: appState.rows (sesi aktif) tidak disentuh sama sekali.
   if (kind === 'pdf') exportPdf(res.rows || []); else exportExcel(res.rows || []);
 }
+let _detailRows = [];
+function closeSessionDetail() { document.getElementById('modal-session-detail').classList.remove('open'); }
+async function openSessionDetail(sessionId) {
+  const meta = historySessions.find(x => x.sessionId === sessionId) || {};
+  const body = document.getElementById('sd-body');
+  document.getElementById('sd-title').textContent = meta.updatedAt ? new Date(meta.updatedAt).toLocaleString('id-ID') : 'Rincian Sesi';
+  body.innerHTML = `<div style="text-align:center;padding:20px;color:var(--tx3)">${SVG.loader} Memuat sesi...</div>`;
+  document.getElementById('modal-session-detail').classList.add('open');
+  const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
+  if (!res.ok) {
+    if (res.authExpired) { closeSessionDetail(); return; }
+    body.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat sesi</h4><div style="font-size:12px">${escapeHtml(res.error || '')}</div></div>`;
+    return;
+  }
+  _detailRows = res.rows || [];
+  const sm = sessionSummary(_detailRows);
+  const diffKeys = new Set(sm.diffs.map(d => d.r));
+  const rest = _detailRows.filter(r => !diffKeys.has(r));
+  const line = (r, c) => {
+    const has = hasStokValue(r.stokFisik);
+    const m = c ? (VARIANCE_META[c.status] || {}) : null;
+    const sel = c ? (c.selisih > 0 ? '+' : '') + c.selisih : '';
+    return `<div style="padding:8px 0;border-top:1px solid var(--divider)">
+      <div style="display:flex;justify-content:space-between;gap:8px"><b style="font-size:12.5px;overflow-wrap:anywhere">${escapeHtml(r['Material Code'] || '')}</b>
+        <span style="font-size:11px;font-weight:700;color:${m ? m.color : 'var(--tx3)'};flex-shrink:0">${has ? escapeHtml(m ? m.label : '') : 'Belum dihitung'}</span></div>
+      <div style="font-size:11.5px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r['Material Name'] || '')}</div>
+      <div style="font-size:11px;color:var(--tx3)">${escapeHtml(r['Lokasi'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''}${has ? ` · Sistem ${escapeHtml(r.stokSistem)} → Fisik ${escapeHtml(r.stokFisik)} (<b>${escapeHtml(sel)}</b>)` : ''}${(r.lokasiAsal && r.lokasiAsal !== r['Lokasi']) || (r.batchAsal && r.batchAsal !== r['Batch']) ? ' · ✎ diubah operator' : ''}</div></div>`;
+  };
+  const LIM = 100;
+  const rowsHtml = [...sm.diffs.map(d => line(d.r, d.c)), ...rest.map(r => line(r, hasStokValue(r.stokFisik) ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) : null))];
+  body.innerHTML = `
+    <div style="font-size:12px;color:var(--tx3);margin-bottom:8px">Operator: ${escapeHtml(meta.operator || '-')} · ${meta.status === 'draft' ? 'Belum selesai' : 'Selesai'}</div>
+    <div class="smp-stats">
+      <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}/${sm.total}</div></div>
+      <div class="smp-stat"><div class="smp-stat-label">Belum Dihitung</div><div class="smp-stat-value">${sm.pending}</div></div>
+      <div class="smp-stat ${sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad')}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${sm.ira}% / ${sm.needRecount}</div></div>
+    </div>
+    <div style="font-size:11px;color:var(--tx3);margin:6px 0">Status dihitung dengan toleransi saat ini (${appState.config.tolerancePercent}%). Item dengan selisih ditampilkan lebih dulu.</div>
+    <div style="display:flex;gap:8px;margin:8px 0">
+      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportPdf(_detailRows)">Export PDF</button>
+      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportExcel(_detailRows)">Export Excel</button>
+    </div>
+    <div>${rowsHtml.slice(0, LIM).join('')}${rowsHtml.length > LIM ? `<div style="font-size:11.5px;color:var(--tx3);padding-top:8px">dan ${rowsHtml.length - LIM} item lain — lengkapnya ada di export.</div>` : ''}</div>`;
+}
+
 function exportHistorySessionPdf(sessionId) { return exportHistorySession(sessionId, 'pdf'); }
 function exportHistorySessionExcel(sessionId) { return exportHistorySession(sessionId, 'excel'); }
 
@@ -2107,9 +2177,10 @@ function renderGroupRow(group, num) {
     headBadge = `<span class="status-pill" style="background:var(--card);color:var(--blue)">${filled}/${group.length} terisi</span>`;
   }
 
-  const locBadge = isMulti
+  const anyEdited = group.some(({ r }) => editedNoteHtml(r));
+  const locBadge = anyEdited ? `<span class="status-pill" style="background:#EFF6FF;color:var(--blue)">✎ Lokasi/Batch diubah</span>` : (isMulti
     ? `<span class="status-pill" style="background:var(--card);color:var(--blue)">🔀 ${group.length} lokasi/batch</span>`
-    : `<span class="status-pill" style="background:var(--card);color:var(--blue)">📍 ${escapeHtml(group[0].r['Lokasi'] || '-')}</span>`;
+    : `<span class="status-pill" style="background:var(--card);color:var(--blue)">📍 ${escapeHtml(group[0].r['Lokasi'] || '-')}</span>`);
 
   return `
     <div class="smp-group-card" id="smp-groupcard-${groupDomId(code)}" style="border-left:4px solid ${borderColor};background:${bgColor}">
@@ -2129,6 +2200,11 @@ function renderGroupRow(group, num) {
         </div>
       </div>
       ${(!isMulti && !isOpen) ? renderQuickRow(group[0].i) : ''}
+      ${(isMulti && !isOpen && group.length <= 8) ? group.map(({ r, i }) => `
+        <div class="smp-qsub" style="padding:0 12px 2px">
+          <div style="font-size:11.5px;font-weight:700;color:var(--tx2);margin-top:6px;overflow-wrap:anywhere">📍 ${escapeHtml(r['Lokasi'] || '-')}${r['Batch'] ? ' · Batch ' + escapeHtml(r['Batch']) : ''}</div>
+          ${renderQuickRow(i)}
+        </div>`).join('') : ''}
       ${isOpen ? `
       <div class="smp-group-sub">
         ${group.map(({ i }) => renderItemDetailPanel(i)).join('')}
@@ -2277,9 +2353,10 @@ function renderItemDetailPanel(i) {
             <div class="lbl" style="padding:4px 8px 0">Batch</div>
             <input type="text" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" oninput="updateItemField(${i},'Batch',this.value)">
           </div>
-          <div class="smp-info-chip"><div class="lbl">Qty Sistem</div><div class="val">${r.stokSistem} ${escapeHtml(r['Unit'] || '')}</div></div>
+          <div class="smp-info-chip"><div class="lbl">Qty Sistem</div><div class="val">${appState.config.blindCount ? '••• (mode buta)' : r.stokSistem + ' ' + escapeHtml(r['Unit'] || '')}</div></div>
         </div>
 
+        <div id="smp-edited-${i}">${editedNoteHtml(r)}</div>
         <div class="smp-divider"></div>
 
         <label class="smp-fisik-label">Stok Fisik Aktual ${r['Unit'] ? `<span style="color:var(--blue);font-weight:800">(${escapeHtml(r['Unit'])})</span>` : ''}</label>
@@ -2394,8 +2471,24 @@ function toggleDetail(idx) {
 }
 
 function updateItemField(idx, field, value) {
-  appState.rows[idx][field] = value;
+  const r = appState.rows[idx];
+  // #16: ingat nilai ASLI (dari master) saat Lokasi/Batch pertama kali diubah, dan tandai barisnya.
+  if (field === 'Lokasi' || field === 'Batch') {
+    const k = field === 'Lokasi' ? 'lokasiAsal' : 'batchAsal';
+    if (r[k] === undefined) r[k] = r[field] === undefined || r[field] === null ? '' : String(r[field]);
+    r[field] = value;
+    const el = document.getElementById('smp-edited-' + idx);
+    if (el) el.innerHTML = editedNoteHtml(r);
+  } else {
+    r[field] = value;
+  }
   scheduleAutosave();
+}
+function editedNoteHtml(r) {
+  const parts = [];
+  if (r.lokasiAsal && r.lokasiAsal !== (r['Lokasi'] || '')) parts.push(`Lokasi diubah dari “${escapeHtml(r.lokasiAsal)}”`);
+  if (r.batchAsal && r.batchAsal !== (r['Batch'] || '')) parts.push(`Batch diubah dari “${escapeHtml(r.batchAsal)}”`);
+  return parts.length ? `<div class="recount-badge" style="background:#EFF6FF;color:var(--blue);margin-top:6px">✎ ${parts.join(' · ')}</div>` : '';
 }
 
 function saveItemNow(idx) {
@@ -2460,11 +2553,21 @@ const CLOUD_TIMEOUT_MS = 15000;
 let _cloudInFlight = false;
 let _cloudPending = null; // { payload, resolvers: [] }
 
+// #13: status cloud berasal dari hasil panggilan NYATA terakhir, bukan sekadar URL terisi.
+let _cloudState = 'unknown'; // 'unknown' | 'ok' | 'fail'
+let _cloudStateAt = 0;
+function setCloudState(st) {
+  const changed = st !== _cloudState;
+  _cloudState = st; _cloudStateAt = Date.now();
+  if (changed) { try { refreshHomeSummary(); } catch (e) {} }
+}
+
 function fetchJsonTimeout(url, body, ms) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms || CLOUD_TIMEOUT_MS);
   return fetch(url, { method: 'POST', body, signal: ctrl.signal })
     .then(r => r.json())
+    .then(d => { setCloudState('ok'); return d; }, e => { setCloudState('fail'); throw e; })
     .finally(() => clearTimeout(t));
 }
 
@@ -2553,8 +2656,8 @@ function saveSamplingSession(status, silent, localOnly) {
     if (!hasValue) return { ...r, selisih: '', variancePercent: '', status: 'pending', needRecount: false };
     // memo klasifikasi per baris: hitung ulang hanya bila stokFisik/stokSistem berubah
     let m = _classMemo.get(r);
-    if (!m || m.f !== r.stokFisik || m.s !== r.stokSistem) {
-      m = { f: r.stokFisik, s: r.stokSistem, c: classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) };
+    if (!m || m.f !== r.stokFisik || m.s !== r.stokSistem || m.t !== appState.config.tolerancePercent) {
+      m = { f: r.stokFisik, s: r.stokSistem, t: appState.config.tolerancePercent, c: classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) };
       _classMemo.set(r, m);
     }
     const c = m.c;
@@ -2761,14 +2864,12 @@ function closeCalcModal() {
 
 // Admin bisa hapus sesi SIAPAPUN (termasuk yg sedang aktif dikerjakan operator lain).
 // Ini sengaja tidak tersedia utk role operator biasa.
-function adminDeleteSession(sessionId, ownerName) {
-  if (!confirm(`Hapus sesi STO milik "${ownerName || 'operator ini'}"? Semua progres yang belum di-final akan hilang permanen.`)) return;
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'adminDeleteSession', sessionId, token: appState.auth.token })
-  })
-  .then(r => r.json())
+async function adminDeleteSession(sessionId, ownerName) {
+  const okDel = await confirmDialog({ title: 'Hapus sesi STO?', html: `Sesi milik <b>${escapeHtml(ownerName || 'operator ini')}</b> akan dihapus. Semua progres yang belum final hilang permanen.`, okText: 'Hapus Sesi', cancelText: 'Batal' });
+  if (okDel !== 'ok') return;
+  callApi('adminDeleteSession', { sessionId })
   .then(data => {
+    if (data.authExpired) return;
     if (data.ok) {
       showToast('Sesi berhasil dihapus', 'success');
       if (appState.sessionId === sessionId) {
@@ -2782,8 +2883,7 @@ function adminDeleteSession(sessionId, ownerName) {
     } else {
       showToast(data.error || 'Gagal hapus sesi', 'error');
     }
-  })
-  .catch(() => showToast('Gagal hapus sesi (offline?)', 'error'));
+  });
 }
 
 function calcClear() {
@@ -3286,20 +3386,10 @@ function testCloudConnection() {
   const resultDiv = document.getElementById('cloud-test-result');
   resultDiv.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader} Testing koneksi...</div>`;
 
-  fetch(url, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'getTemplate', token: appState.auth.token })
-  })
-  .then(r => r.json())
-  .then(data => {
-    if (data.ok) {
-      showSuccess('cloud-test-result', 'Koneksi cloud berhasil! Backend v' + (data.version || '2.0'));
-    } else {
-      showError('cloud-test-result', 'Error: ' + data.error);
-    }
-  })
-  .catch(err => {
-    showError('cloud-test-result', 'Gagal terhubung: ' + err.message);
+  callApi('getTemplate', {}, { timeout: 15000 }).then(data => {
+    if (data.ok) showSuccess('cloud-test-result', 'Koneksi cloud berhasil! Backend v' + (data.version || '2.0'));
+    else if (data.authExpired) showError('cloud-test-result', 'Sesi login habis, silakan login ulang');
+    else showError('cloud-test-result', (data.offline ? 'Gagal terhubung: ' : 'Error: ') + escapeHtml(data.error || ''));
   });
 }
 
@@ -3339,17 +3429,43 @@ function showError(elementId, msg, autoHideMs = 5000) {
 function saveGeneralSettings() {
   const company = document.getElementById('config-company').value;
   const username = document.getElementById('config-username').value;
-  let tolerance = Number(document.getElementById('config-tolerance').value);
-  if (isNaN(tolerance) || tolerance < 0) tolerance = 2;
+  const tolEl = document.getElementById('config-tolerance');
+  const errEl = document.getElementById('tolerance-err');
+  const rawTol = tolEl.value.trim();
+  const tolerance = Number(rawTol);
+  // #12: input tidak valid DITOLAK dengan pesan (dulu diam-diam jadi 2%).
+  if (rawTol === '' || isNaN(tolerance) || tolerance < 0.1 || tolerance > 100) {
+    errEl.innerHTML = `<div class="settings-status error" style="margin-top:6px">${SVG.error}<span>Toleransi harus angka antara 0,1 dan 100.</span></div>`;
+    tolEl.focus();
+    return;
+  }
+  errEl.innerHTML = '';
+  // Hitung dampak ke sesi yang sedang berjalan SEBELUM nilai diganti.
+  const oldTol = appState.config.tolerancePercent;
+  let changed = 0;
+  if (tolerance !== oldTol && appState.rows && appState.rows.length) {
+    appState.rows.forEach(r => {
+      if (!hasStokValue(r.stokFisik)) return;
+      appState.config.tolerancePercent = oldTol;
+      const a = classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount;
+      appState.config.tolerancePercent = tolerance;
+      const b = classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount;
+      if (a !== b) changed++;
+    });
+  }
+  const blind = !!document.getElementById('config-blind').checked;
   localStorage.setItem('sto_company', company);
   localStorage.setItem('sto_username', username);
   localStorage.setItem('sto_tolerance_percent', String(tolerance));
+  localStorage.setItem('sto_blind_count', blind ? '1' : '0');
   appState.config.company = company;
   appState.config.username = username;
   appState.config.tolerancePercent = tolerance;
-  showToast('Pengaturan berhasil disimpan', 'success');
+  appState.config.blindCount = blind;
+  if (changed > 0) showToast(`Toleransi diubah ke ${tolerance}%: ${changed} item di sesi aktif berubah status "perlu hitung ulang"`, 'info');
+  else showToast('Pengaturan berhasil disimpan', 'success');
   refreshHomeSummary();
-  if (appState.rows && appState.rows.length) renderSamplingList();
+  if (appState.rows && appState.rows.length) { renderSamplingList(); if (appState.sessionId) scheduleAutosave(); }
 }
 
 function downloadTemplate() {
@@ -4104,6 +4220,7 @@ function loadConfig() {
   document.getElementById('config-company').value = appState.config.company;
   document.getElementById('config-username').value = appState.config.username;
   document.getElementById('config-tolerance').value = appState.config.tolerancePercent;
+  const _bl = document.getElementById('config-blind'); if (_bl) _bl.checked = !!appState.config.blindCount;
   document.getElementById('account-username').textContent = appState.auth.username || '-';
   document.getElementById('account-role').textContent = appState.auth.role === 'admin' ? 'Admin' : 'Operator';
   document.getElementById('account-admin-row').style.display = appState.auth.role === 'admin' ? 'flex' : 'none';
