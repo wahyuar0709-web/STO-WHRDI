@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.40 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.41 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1045,7 +1045,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.40';
+const APP_VERSION = '4.41';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -2033,8 +2033,6 @@ function renderSamplingList() {
     iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
     iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
   }
-  renderStatusChips(rows.length, rows.length - counted, needRecount);
-
   populateLokasiFilter(rows);
   const search = (document.getElementById('smp-search')?.value || '').trim().toLowerCase();
   const lokasiFilter = document.getElementById('smp-filter-lokasi')?.value || '';
@@ -2047,7 +2045,8 @@ function renderSamplingList() {
     return true;
   });
   const infoEl = document.getElementById('smp-filter-info');
-  if (infoEl) infoEl.textContent = (search || lokasiFilter) ? `Menampilkan ${indexed.length} dari ${rows.length} item` : '';
+  if (infoEl) infoEl.dataset.shown = search ? `${indexed.length} item cocok` : '';
+  refreshScopedUi(rows);
 
   // Kelompokkan berdasarkan Material Code. SEMUA item (1 lokasi maupun banyak)
   // tampil sbg satu baris ringkas bernomor urut, konsisten -> tap utk buka input.
@@ -2160,6 +2159,27 @@ function focusNextQuickInput(fromIdx) {
   showToast('Semua item di daftar ini sudah terisi', 'success');
 }
 
+// v4.41: chip & progres mengikuti filter Lokasi (hitung per rak), IRA tetap global.
+function scopedCounts(rows) {
+  const lok = document.getElementById('smp-filter-lokasi')?.value || '';
+  let total = 0, pending = 0, recount = 0;
+  rows.forEach(r => {
+    if (lok && r['Lokasi'] !== lok) return;
+    total++;
+    if (!hasStokValue(r.stokFisik)) { pending++; return; }
+    if (classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount) recount++;
+  });
+  return { lok, total, pending, recount };
+}
+function refreshScopedUi(rows) {
+  const sc = scopedCounts(rows);
+  renderStatusChips(sc.total, sc.pending, sc.recount);
+  const infoEl = document.getElementById('smp-filter-info');
+  if (infoEl) {
+    const shown = infoEl.dataset.shown || '';
+    infoEl.textContent = sc.lok ? `📍 ${sc.lok}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
+  }
+}
 function renderStatusChips(total, pending, recount) {
   const el = document.getElementById('smp-status-chips');
   if (!el) return;
@@ -2209,7 +2229,7 @@ function renderGroupRow(group, num) {
 
   const anyEdited = group.some(({ r }) => editedNoteHtml(r));
   const locBadge = anyEdited ? `<span class="status-pill" style="background:#EFF6FF;color:var(--blue)">✎ Lokasi/Batch diubah</span>` : (isMulti
-    ? `<span class="status-pill" style="background:var(--card);color:var(--blue)">🔀 ${group.length} lokasi/batch</span>`
+    ? `<span class="status-pill" style="background:var(--card);color:var(--blue)">🔀 ${group.length} ${new Set(group.map(({ r }) => r['Lokasi'])).size > 1 ? 'lokasi/batch' : 'batch'}</span>`
     : `<span class="status-pill" style="background:var(--card);color:var(--blue)">📍 ${escapeHtml(group[0].r['Lokasi'] || '-')}</span>`);
 
   return `
@@ -2482,7 +2502,7 @@ function refreshItemBadge(idx) {
 const scheduleIraRefresh = debounce(() => {
   const rows = appState.rows || [];
   const { ira, needRecount, counted } = computeIRA(rows);
-  renderStatusChips(rows.length, rows.length - counted, needRecount);
+  refreshScopedUi(rows);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
