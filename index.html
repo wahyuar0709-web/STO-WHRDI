@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.34 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.35 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -740,6 +740,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
         </div>
       </div>
 
+      <div id="sampling-local-banner"></div>
       <div id="sampling-resume-banner"></div>
       <div id="sampling-others-active"></div>
 
@@ -764,6 +765,8 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
           </button>
         </div>
       </div>
+
+      <div id="sampling-result-wrap" style="display:none"></div>
 
       <div id="sampling-active-wrap" style="display:none">
         <div class="smp-stats">
@@ -931,6 +934,18 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 </div>
 
 <!-- MODAL: KALKULATOR STOK ITEM -->
+<div id="modal-confirm" class="modal-overlay" onclick="if(event.target===this)_confirmClose(false)">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
+    <div class="modal-header"><h2 id="confirm-title">Konfirmasi</h2></div>
+    <div class="modal-body">
+      <div id="confirm-body" style="font-size:13px;color:var(--tx2);line-height:1.5;margin-bottom:14px"></div>
+      <button type="button" id="confirm-ok" class="btn btn-primary" style="margin-bottom:8px"></button>
+      <button type="button" id="confirm-extra" class="btn btn-secondary" style="margin-bottom:8px;display:none"></button>
+      <button type="button" id="confirm-cancel" class="btn" style="margin-bottom:8px"></button>
+    </div>
+  </div>
+</div>
+
 <div id="modal-calc" class="modal-overlay">
   <div class="modal-content">
     <div class="modal-header">
@@ -1013,7 +1028,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.34';
+const APP_VERSION = '4.35';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1079,6 +1094,16 @@ const StoLocalDB = (function () {
     });
   }
 
+  async function getAll() {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readonly');
+      const req = tx.objectStore(STORE).getAll();
+      req.onsuccess = () => resolve(req.result || []);
+      req.onerror = () => reject(req.error);
+    });
+  }
+
   async function getAllPending() {
     const db = await open();
     return new Promise((resolve, reject) => {
@@ -1109,7 +1134,7 @@ const StoLocalDB = (function () {
     });
   }
 
-  return { put, get, getAllPending, markSynced };
+  return { put, get, getAll, getAllPending, markSynced };
 })();
 
 // Escape data sebelum disisipkan ke innerHTML — mencegah XSS dari nama gudang,
@@ -1455,8 +1480,11 @@ function resetSamplingState() {
   appState.sessionId = null;
   localStorage.removeItem('sto_session_id');
   document.getElementById('sampling-active-wrap').style.display = 'none';
+  document.getElementById('sampling-result-wrap').style.display = 'none';
+  document.getElementById('sampling-result-wrap').innerHTML = '';
   document.getElementById('sampling-start-card').style.display = 'block';
   document.getElementById('sampling-resume-banner').innerHTML = '';
+  document.getElementById('sampling-local-banner').innerHTML = '';
 }
 
 function onSamplingModeChange() {
@@ -1473,6 +1501,7 @@ function stopSamplingVisibilityRefresh() {
 
 function enterSamplingPage() {
   document.getElementById('sampling-resume-banner').innerHTML = '';
+  document.getElementById('sampling-local-banner').innerHTML = '';
   document.getElementById('sampling-others-active').innerHTML = '';
   stopSamplingVisibilityRefresh();
   if (!appState.currentAccount) {
@@ -1497,6 +1526,10 @@ function enterSamplingPage() {
 
   document.getElementById('sampling-start-card').style.display = 'block';
   document.getElementById('sampling-active-wrap').style.display = 'none';
+  document.getElementById('sampling-result-wrap').style.display = 'none';
+
+  // #5: sesi yang belum selesai di HP ini bisa dilanjutkan TANPA jaringan (dari IndexedDB).
+  showLocalResumeBanner();
 
   if (!appState.config.cloudSyncUrl) return;
 
@@ -1512,13 +1545,9 @@ function refreshSamplingVisibility() {
   const myUsername = appState.auth.username || appState.config.username || '';
   const isAdmin = appState.auth.role === 'admin';
 
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'listGroupSessions', groupId: appState.currentAccount.sheetName, token: appState.auth.token })
-  })
-  .then(r => r.json())
+  callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName })
   .then(data => {
-    if (!data.ok) return;
+    if (!data.ok) return; // AUTH_EXPIRED sudah ditangani callApi (layar login muncul)
     const sessions = data.sessions || [];
     const drafts = sessions.filter(s => s.status === 'draft');
 
@@ -1526,6 +1555,8 @@ function refreshSamplingVisibility() {
     // Dicocokkan by operator, supaya TIDAK menawarkan "lanjutkan" untuk sesi draft milik orang lain.
     const myDraft = drafts.find(s => s.operator === myUsername);
     const banner = document.getElementById('sampling-resume-banner');
+    const localBn = document.getElementById('sampling-local-banner');
+    if (myDraft && localBn && localBn.dataset.sid === myDraft.sessionId) localBn.innerHTML = ''; // satu banner saja untuk sesi yang sama
     if (myDraft) {
       banner.innerHTML = `
         <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
@@ -1600,10 +1631,12 @@ async function startSampling() {
   // sama, peringatkan tegas dulu sebelum mulai — supaya tidak dobel-hitung atau
   // saling timpa data (last-write-wins di server).
   try {
-    const chk = await fetch(appState.config.cloudSyncUrl, {
-      method: 'POST',
-      body: JSON.stringify({ action: 'listGroupSessions', groupId: appState.currentAccount.sheetName, token: appState.auth.token })
-    }).then(r => r.json());
+    const chk = await callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName });
+    if (chk.authExpired) {
+      btn.disabled = false;
+      btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
+      return;
+    }
     const myDraftSrv = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator === myUsername) : null;
     if (myDraftSrv) {
       const d = myDraftSrv.stats.match + myDraftSrv.stats.over + myDraftSrv.stats.short;
@@ -1638,12 +1671,9 @@ async function startSampling() {
 
   btn.innerHTML = `${SVG.loader}<span>Memuat data master...</span>`;
 
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'getMaster', sheetName: appState.currentAccount.sheetName, token: appState.auth.token })
-  })
-  .then(r => r.json())
+  callApi('getMaster', { sheetName: appState.currentAccount.sheetName }, { timeout: 45000 })
   .then(data => {
+    if (data.authExpired) return;
     if (!data.ok) throw new Error(data.error || 'Gagal memuat master data');
     let items = data.rows || [];
     if (!items.length) {
@@ -1690,17 +1720,16 @@ function enterHistoryPage() {
   }
   if (!appState.config.cloudSyncUrl) return;
   listEl.innerHTML = `<div style="text-align:center;padding:20px;color:var(--tx3)">${SVG.loader} Memuat riwayat...</div>`;
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'listGroupSessions', groupId: acc.sheetName, tolerancePercent: appState.config.tolerancePercent, token: appState.auth.token })
-  })
-    .then(r => r.json())
+  callApi('listGroupSessions', { groupId: acc.sheetName, tolerancePercent: appState.config.tolerancePercent })
     .then(res => {
-      if (!res.ok) { listEl.innerHTML = ''; showToast(res.error || 'Gagal memuat riwayat', 'error'); return; }
+      if (!res.ok) {
+        if (res.authExpired) { listEl.innerHTML = ''; return; }
+        listEl.innerHTML = `<div style="text-align:center;padding:20px;color:var(--tx3)">${escapeHtml(res.error || 'Gagal memuat riwayat')}<br><button class="btn btn-secondary btn-sm" style="margin-top:10px" onclick="enterHistoryPage()">Coba lagi</button></div>`;
+        return;
+      }
       historySessions = res.sessions || [];
       renderHistoryList();
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'));
+    });
 }
 
 function renderHistoryList() {
@@ -1738,97 +1767,88 @@ function continueHistorySession(sessionId) {
   resumeSampling(sessionId);
 }
 
-function exportHistorySessionPdf(sessionId) {
-  showToast('Menyiapkan PDF...', 'success');
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'loadSession', sessionId: sessionId, token: appState.auth.token })
-  })
-    .then(r => r.json())
-    .then(res => {
-      if (!res.ok) { showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
-      const backupRows = appState.rows;
-      appState.rows = res.rows || [];
-      exportPdf();
-      appState.rows = backupRows;
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'));
+async function exportHistorySession(sessionId, kind) {
+  showToast(kind === 'pdf' ? 'Menyiapkan PDF...' : 'Menyiapkan Excel...', 'success');
+  const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
+  if (!res.ok) { if (!res.authExpired) showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
+  // Data riwayat dikirim sebagai argumen: appState.rows (sesi aktif) tidak disentuh sama sekali.
+  if (kind === 'pdf') exportPdf(res.rows || []); else exportExcel(res.rows || []);
 }
+function exportHistorySessionPdf(sessionId) { return exportHistorySession(sessionId, 'pdf'); }
+function exportHistorySessionExcel(sessionId) { return exportHistorySession(sessionId, 'excel'); }
 
-function exportHistorySessionExcel(sessionId) {
-  showToast('Menyiapkan Excel...', 'success');
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'loadSession', sessionId: sessionId, token: appState.auth.token })
-  })
-    .then(r => r.json())
-    .then(res => {
-      if (!res.ok) { showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
-      const backupRows = appState.rows;
-      appState.rows = res.rows || [];
-      exportExcel();
-      appState.rows = backupRows;
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'));
+function showActiveSession(sessionId, rows) {
+  appState.rows = rows;
+  appState.sessionId = sessionId;
+  smpStatusFilter = 'all';
+  localStorage.setItem('sto_session_id', sessionId);
+  document.getElementById('sampling-start-card').style.display = 'none';
+  document.getElementById('sampling-resume-banner').innerHTML = '';
+  document.getElementById('sampling-local-banner').innerHTML = '';
+  document.getElementById('sampling-result-wrap').style.display = 'none';
+  document.getElementById('sampling-active-wrap').style.display = 'block';
+  stopSamplingVisibilityRefresh();
+  renderSamplingList();
 }
 
 async function resumeSampling(sessionId) {
-  // Backup lokal yang BELUM sinkron = progres terbaru di HP ini (server belum menerimanya).
-  // Tampilkan itu, bukan data server yang lebih lama — kalau tidak, edit berikutnya menimpa
-  // backup lokal yang lebih baru dan progresnya hilang.
+  let rec = null;
+  try { rec = await StoLocalDB.get(sessionId); } catch (e) { /* IndexedDB tak tersedia: pakai server */ }
+  const localRows = () => { try { return JSON.parse(rec.payload.dataJson); } catch (e) { return null; } };
+  const hasLocal = !!(rec && rec.payload && rec.payload.dataJson);
+  // Backup lokal yang BELUM sinkron = progres terbaru di HP ini; tampilkan itu, bukan data server yang lebih lama.
+  if (hasLocal && !rec.synced && localRows()) {
+    showActiveSession(sessionId, localRows());
+    showToast('Sesi dilanjutkan dari backup lokal (ada progres yang belum tersinkron)', 'success');
+    flushPendingStoSessions();
+    return;
+  }
+  // Offline jelas: jangan menunggu timeout, langsung pakai backup lokal.
+  const data = navigator.onLine === false ? { ok: false, offline: true } : await callApi('loadSession', { sessionId: sessionId }, { timeout: 30000 });
+  if (data.ok) { showActiveSession(sessionId, data.rows || []); showToast('Sesi dilanjutkan', 'success'); return; }
+  if (data.authExpired) return;
+  if (hasLocal && localRows()) {
+    showActiveSession(sessionId, localRows());
+    showToast('Sesi dipulihkan dari backup lokal (offline)', 'success');
+    return;
+  }
+  showToast('Gagal memuat sesi: ' + (data.error || 'tidak diketahui'), 'error');
+}
+
+// #5: banner "Sesi di HP ini belum selesai" — murni dari IndexedDB, tanpa jaringan.
+// Tampil bila sesi itu = sesi yang sedang berjalan di HP ini (sto_session_id) atau punya progres yang belum sinkron.
+async function showLocalResumeBanner() {
+  const el = document.getElementById('sampling-local-banner');
+  if (!el) return;
+  el.innerHTML = ''; delete el.dataset.sid;
+  const acc = appState.currentAccount;
+  if (!acc) return;
   try {
-    const rec = await StoLocalDB.get(sessionId);
-    if (rec && !rec.synced && rec.payload && rec.payload.dataJson) {
-      appState.rows = JSON.parse(rec.payload.dataJson);
-      appState.sessionId = sessionId;
-      localStorage.setItem('sto_session_id', sessionId);
-      document.getElementById('sampling-start-card').style.display = 'none';
-      document.getElementById('sampling-resume-banner').innerHTML = '';
-      document.getElementById('sampling-active-wrap').style.display = 'block';
-      stopSamplingVisibilityRefresh();
-      renderSamplingList();
-      showToast('Sesi dilanjutkan dari backup lokal (ada progres yang belum tersinkron)', 'success');
-      flushPendingStoSessions(); // kirim progres itu ke server
-      return;
-    }
-  } catch (e) { /* IndexedDB tak tersedia/rusak: lanjut ambil dari server */ }
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'loadSession', sessionId: sessionId, token: appState.auth.token })
-  })
-  .then(r => r.json())
-  .then(data => {
-    if (!data.ok) { showToast(data.error || 'Gagal memuat sesi', 'error'); return; }
-    appState.rows = data.rows || [];
-    appState.sessionId = sessionId;
-    localStorage.setItem('sto_session_id', sessionId);
-    document.getElementById('sampling-start-card').style.display = 'none';
-    document.getElementById('sampling-resume-banner').innerHTML = '';
-    document.getElementById('sampling-active-wrap').style.display = 'block';
-    stopSamplingVisibilityRefresh();
-    renderSamplingList();
-    showToast('Sesi dilanjutkan', 'success');
-  })
-  .catch(async err => {
-    // Offline atau cloud tidak terjangkau — coba pulihkan dari backup lokal
-    // supaya progres yang belum sempat sinkron tidak hilang.
-    try {
-      const rec = await StoLocalDB.get(sessionId);
-      if (rec && rec.payload && rec.payload.dataJson) {
-        appState.rows = JSON.parse(rec.payload.dataJson);
-        appState.sessionId = sessionId;
-        localStorage.setItem('sto_session_id', sessionId);
-        document.getElementById('sampling-start-card').style.display = 'none';
-        document.getElementById('sampling-resume-banner').innerHTML = '';
-        document.getElementById('sampling-active-wrap').style.display = 'block';
-        stopSamplingVisibilityRefresh();
-        renderSamplingList();
-        showToast('Sesi dipulihkan dari backup lokal (offline)', 'success');
-        return;
-      }
-    } catch (e) { /* tidak ada backup lokal */ }
-    showToast('Gagal memuat sesi: ' + err.message, 'error');
-  });
+    const all = await StoLocalDB.getAll();
+    const finalSid = localStorage.getItem('sto_final_sid');
+    const curSid = localStorage.getItem('sto_session_id');
+    const cand = all
+      .filter(r => r.payload && r.payload.status !== 'final' && r.sessionId !== finalSid && r.payload.dataJson &&
+        r.payload.sheetName === acc.sheetName && (r.sessionId === curSid || !r.synced))
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+    if (!cand) return;
+    if (appState.sessionId && (appState.rows || []).length) return; // sementara sudah ada sesi aktif di layar
+    if (appState.currentAccount !== acc) return;
+    let rows; try { rows = JSON.parse(cand.payload.dataJson); } catch (e) { return; }
+    const filled = rows.filter(r => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
+    el.dataset.sid = cand.sessionId;
+    el.innerHTML = `
+      <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
+        <div style="padding:14px 16px">
+          <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Sesi di HP ini belum selesai</div>
+          <div style="font-size:12px;color:var(--tx3);margin-bottom:${cand.synced ? '10' : '4'}px">
+            Progress: ${filled}/${rows.length} item · Terakhir: ${new Date(cand.updatedAt || Date.now()).toLocaleString('id-ID')}
+          </div>
+          ${cand.synced ? '' : `<div style="font-size:11.5px;font-weight:700;color:#B45309;margin-bottom:10px">Belum tersinkron ke server</div>`}
+          <button class="btn btn-primary" onclick="resumeSampling('${escapeHtml(cand.sessionId)}')">Lanjutkan Sesi Ini</button>
+        </div>
+      </div>`;
+  } catch (e) { /* IndexedDB tak tersedia: tidak ada banner lokal */ }
 }
 
 // ====== STANDAR PERHITUNGAN STO MANUFAKTUR (cycle counting) ======
@@ -2445,6 +2465,22 @@ function fetchJsonTimeout(url, body, ms) {
     .finally(() => clearTimeout(t));
 }
 
+// ---- #10: satu pintu untuk panggilan ke server: timeout, AUTH_EXPIRED, BUSY, offline.
+// Tidak pernah melempar galat; selalu mengembalikan {ok, ...} dengan flag authExpired / busy / offline bila relevan.
+async function callApi(action, params, opts) {
+  opts = opts || {};
+  if (!appState.config.cloudSyncUrl) return { ok: false, error: 'URL cloud belum diatur' };
+  try {
+    const body = JSON.stringify(Object.assign({}, params || {}, { action: action, token: appState.auth.token }));
+    const data = await fetchJsonTimeout(appState.config.cloudSyncUrl, body, opts.timeout);
+    if (isAuthExpired(data)) { handleAuthExpired(); return { ok: false, authExpired: true, error: data.error }; }
+    if (data && data.code === 'BUSY') return Object.assign({}, data, { ok: false, busy: true, error: 'Server sedang sibuk, coba lagi sebentar' });
+    return data || { ok: false, error: 'Respons server kosong' };
+  } catch (e) {
+    return { ok: false, offline: true, error: (e && e.name === 'AbortError') ? 'Server tidak merespons (timeout)' : 'Tidak bisa terhubung ke server' };
+  }
+}
+
 // ---- Sesi login habis (token kedaluwarsa/dicabut): minta login ulang TANPA menyentuh data lokal.
 // Data di IndexedDB tetap utuh dan akan dikirim ulang (dengan token baru) setelah login.
 let _authExpired = false;
@@ -2999,24 +3035,128 @@ function applyCalcResult(target) {
   showToast(`Stok fisik diisi: ${val}`, 'success');
 }
 
+// Dialog konfirmasi bergaya app (ganti confirm() bawaan). Resolve: 'ok' | 'extra' | false.
+let _confirmResolve = null;
+function _confirmClose(v) {
+  const m = document.getElementById('modal-confirm');
+  if (m) m.classList.remove('open');
+  const r = _confirmResolve; _confirmResolve = null;
+  if (r) r(v);
+}
+function confirmDialog(o) {
+  return new Promise(resolve => {
+    if (_confirmResolve) _confirmResolve(false);
+    _confirmResolve = resolve;
+    document.getElementById('confirm-title').textContent = o.title || 'Konfirmasi';
+    document.getElementById('confirm-body').innerHTML = o.html || '';
+    const ok = document.getElementById('confirm-ok'), ex = document.getElementById('confirm-extra'), ca = document.getElementById('confirm-cancel');
+    ok.textContent = o.okText || 'Ya'; ok.onclick = () => _confirmClose('ok');
+    ca.textContent = o.cancelText || 'Batal'; ca.onclick = () => _confirmClose(false);
+    if (o.extraText) { ex.style.display = 'flex'; ex.textContent = o.extraText; ex.onclick = () => _confirmClose('extra'); }
+    else ex.style.display = 'none';
+    document.getElementById('modal-confirm').classList.add('open');
+    setTimeout(() => ca.focus(), 50);
+  });
+}
+
+// Ringkasan sesi untuk dialog "Selesai" dan layar hasil.
+function sessionSummary(rows) {
+  rows = rows || [];
+  const { ira, needRecount, counted } = computeIRA(rows);
+  const diffs = [];
+  rows.forEach(r => {
+    if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return;
+    const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+    if (c.status !== 'match') diffs.push({ r, c });
+  });
+  diffs.sort((a, b) => (Number(b.c.needRecount) - Number(a.c.needRecount)) || (Math.abs(b.c.selisih) - Math.abs(a.c.selisih)));
+  return { total: rows.length, counted, pending: rows.length - counted, ira, needRecount, diffs };
+}
+
 async function finishSampling() {
-  if (!confirm('Tandai sesi STO ini selesai? Data tetap bisa di-export PDF setelahnya.')) return;
-  const btn = event?.target?.closest('button');
+  const btn = event?.target?.closest('button'); // ambil SEBELUM await: event hilang sesudahnya
+  if (!appState.sessionId || !(appState.rows || []).length) return;
+  const sm = sessionSummary(appState.rows);
+  const warnLine = (n, txt) => n > 0 ? `<div style="color:#B45309;font-weight:700">${n} ${txt}</div>` : '';
+  const html = `
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+      <div class="smp-stat"><div class="smp-stat-label">Total Item</div><div class="smp-stat-value">${sm.total}</div></div>
+      <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}</div></div>
+    </div>
+    ${warnLine(sm.pending, 'item belum dihitung (akan tercatat "belum dihitung" di laporan)')}
+    ${warnLine(sm.needRecount, 'item perlu hitung ulang')}
+    <div style="margin-top:6px">IRA sementara: <b>${sm.ira}%</b></div>
+    <div style="margin-top:8px;color:var(--tx3);font-size:12px">Setelah selesai, hasil bisa di-export dari layar hasil. Item tidak bisa diedit lagi dari layar ini.</div>`;
+  const choice = await confirmDialog({
+    title: 'Selesaikan STO?', html,
+    okText: 'Ya, Selesai', cancelText: 'Kembali Hitung',
+    extraText: sm.pending > 0 ? `Lihat ${sm.pending} yang belum dihitung` : (sm.needRecount > 0 ? `Lihat ${sm.needRecount} perlu hitung ulang` : '')
+  });
+  if (choice === 'extra') { smpStatusFilter = sm.pending > 0 ? 'pending' : 'recount'; smpRenderLimit = SMP_PAGE; renderSamplingList(); return; }
+  if (choice !== 'ok') return;
+
   if (btn) { btn.disabled = true; btn.innerHTML = `${SVG.loader}<span>Menyimpan...</span>`; }
   // Tandai dulu: mulai saat ini sesi ini tidak boleh turun jadi draft, walau pengiriman ke server gagal.
   localStorage.setItem('sto_final_sid', appState.sessionId);
   const data = await saveSamplingSession('final', false);
   if (data && data.ok) {
-    showToast('STO ditandai selesai', 'success');
     localStorage.removeItem('sto_session_id');
+    renderSamplingResult();
   } else if (data && data.tooLarge) {
     showToast('⚠️ Sesi terlalu besar untuk disimpan ke server. Progres aman di HP. Hubungi admin sebelum menutup aplikasi.', 'error');
   } else if (data && data.busy) {
     showToast('Server sedang sibuk. Status selesai akan dikirim otomatis begitu server siap.', 'info');
   } else if (!(data && data.authExpired)) {
-    showToast('⚠️ Belum tersimpan ke server (offline?). Progres aman di HP, coba "Tandai Selesai" lagi saat sinyal ada.', 'error');
+    showToast('⚠️ Belum tersimpan ke server (offline?). Progres aman di HP, coba "Selesai STO" lagi saat sinyal ada.', 'error');
   }
   if (btn) { btn.disabled = false; btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Selesai STO`; }
+}
+
+// #7: layar hasil setelah sesi berhasil ditandai selesai.
+function renderSamplingResult() {
+  const sm = sessionSummary(appState.rows);
+  const acc = appState.currentAccount;
+  const iraCls = sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad');
+  const MAXN = 15;
+  const list = sm.diffs.slice(0, MAXN).map(({ r, c }) => {
+    const meta = VARIANCE_META[c.status] || { label: c.status, color: 'var(--tx2)' };
+    const sel = (c.selisih > 0 ? '+' : '') + c.selisih;
+    return `<div style="padding:9px 0;border-top:1px solid var(--divider)">
+      <div style="display:flex;justify-content:space-between;gap:8px">
+        <div style="font-size:13px;font-weight:700;color:var(--tx);min-width:0;overflow-wrap:anywhere">${escapeHtml(r['Material Code'] || '')}</div>
+        <div style="font-size:11.5px;font-weight:700;color:${meta.color};flex-shrink:0">${escapeHtml(meta.label)}</div>
+      </div>
+      <div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r['Material Name'] || '')}</div>
+      <div style="font-size:11.5px;color:var(--tx3)">${escapeHtml(r['Lokasi'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''} · Sistem ${escapeHtml(r.stokSistem)} → Fisik ${escapeHtml(r.stokFisik)} (<b>${escapeHtml(sel)}</b>)</div>
+    </div>`;
+  }).join('');
+  const more = sm.diffs.length > MAXN ? `<div style="font-size:11.5px;color:var(--tx3);padding-top:8px">dan ${sm.diffs.length - MAXN} item lain — lengkapnya ada di export.</div>` : '';
+  const wrap = document.getElementById('sampling-result-wrap');
+  wrap.innerHTML = `
+    <div class="list-card" style="margin-bottom:12px;border-color:var(--green)">
+      <div style="padding:16px">
+        <div style="font-size:12px;font-weight:800;color:var(--green);letter-spacing:.04em">${SVG.check} STO SELESAI</div>
+        <div style="font-size:12px;color:var(--tx3);margin:2px 0 12px">${escapeHtml(acc ? acc.name : '')} · ${new Date().toLocaleString('id-ID')}</div>
+        <div class="smp-stats">
+          <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}/${sm.total}</div></div>
+          <div class="smp-stat"><div class="smp-stat-label">Belum Dihitung</div><div class="smp-stat-value">${sm.pending}</div></div>
+          <div class="smp-stat ${iraCls}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${sm.ira}% / ${sm.needRecount}</div></div>
+        </div>
+      </div>
+    </div>
+    <button class="btn btn-primary" onclick="exportPdf()" style="margin-bottom:8px">Export PDF</button>
+    <button class="btn btn-secondary" onclick="exportExcel()" style="margin-bottom:8px">Export Excel</button>
+    <div class="list-card" style="margin:12px 0">
+      <div style="padding:12px 16px">
+        <div style="font-weight:700;font-size:13px;color:var(--tx);margin-bottom:2px">Item dengan selisih (${sm.diffs.length})</div>
+        ${sm.diffs.length ? list + more : '<div style="font-size:12px;color:var(--tx3);padding-top:6px">Tidak ada selisih. Semua item yang dihitung sesuai.</div>'}
+      </div>
+    </div>
+    <button class="btn" onclick="resetSamplingState();enterSamplingPage()" style="margin-bottom:8px">Mulai Sesi Baru</button>
+    <button class="btn" onclick="showPage('page-home')">Ke Beranda</button>`;
+  document.getElementById('sampling-active-wrap').style.display = 'none';
+  wrap.style.display = 'block';
+  window.scrollTo(0, 0);
 }
 
 function updateAccountBars() {
@@ -3365,14 +3505,14 @@ function buildStoExportRows(rows) {
   });
 }
 
-function exportPdf() {
+function exportPdf(rowsArg) {
   if (!appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
     return;
   }
 
-  const rows = appState.rows || [];
+  const rows = Array.isArray(rowsArg) ? rowsArg : (appState.rows || []);
   if (!rows.length) {
     showToast('Belum ada data sampling untuk diexport', 'error');
     return;
@@ -3676,14 +3816,14 @@ function exportPdf() {
   showToast('PDF berhasil diexport', 'success');
 }
 
-function exportExcel() {
+function exportExcel(rowsArg) {
   if (!appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
     return;
   }
 
-  const rows = appState.rows || [];
+  const rows = Array.isArray(rowsArg) ? rowsArg : (appState.rows || []);
   if (!rows.length) {
     showToast('Belum ada data sampling untuk diexport', 'error');
     return;
