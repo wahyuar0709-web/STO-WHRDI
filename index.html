@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.41 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.42 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -323,6 +323,28 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .smp-chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .smp-chip.warn{border-color:var(--warn);color:var(--warn)}
 .smp-chip.on.warn{background:var(--warn);border-color:var(--warn);color:#fff}
+/* v4.42: Mode Rak */
+.rak-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 12px;margin-bottom:10px;border-radius:12px;border:1.5px solid var(--bdr);background:var(--card);color:var(--tx2);font-size:13px;font-weight:800;min-height:46px;text-align:left}
+.rak-toggle small{display:block;font-size:11px;font-weight:600;color:var(--tx3);margin-top:1px}
+.rak-toggle.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
+.rak-sw{width:40px;height:22px;border-radius:12px;background:var(--bdr);position:relative;flex-shrink:0}
+.rak-sw i{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.rak-toggle.on .rak-sw{background:var(--blue)}
+.rak-toggle.on .rak-sw i{left:20px}
+.rak-bar{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:10px;margin-bottom:10px}
+.rak-nav{display:flex;align-items:center;gap:8px}
+.rak-nav-btn{width:46px;height:46px;flex-shrink:0;border-radius:12px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx);font-size:16px;font-weight:800}
+.rak-nav-btn:active{background:var(--blue-lt);color:var(--blue)}
+.rak-nav-mid{flex:1;min-width:0;text-align:center}
+.rak-title{font-size:18px;font-weight:800;color:var(--tx);overflow-wrap:anywhere}
+.rak-sub{font-size:12px;font-weight:700;color:var(--tx2);margin-top:1px}
+.rak-prog{height:6px;border-radius:4px;background:var(--bdr);overflow:hidden;margin-top:6px}
+.rak-prog>span{display:block;height:100%;background:var(--blue);border-radius:4px;transition:width .2s}
+.rak-prog.done>span{background:var(--green)}
+.rak-listbtn{width:100%;margin-top:8px;padding:9px;border-radius:10px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-size:12px;font-weight:800}
+.rak-chip{display:inline-block;padding:2px 8px;border-radius:10px;background:var(--card);border:1px solid var(--bdr);color:var(--tx2);font-size:11.5px;font-weight:700;margin:3px 5px 0 0;overflow-wrap:anywhere}
+.rak-chip.batch{color:var(--blue);border-color:var(--blue)}
+.rak-chip.new{color:var(--warn);border-color:var(--warn)}
 .smp-stat{background:var(--card);border-radius:var(--r-lg);padding:16px 14px;border:1px solid var(--bdr);
   text-align:center;box-shadow:var(--sh)}
 .smp-stat-ic{width:32px;height:32px;border-radius:9px;background:var(--blue-lt);color:var(--blue);
@@ -796,14 +818,19 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
         </div>
 
         <div id="sampling-save-status" style="margin-bottom:10px"></div>
+        <button type="button" id="smp-rak-toggle" class="rak-toggle" onclick="toggleRakMode()" aria-pressed="false">
+          <span>📍 Mode Rak<small>Hitung per rak: semua item &amp; batch di satu rak berurutan</small></span>
+          <span class="rak-sw"><i></i></span>
+        </button>
         <div style="display:flex;gap:8px;margin-bottom:10px">
           <input type="text" id="smp-search" placeholder="Cari kode/nama/spesifikasi..." oninput="onSamplingSearchInput()"
             style="flex:1;min-width:0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px">
-          <select id="smp-filter-lokasi" onchange="smpRenderLimit=SMP_PAGE;renderSamplingList()"
+          <select id="smp-filter-lokasi" onchange="onLokasiChange()"
             style="padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;max-width:130px">
             <option value="">Semua Lokasi</option>
           </select>
         </div>
+        <div id="smp-rak-bar" class="rak-bar" style="display:none"></div>
         <div id="smp-status-chips" class="smp-chips"></div>
         <div id="smp-filter-info" style="font-size:11px;color:var(--tx3);margin-bottom:8px"></div>
         <button type="button" class="btn btn-secondary" style="margin-bottom:12px" onclick="openNewItemModal()" title="Untuk barang yang kodenya belum pernah terdaftar di master sama sekali">
@@ -941,6 +968,38 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
   </div>
 </div>
 
+<!-- MODAL: TAMBAH BARANG / BATCH DI RAK (Mode Rak, v4.42) -->
+<div id="modal-rak-add" class="modal-overlay">
+  <div class="modal-content">
+    <div class="modal-header">
+      <h2 id="rakadd-title">Tambah di Rak</h2>
+      <button class="modal-close" onclick="closeRakAddModal()">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <span class="settings-hint" style="display:block;margin-bottom:14px">Untuk barang atau batch yang fisiknya ada di rak ini tapi belum ada di daftar. Kalau kodenya sudah ada di master, nama, spesifikasi, dan unit terisi otomatis.</span>
+      <label class="settings-label">Material Code *</label>
+      <input type="text" class="settings-input" id="rakadd-code" placeholder="Ketik kode material" autocapitalize="characters" oninput="onRakAddCodeInput()" style="margin-bottom:6px">
+      <div id="rakadd-found" style="font-size:12px;font-weight:700;margin-bottom:14px;min-height:16px"></div>
+      <label class="settings-label">Nama Material <span id="rakadd-name-req">*</span></label>
+      <input type="text" class="settings-input" id="rakadd-name" style="margin-bottom:14px">
+      <label class="settings-label">Spesifikasi</label>
+      <input type="text" class="settings-input" id="rakadd-spek" placeholder="Opsional" style="margin-bottom:14px">
+      <label class="settings-label">Unit</label>
+      <input type="text" class="settings-input" id="rakadd-unit" placeholder="Contoh: PCS, KG" style="margin-bottom:14px">
+      <label class="settings-label">Batch</label>
+      <input type="text" class="settings-input" id="rakadd-batch" placeholder="Opsional" style="margin-bottom:14px">
+      <label class="settings-label">Stok Fisik (hasil hitung) *</label>
+      <input type="number" inputmode="decimal" min="0" step="any" class="settings-input" id="rakadd-fisik" placeholder="0">
+      <div id="rakadd-status" style="margin-top:10px"></div>
+      <button class="btn btn-primary" style="width:100%;margin-top:16px" onclick="saveRakAdd()">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Tambahkan ke Rak Ini
+      </button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL: KALKULATOR STOK ITEM -->
 <div id="modal-session-detail" class="modal-overlay" onclick="if(event.target===this)closeSessionDetail()">
   <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="sd-title">
@@ -1045,7 +1104,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.41';
+const APP_VERSION = '4.42';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1504,6 +1563,8 @@ function uuid() {
 
 function resetSamplingState() {
   smpStatusFilter = 'all';
+  expandedRows.clear();
+  _rakDoneNotified.clear();
   appState.rows = [];
   appState.sessionId = null;
   localStorage.removeItem('sto_session_id');
@@ -1857,6 +1918,8 @@ function showActiveSession(sessionId, rows) {
   appState.rows = rows;
   appState.sessionId = sessionId;
   smpStatusFilter = 'all';
+  expandedRows.clear();
+  _rakDoneNotified.clear();
   localStorage.setItem('sto_session_id', sessionId);
   document.getElementById('sampling-start-card').style.display = 'none';
   document.getElementById('sampling-resume-banner').innerHTML = '';
@@ -1993,15 +2056,31 @@ function computeIRA(rows) {
 }
 
 let _lokasiSig = '';
+// v4.42: kunci rak. Baris tanpa Lokasi dikelompokkan ke '__none__' ("(Tanpa Lokasi)").
+const RAK_NONE = '__none__';
+function rakKey(r) {
+  const l = r ? r['Lokasi'] : '';
+  return (l === undefined || l === null || String(l).trim() === '') ? RAK_NONE : String(l);
+}
+function rakLabel(key) { return key === RAK_NONE ? '(Tanpa Lokasi)' : key; }
+function rowInLokasi(r, lok) { return !lok || rakKey(r) === lok; }
+function computeRakList(rows) {
+  const set = new Set();
+  let none = false;
+  rows.forEach(r => { const k = rakKey(r); if (k === RAK_NONE) none = true; else set.add(k); });
+  const list = [...set].sort((a, b) => a.localeCompare(b, undefined, { numeric: true, sensitivity: 'base' }));
+  if (none) list.push(RAK_NONE);
+  return list;
+}
 function populateLokasiFilter(rows) {
   const sel = document.getElementById('smp-filter-lokasi');
   if (!sel) return;
   const cur = sel.value;
-  const locs = [...new Set(rows.map(r => r['Lokasi']).filter(Boolean))].sort();
+  const locs = computeRakList(rows);
   const sig = locs.join('\u0001');
   if (sig === _lokasiSig && sel.options.length === locs.length + 1) return; // daftar lokasi tidak berubah -> lewati rebuild
   _lokasiSig = sig;
-  sel.innerHTML = '<option value="">Semua Lokasi</option>' + locs.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(l)}</option>`).join('');
+  sel.innerHTML = '<option value="">Semua Lokasi</option>' + locs.map(l => `<option value="${escapeHtml(l)}">${escapeHtml(rakLabel(l))}</option>`).join('');
   if (locs.includes(cur)) sel.value = cur;
 }
 
@@ -2018,6 +2097,12 @@ const debouncedRenderHistory = debounce(() => renderHistoryList(), 200);
 function loadMoreSampling() { smpRenderLimit += SMP_PAGE; renderSamplingList(); }
 
 let expandedGroups = new Set(); // kode material yg lagi di-expand (semua item, bukan cuma yg multi lokasi)
+// v4.42 Mode Rak
+let rakMode = false;
+try { rakMode = localStorage.getItem('sto_rak_mode') === '1'; } catch (e) {}
+const expandedRows = new Set();      // index baris yg detailnya dibuka (Mode Rak)
+const _rakDoneNotified = new Set();  // rak yg sudah diberi toast "selesai"
+let _rakOverviewList = [];           // urutan rak di ringkasan (onclick by index)
 
 function renderSamplingList() {
   const el = document.getElementById('sampling-list');
@@ -2037,7 +2122,7 @@ function renderSamplingList() {
   const search = (document.getElementById('smp-search')?.value || '').trim().toLowerCase();
   const lokasiFilter = document.getElementById('smp-filter-lokasi')?.value || '';
   const indexed = rows.map((r, i) => ({ r, i })).filter(({ r }) => {
-    if (lokasiFilter && r['Lokasi'] !== lokasiFilter) return false;
+    if (!rowInLokasi(r, lokasiFilter)) return false;
     if (search) {
       const hay = `${r['Material Code'] || ''} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''}`.toLowerCase();
       if (!hay.includes(search)) return false;
@@ -2046,7 +2131,11 @@ function renderSamplingList() {
   });
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) infoEl.dataset.shown = search ? `${indexed.length} item cocok` : '';
+  updateRakToggleUi();
   refreshScopedUi(rows);
+
+  // v4.42 Mode Rak: daftar rata per rak (tanpa pengelompokan per material), atau ringkasan semua rak.
+  if (rakMode) { renderRakView(rows, indexed, lokasiFilter, el); return; }
 
   // Kelompokkan berdasarkan Material Code. SEMUA item (1 lokasi maupun banyak)
   // tampil sbg satu baris ringkas bernomor urut, konsisten -> tap utk buka input.
@@ -2156,6 +2245,13 @@ function focusNextQuickInput(fromIdx) {
     go(inputs[k]); showToast('Lanjut ke item yang belum terisi di atas', 'info'); return;
   }
   if (cur) cur.blur();
+  const lokNow = document.getElementById('smp-filter-lokasi')?.value || '';
+  if (rakMode && lokNow) {
+    refreshScopedUi(appState.rows || []);
+    showToast(`Rak ${rakLabel(lokNow)} selesai ✓`, 'success');
+    try { document.getElementById('smp-rak-next')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+    return;
+  }
   showToast('Semua item di daftar ini sudah terisi', 'success');
 }
 
@@ -2164,7 +2260,7 @@ function scopedCounts(rows) {
   const lok = document.getElementById('smp-filter-lokasi')?.value || '';
   let total = 0, pending = 0, recount = 0;
   rows.forEach(r => {
-    if (lok && r['Lokasi'] !== lok) return;
+    if (!rowInLokasi(r, lok)) return;
     total++;
     if (!hasStokValue(r.stokFisik)) { pending++; return; }
     if (classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount) recount++;
@@ -2173,12 +2269,18 @@ function scopedCounts(rows) {
 }
 function refreshScopedUi(rows) {
   const sc = scopedCounts(rows);
-  renderStatusChips(sc.total, sc.pending, sc.recount);
+  const overview = rakMode && !sc.lok;
+  const chipsEl = document.getElementById('smp-status-chips');
+  if (chipsEl) chipsEl.style.display = overview ? 'none' : '';
+  if (!overview) renderStatusChips(sc.total, sc.pending, sc.recount);
+  updateRakBar(sc);
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) {
     const shown = infoEl.dataset.shown || '';
-    infoEl.textContent = sc.lok ? `📍 ${sc.lok}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
+    if (rakMode) infoEl.textContent = shown; // ringkasan rak sudah tampil di bar rak
+    else infoEl.textContent = sc.lok ? `📍 ${rakLabel(sc.lok)}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
   }
+  if (rakMode && sc.lok) refreshRakFoot(sc);
 }
 function renderStatusChips(total, pending, recount) {
   const el = document.getElementById('smp-status-chips');
@@ -2192,6 +2294,343 @@ function setStatusFilter(key) {
   smpStatusFilter = (smpStatusFilter === key && key !== 'all') ? 'all' : key;
   smpRenderLimit = SMP_PAGE;
   renderSamplingList();
+}
+
+// ====== v4.42: MODE RAK ======
+// Hitung per rak: satu rak = satu daftar rata berisi SEMUA item + batch di rak itu (tanpa
+// pengelompokan per Material Code), diisi berurutan, dengan progres per rak dan lompat antar rak.
+function $id(id) { return document.getElementById(id); }
+
+function updateRakToggleUi() {
+  const b = $id('smp-rak-toggle');
+  if (!b) return;
+  b.classList.toggle('on', rakMode);
+  b.setAttribute('aria-pressed', rakMode ? 'true' : 'false');
+}
+
+function toggleRakMode() {
+  rakMode = !rakMode;
+  try { localStorage.setItem('sto_rak_mode', rakMode ? '1' : '0'); } catch (e) {}
+  smpRenderLimit = SMP_PAGE;
+  smpStatusFilter = 'all';
+  renderSamplingList();
+  showToast(rakMode ? 'Mode Rak aktif — pilih rak untuk mulai menghitung' : 'Mode Rak dimatikan', 'info');
+}
+
+function onLokasiChange() {
+  smpRenderLimit = SMP_PAGE;
+  if (rakMode) smpStatusFilter = 'all';
+  renderSamplingList();
+}
+
+function rakStats(rows) {
+  const m = new Map();
+  rows.forEach(r => {
+    const k = rakKey(r);
+    let s = m.get(k);
+    if (!s) { s = { key: k, total: 0, filled: 0, recount: 0 }; m.set(k, s); }
+    s.total++;
+    if (hasStokValue(r.stokFisik)) {
+      s.filled++;
+      if (classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount) s.recount++;
+    }
+  });
+  return m;
+}
+
+function setRak(key) {
+  const sel = $id('smp-filter-lokasi');
+  if (!sel) return;
+  sel.value = key;
+  if (sel.value !== key) sel.value = '';
+  smpRenderLimit = SMP_PAGE;
+  smpStatusFilter = 'all';
+  expandedRows.clear();
+  renderSamplingList();
+  try { $id('smp-rak-toggle')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+}
+function setRakByIdx(n) { if (_rakOverviewList[n] !== undefined) setRak(_rakOverviewList[n]); }
+
+function rakStep(dir) {
+  const list = computeRakList(appState.rows || []);
+  if (!list.length) return;
+  const cur = $id('smp-filter-lokasi')?.value || '';
+  const pos = list.indexOf(cur);
+  const next = pos < 0 ? list[0] : list[(pos + dir + list.length) % list.length];
+  setRak(next);
+}
+
+function goNextIncompleteRak() {
+  const rows = appState.rows || [];
+  const list = computeRakList(rows);
+  const stats = rakStats(rows);
+  const cur = $id('smp-filter-lokasi')?.value || '';
+  const pos = list.indexOf(cur);
+  for (let k = 1; k <= list.length; k++) {
+    const key = list[(pos + k + list.length) % list.length];
+    if (key === cur) continue;
+    const s = stats.get(key);
+    if (s && s.filled < s.total) { setRak(key); return; }
+  }
+  showToast('Semua rak sudah terisi lengkap 🎉', 'success');
+  setRak('');
+}
+
+function updateRakBar(sc) {
+  const bar = $id('smp-rak-bar');
+  if (!bar) return;
+  if (!rakMode || !sc.lok) { bar.style.display = 'none'; return; }
+  const done = sc.total - sc.pending;
+  const pct = sc.total ? Math.round((done / sc.total) * 100) : 0;
+  const complete = sc.total > 0 && sc.pending === 0;
+  const html = `
+    <div class="rak-nav">
+      <button type="button" class="rak-nav-btn" onclick="rakStep(-1)" aria-label="Rak sebelumnya">◀</button>
+      <div class="rak-nav-mid">
+        <div class="rak-title">📍 ${escapeHtml(rakLabel(sc.lok))}</div>
+        <div class="rak-sub">${done}/${sc.total} baris terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${complete ? ' · ✓ selesai' : ''}</div>
+        <div class="rak-prog${complete ? ' done' : ''}"><span style="width:${pct}%"></span></div>
+      </div>
+      <button type="button" class="rak-nav-btn" onclick="rakStep(1)" aria-label="Rak berikutnya">▶</button>
+    </div>
+    <button type="button" class="rak-listbtn" onclick="setRak('')">☰ Daftar semua rak</button>`;
+  bar.style.display = 'block';
+  if (bar.dataset.sig !== html) { bar.innerHTML = html; bar.dataset.sig = html; }
+}
+
+function notifyRakDone(rows) {
+  if (!rakMode) return;
+  const sc = scopedCounts(rows);
+  if (!sc.lok) return;
+  if (sc.total > 0 && sc.pending === 0) {
+    if (!_rakDoneNotified.has(sc.lok)) {
+      _rakDoneNotified.add(sc.lok);
+      showToast(`Rak ${rakLabel(sc.lok)} selesai ✓${sc.recount ? ' — ' + sc.recount + ' perlu hitung ulang' : ''}`, 'success');
+    }
+  } else {
+    _rakDoneNotified.delete(sc.lok);
+  }
+}
+
+function rakFootHtml(sc) {
+  const complete = sc.total > 0 && sc.pending === 0;
+  return `
+    <button type="button" class="btn btn-secondary" style="width:100%;margin-top:4px" onclick="openRakAddModal()">
+      <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Ada barang / batch lain di rak ini?
+    </button>
+    <button type="button" id="smp-rak-next" class="btn ${complete ? 'btn-primary' : 'btn-secondary'}" style="width:100%;margin-top:8px" onclick="${complete ? 'goNextIncompleteRak()' : 'rakStep(1)'}">
+      ${complete ? '✓ Rak selesai — lanjut rak yang belum selesai ▶' : 'Rak berikutnya ▶'}
+    </button>`;
+}
+function refreshRakFoot(sc) {
+  const el = $id('smp-rak-foot');
+  if (!el) return;
+  const html = rakFootHtml(sc);
+  if (el.dataset.sig !== html) { el.innerHTML = html; el.dataset.sig = html; }
+}
+
+function rakLineMeta(i) {
+  const r = appState.rows[i];
+  if (!r || !hasStokValue(r.stokFisik)) {
+    return { border: 'var(--bdr)', bg: 'var(--card)', badge: `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>` };
+  }
+  const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+  if (c.needRecount) {
+    return { border: 'var(--warn)', bg: 'var(--warn-lt)', badge: `<span class="status-pill" style="background:#FEF3C7;color:var(--warn)">${SVG.warn} Cek Ulang</span>` };
+  }
+  return { border: 'var(--green)', bg: 'var(--green-lt)', badge: `<span class="status-pill" style="background:var(--card);color:var(--green)">✓ Terisi</span>` };
+}
+
+function refreshRakLine(idx) {
+  const card = $id(`smp-rakline-${idx}`);
+  if (!card) return;
+  const m = rakLineMeta(idx);
+  card.style.background = m.bg;
+  card.style.borderLeftColor = m.border;
+  const b = $id(`smp-rakbadge-${idx}`);
+  if (b) b.innerHTML = m.badge;
+}
+
+function toggleRakLine(i) {
+  if (expandedRows.has(i)) expandedRows.delete(i); else expandedRows.add(i);
+  renderSamplingList();
+}
+
+function renderRakLine(i, num) {
+  const r = appState.rows[i];
+  const m = rakLineMeta(i);
+  const isOpen = expandedRows.has(i);
+  const unit = r['Unit'] ? `<span class="rak-chip">Unit ${escapeHtml(r['Unit'])}</span>` : '';
+  const batch = r['Batch'] ? `<span class="rak-chip batch">🏷 Batch ${escapeHtml(r['Batch'])}</span>` : `<span class="rak-chip">Tanpa batch</span>`;
+  const added = (r.rakAdded || r.isNewItem) ? `<span class="rak-chip new">＋ Ditemukan saat STO</span>` : '';
+  return `
+    <div class="smp-group-card" id="smp-rakline-${i}" style="border-left:4px solid ${m.border};background:${m.bg}">
+      <div class="smp-group-head" onclick="toggleRakLine(${i})">
+        <div class="smp-idx-badge" style="flex-shrink:0">${num}</div>
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:800;font-size:15px;color:var(--tx);overflow-wrap:anywhere">${escapeHtml(r['Material Code'] || '-')}</div>
+          <div style="font-size:13px;font-weight:700;color:var(--tx);margin-top:2px;overflow-wrap:anywhere">${escapeHtml(r['Material Name'] || '-')}</div>
+          ${r['Spesifikasi'] ? `<div style="font-size:12px;font-weight:600;color:var(--tx2);margin-top:1px;overflow-wrap:anywhere">${escapeHtml(r['Spesifikasi'])}</div>` : ''}
+          <div>${batch}${unit}${added}</div>
+        </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
+          <span id="smp-rakbadge-${i}">${m.badge}</span>
+          <svg class="ic" style="width:16px;height:16px;transform:rotate(${isOpen ? '180' : '0'}deg);transition:transform .15s;flex-shrink:0" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+        </div>
+      </div>
+      ${isOpen ? `
+      <div class="smp-group-sub">
+        ${renderItemDetailPanel(i)}
+        <div style="padding:4px 8px 10px">
+          <button type="button" class="btn btn-primary" style="width:100%" onclick="saveItemNow(${i})">
+            <svg class="ic" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
+            <span id="smp-savebtn-${i}">Simpan</span>
+          </button>
+        </div>
+      </div>` : renderQuickRow(i)}
+    </div>`;
+}
+
+function renderRakOverview(rows, indexed, el) {
+  const stats = rakStats(rows);
+  const search = (document.getElementById('smp-search')?.value || '').trim();
+  let keys = computeRakList(rows);
+  if (search) { const hit = new Set(indexed.map(({ r }) => rakKey(r))); keys = keys.filter(k => hit.has(k)); }
+  _rakOverviewList = keys;
+  let doneRaks = 0;
+  keys.forEach(k => { const s = stats.get(k); if (s && s.total > 0 && s.filled === s.total) doneRaks++; });
+  const shown = keys.slice(0, smpRenderLimit);
+  let html = `<div style="font-size:12px;font-weight:700;color:var(--tx2);margin:0 2px 10px">${keys.length} rak${search ? ' berisi “' + escapeHtml(search) + '”' : ''} · ${doneRaks} selesai. Pilih rak untuk mulai menghitung.</div>`;
+  if (!keys.length) {
+    html += `<div style="text-align:center;padding:24px 8px;color:var(--tx3);font-weight:700">${rows.length ? 'Tidak ada rak yang cocok dengan pencarian' : 'Belum ada data'}</div>`;
+  }
+  html += shown.map((k, n) => {
+    const s = stats.get(k) || { total: 0, filled: 0, recount: 0 };
+    const complete = s.total > 0 && s.filled === s.total;
+    const pct = s.total ? Math.round((s.filled / s.total) * 100) : 0;
+    const border = s.recount ? 'var(--warn)' : (complete ? 'var(--green)' : (s.filled ? 'var(--blue)' : 'var(--bdr)'));
+    const bg = s.recount ? 'var(--warn-lt)' : (complete ? 'var(--green-lt)' : (s.filled ? 'var(--blue-lt)' : 'var(--card)'));
+    return `
+    <div class="smp-group-card" style="border-left:4px solid ${border};background:${bg}">
+      <div class="smp-group-head" onclick="setRakByIdx(${n})">
+        <div style="min-width:0;flex:1">
+          <div style="font-weight:800;font-size:16px;color:var(--tx);overflow-wrap:anywhere">📍 ${escapeHtml(rakLabel(k))}</div>
+          <div style="font-size:12px;font-weight:700;color:var(--tx2);margin-top:2px">${s.filled}/${s.total} baris terisi${s.recount ? ' · ' + s.recount + ' perlu hitung ulang' : ''}${complete ? ' · ✓ selesai' : ''}</div>
+          <div class="rak-prog${complete ? ' done' : ''}"><span style="width:${pct}%"></span></div>
+        </div>
+        <svg class="ic" style="width:18px;height:18px;flex-shrink:0;transform:rotate(-90deg)" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </div>
+    </div>`;
+  }).join('');
+  if (keys.length > shown.length) {
+    html += `<div style="padding:10px 8px 16px"><button type="button" class="btn btn-secondary" style="width:100%" onclick="loadMoreSampling()">Muat ${Math.min(SMP_PAGE, keys.length - shown.length)} lagi (${shown.length} dari ${keys.length} rak)</button></div>`;
+  }
+  el.innerHTML = html;
+}
+
+function renderRakView(rows, indexed, lok, el) {
+  if (!lok) { renderRakOverview(rows, indexed, el); return; }
+  let lines = indexed.slice();
+  lines.sort((a, b) =>
+    String(a.r['Material Code'] || '').localeCompare(String(b.r['Material Code'] || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
+    String(a.r['Batch'] || '').localeCompare(String(b.r['Batch'] || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
+    a.i - b.i);
+  if (smpStatusFilter === 'pending') lines = lines.filter(({ r }) => !hasStokValue(r.stokFisik));
+  else if (smpStatusFilter === 'recount') lines = lines.filter(({ r }) => hasStokValue(r.stokFisik) && classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount);
+  const shown = lines.slice(0, smpRenderLimit);
+  let html = shown.map(({ i }, k) => renderRakLine(i, k + 1)).join('');
+  if (!lines.length) {
+    const msg = smpStatusFilter === 'pending' ? '🎉 Semua baris di rak ini sudah dihitung'
+      : smpStatusFilter === 'recount' ? '✓ Tidak ada baris yang perlu dihitung ulang'
+      : 'Tidak ada baris yang cocok dengan pencarian';
+    html = `<div style="text-align:center;padding:24px 8px;color:var(--tx3);font-weight:700">${msg}</div>`;
+  }
+  if (lines.length > shown.length) {
+    html += `<div style="padding:10px 8px 16px"><button type="button" class="btn btn-secondary" style="width:100%" onclick="loadMoreSampling()">Muat ${Math.min(SMP_PAGE, lines.length - shown.length)} lagi (${shown.length} dari ${lines.length} baris)</button></div>`;
+  }
+  const footHtml = rakFootHtml(scopedCounts(rows));
+  html += `<div id="smp-rak-foot" style="padding:4px 0 16px"></div>`;
+  el.innerHTML = html;
+  const foot = $id('smp-rak-foot');
+  if (foot) { foot.innerHTML = footHtml; foot.dataset.sig = footHtml; }
+}
+
+let _rakAddAuto = false;
+function openRakAddModal() {
+  const lok = $id('smp-filter-lokasi')?.value || '';
+  if (!lok) { showToast('Pilih rak dulu', 'error'); return; }
+  ['code', 'name', 'spek', 'unit', 'batch', 'fisik'].forEach(f => { $id('rakadd-' + f).value = ''; });
+  _rakAddAuto = false;
+  $id('rakadd-found').innerHTML = '';
+  $id('rakadd-status').innerHTML = '';
+  $id('rakadd-title').textContent = 'Tambah di Rak ' + rakLabel(lok);
+  $id('modal-rak-add').classList.add('open');
+}
+function closeRakAddModal() { $id('modal-rak-add').classList.remove('open'); }
+
+function findMasterByCode(code) {
+  const c = String(code || '').trim().toLowerCase();
+  if (!c) return null;
+  return (appState.rows || []).find(r => String(r['Material Code'] || '').trim().toLowerCase() === c) || null;
+}
+function onRakAddCodeInput() {
+  const code = $id('rakadd-code').value.trim();
+  const found = $id('rakadd-found');
+  if (!code) { found.innerHTML = ''; return; }
+  const m = findMasterByCode(code);
+  if (m) {
+    $id('rakadd-name').value = m['Material Name'] || '';
+    $id('rakadd-spek').value = m['Spesifikasi'] || '';
+    $id('rakadd-unit').value = m['Unit'] || '';
+    _rakAddAuto = true;
+    found.innerHTML = `<span style="color:var(--green)">✓ Kode ada di master — nama, spesifikasi, unit terisi otomatis</span>`;
+  } else {
+    if (_rakAddAuto) { ['name', 'spek', 'unit'].forEach(f => { $id('rakadd-' + f).value = ''; }); _rakAddAuto = false; }
+    found.innerHTML = `<span style="color:var(--warn)">Kode belum ada di master — isi nama &amp; unit (dicatat sebagai item baru)</span>`;
+  }
+}
+
+function saveRakAdd() {
+  const lok = $id('smp-filter-lokasi')?.value || '';
+  if (!lok) { showError('rakadd-status', 'Pilih rak dulu'); return; }
+  const code = $id('rakadd-code').value.trim();
+  const batch = $id('rakadd-batch').value.trim();
+  const fisikRaw = $id('rakadd-fisik').value;
+  if (!code) { showError('rakadd-status', 'Material Code wajib diisi'); return; }
+  if (fisikRaw === '' || isNaN(Number(fisikRaw)) || Number(fisikRaw) < 0) { showError('rakadd-status', 'Stok fisik wajib diisi angka (boleh 0)'); return; }
+
+  const master = findMasterByCode(code);
+  const name = master ? (master['Material Name'] || '') : $id('rakadd-name').value.trim();
+  if (!master && !name) { showError('rakadd-status', 'Kode baru: Nama Material wajib diisi'); return; }
+
+  const dup = (appState.rows || []).some(r =>
+    rakKey(r) === lok &&
+    String(r['Material Code'] || '').trim().toLowerCase() === code.toLowerCase() &&
+    String(r['Batch'] || '').trim().toLowerCase() === batch.toLowerCase());
+  if (dup) { showError('rakadd-status', 'Kode + batch ini sudah ada di rak ini. Isi langsung di daftar.'); return; }
+
+  const lokVal = lok === RAK_NONE ? '' : lok;
+  appState.rows.push({
+    'Material Code': master ? (master['Material Code'] || code) : code,
+    'Material Name': name,
+    'Spesifikasi': master ? (master['Spesifikasi'] || '') : $id('rakadd-spek').value.trim(),
+    'Unit': master ? (master['Unit'] || '') : $id('rakadd-unit').value.trim(),
+    'Supplier': master ? (master['Supplier'] || '') : '',
+    'Batch': batch,
+    'Lokasi': lokVal,
+    'Tanggal Kedatangan': '',
+    stokSistem: 0,
+    stokFisik: Number(fisikRaw),
+    calcNote: `Ditemukan di rak ${rakLabel(lok)} saat STO (belum tercatat di master untuk kode/batch/lokasi ini)`,
+    isNewItem: !master,
+    rakAdded: true
+  });
+  const newIdx = appState.rows.length - 1;
+  closeRakAddModal();
+  renderSamplingList();
+  scheduleAutosave();
+  showToast('Ditambahkan ke rak ' + rakLabel(lok), 'success');
+  try { $id(`smp-rakline-${newIdx}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
 }
 
 function groupDomId(code) {
@@ -2444,6 +2883,7 @@ function refreshItemBadge(idx) {
   const r = appState.rows[idx];
   if (!r) return;
   const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+  if (rakMode) refreshRakLine(idx);
   const deltaEl = document.getElementById(`smp-delta-${idx}`);
   const recountEl = document.getElementById(`smp-recount-${idx}`);
   const cardEl = null; // (id smp-card-* tidak ada lagi di layout grup)
@@ -2503,6 +2943,7 @@ const scheduleIraRefresh = debounce(() => {
   const rows = appState.rows || [];
   const { ira, needRecount, counted } = computeIRA(rows);
   refreshScopedUi(rows);
+  notifyRakDone(rows);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
