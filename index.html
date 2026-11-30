@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.32 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.33 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -311,6 +311,18 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .smp-group-card{background:var(--card);border-radius:var(--r-lg);box-shadow:var(--sh);margin-bottom:12px}
 .smp-group-head{padding:12px 14px;display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer}
 .smp-group-sub{padding:0 8px 8px}
+.smp-qrow{display:flex;align-items:center;gap:8px;padding:0 14px 10px}
+.smp-qrow input{flex:1;min-width:0;padding:12px;border:1.5px solid var(--bdr);border-radius:12px;font-size:18px;font-weight:800;background:var(--card);color:var(--tx)}
+.smp-qrow input:focus{outline:none;border-color:var(--blue)}
+.smp-qrow .calc-btn{width:48px;height:48px}
+.smp-qhint{padding:0 14px 10px;margin-top:-4px;font-size:12px;font-weight:700;color:var(--warn)}
+.smp-qhint:empty{padding:0}
+.smp-chips{display:flex;gap:6px;overflow-x:auto;margin-bottom:10px;-webkit-overflow-scrolling:touch}
+.smp-chip{flex-shrink:0;padding:8px 12px;min-height:38px;border-radius:20px;border:1px solid var(--bdr);background:var(--card);color:var(--tx2);font-size:12px;font-weight:700}
+.smp-chip b{font-weight:800}
+.smp-chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
+.smp-chip.warn{border-color:var(--warn);color:var(--warn)}
+.smp-chip.on.warn{background:var(--warn);border-color:var(--warn);color:#fff}
 .smp-stat{background:var(--card);border-radius:var(--r-lg);padding:16px 14px;border:1px solid var(--bdr);
   text-align:center;box-shadow:var(--sh)}
 .smp-stat-ic{width:32px;height:32px;border-radius:9px;background:var(--blue-lt);color:var(--blue);
@@ -781,6 +793,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
             <option value="">Semua Lokasi</option>
           </select>
         </div>
+        <div id="smp-status-chips" class="smp-chips"></div>
         <div id="smp-filter-info" style="font-size:11px;color:var(--tx3);margin-bottom:8px"></div>
         <button type="button" class="btn btn-secondary" style="margin-bottom:12px" onclick="openNewItemModal()" title="Untuk barang yang kodenya belum pernah terdaftar di master sama sekali">
           <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Tambah Item Baru (belum ada di master)
@@ -1000,7 +1013,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.32';
+const APP_VERSION = '4.33';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1401,10 +1414,15 @@ const DATAJSON_WARN_CHARS = 40000;
 let _sizeWarnedFor = '';        // sessionId yang sudah diberi peringatan ukuran (supaya toast tidak berulang)
 
 // Jadwalkan autosave (debounce 1,5 dtk). `after` dijalankan setelah simpan dipicu.
+let _localTimer = null;
 function scheduleAutosave(after) {
   _savePending = true;
+  // Backup lokal cepat (250 ms) terpisah dari kirim jaringan (1,5 dtk).
+  clearTimeout(_localTimer);
+  _localTimer = setTimeout(() => saveSamplingSession('draft', true, true), 250);
   clearTimeout(samplingSaveTimer);
   samplingSaveTimer = setTimeout(() => {
+    clearTimeout(_localTimer);
     _savePending = false;
     saveSamplingSession('draft', false);
     if (after) after();
@@ -1415,6 +1433,7 @@ function scheduleAutosave(after) {
 // halaman ditutup, supaya angka terakhir yang diketik tidak hilang.
 function flushAutosaveNow() {
   if (!_savePending) return;
+  clearTimeout(_localTimer);
   clearTimeout(samplingSaveTimer);
   _savePending = false;
   saveSamplingSession('draft', true);
@@ -1426,6 +1445,7 @@ function uuid() {
 }
 
 function resetSamplingState() {
+  smpStatusFilter = 'all';
   appState.rows = [];
   appState.sessionId = null;
   localStorage.removeItem('sto_session_id');
@@ -1610,6 +1630,7 @@ async function startSampling() {
       stokFisik: ''
     }));
     appState.sessionId = uuid();
+    smpStatusFilter = 'all';
     localStorage.setItem('sto_session_id', appState.sessionId);
     document.getElementById('sampling-start-card').style.display = 'none';
     document.getElementById('sampling-active-wrap').style.display = 'block';
@@ -1874,7 +1895,7 @@ function renderSamplingList() {
   document.getElementById('smp-total').textContent = rows.length;
   document.getElementById('smp-filled').textContent = rows.filter(r => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
 
-  const { ira, needRecount } = computeIRA(rows);
+  const { ira, needRecount, counted } = computeIRA(rows);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${ira}% / ${needRecount}`;
@@ -1882,6 +1903,7 @@ function renderSamplingList() {
     iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
     iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
   }
+  renderStatusChips(rows.length, rows.length - counted, needRecount);
 
   populateLokasiFilter(rows);
   const search = (document.getElementById('smp-search')?.value || '').trim().toLowerCase();
@@ -1906,13 +1928,96 @@ function renderSamplingList() {
     groups.get(code).push(entry);
   });
 
-  const allGroups = [...groups.values()];
+  let allGroups = [...groups.values()];
+  if (smpStatusFilter === 'pending') {
+    allGroups = allGroups.filter(g => g.some(({ r }) => !hasStokValue(r.stokFisik)));
+  } else if (smpStatusFilter === 'recount') {
+    allGroups = allGroups.filter(g => g.some(({ r }) => hasStokValue(r.stokFisik) && classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount));
+  }
   const shown = allGroups.slice(0, smpRenderLimit);
   let html = shown.map((group, gi) => renderGroupRow(group, gi + 1)).join('');
+  if (!allGroups.length && rows.length) {
+    const msg = smpStatusFilter === 'pending' ? '🎉 Semua item sudah dihitung'
+      : smpStatusFilter === 'recount' ? '✓ Tidak ada item yang perlu dihitung ulang'
+      : 'Tidak ada item yang cocok dengan pencarian/filter';
+    html = `<div style="text-align:center;padding:24px 8px;color:var(--tx3);font-weight:700">${msg}</div>`;
+  }
   if (allGroups.length > shown.length) {
     html += `<div style="padding:10px 8px 16px"><button type="button" class="btn btn-secondary" style="width:100%" onclick="loadMoreSampling()">Muat ${Math.min(SMP_PAGE, allGroups.length - shown.length)} lagi (${shown.length} dari ${allGroups.length} item)</button></div>`;
   }
   el.innerHTML = html;
+}
+
+// ====== INPUT CEPAT DI BARIS (item 1 lokasi/batch: tanpa buka detail) ======
+let smpStatusFilter = 'all'; // 'all' | 'pending' | 'recount'
+const _recountAlerted = new WeakSet();
+const SVG_CALC = '<svg class="ic" style="width:22px;height:22px" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15v3"/></svg>';
+
+function describeVariance(c) {
+  if (c.status === 'criticalShort') return 'stok fisik 0, sistem mencatat ada stok';
+  if (c.status === 'unrecorded') return 'ada stok fisik tapi tidak tercatat di sistem';
+  return `selisih ${c.variancePercent.toFixed(1)}% (toleransi ${appState.config.tolerancePercent || 2}%)`;
+}
+
+function quickHintHtml(i) {
+  const r = appState.rows[i];
+  if (!r || !hasStokValue(r.stokFisik)) return '';
+  const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+  return c.needRecount ? `${SVG.warn} Hitung ulang — ${describeVariance(c)}` : '';
+}
+
+function renderQuickRow(i) {
+  const r = appState.rows[i];
+  const unit = r['Unit'] ? escapeHtml(r['Unit']) : '';
+  return `
+      <div class="smp-qrow">
+        <input type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0" id="smp-qin-${i}" data-qin="1"
+          placeholder="${unit ? 'Stok fisik (' + unit + ')' : 'Stok fisik'}" value="${hasStokValue(r.stokFisik) ? r.stokFisik : ''}"
+          oninput="updateStokFisik(${i}, this.value)" onkeydown="onQuickKey(event, ${i})">
+        <button type="button" class="calc-btn" onclick="openCalcModal(${i})" title="Kalkulator (hitung per kemasan)">${SVG_CALC}</button>
+      </div>
+      <div class="smp-qhint" id="smp-qhint-${i}">${quickHintHtml(i)}</div>`;
+}
+
+function setStokInputs(idx, val) {
+  ['smp-input-', 'smp-qin-'].forEach(prefix => {
+    const el = document.getElementById(prefix + idx);
+    if (el) el.value = val;
+  });
+}
+
+function onQuickKey(e, i) {
+  if (e.key !== 'Enter') return;
+  e.preventDefault();
+  focusNextQuickInput(i);
+}
+
+// Enter = lompat ke item BERIKUTNYA yang belum diisi.
+function focusNextQuickInput(fromIdx) {
+  const inputs = [...document.querySelectorAll('#sampling-list input[data-qin]')];
+  const cur = document.getElementById(`smp-qin-${fromIdx}`);
+  const pos = inputs.indexOf(cur);
+  const go = (el) => { el.focus(); try { el.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {} };
+  for (let k = pos + 1; k < inputs.length; k++) if (inputs[k].value === '') { go(inputs[k]); return; }
+  for (let k = 0; k < pos; k++) if (inputs[k].value === '') {
+    go(inputs[k]); showToast('Lanjut ke item yang belum terisi di atas', 'info'); return;
+  }
+  if (cur) cur.blur();
+  showToast('Semua item di daftar ini sudah terisi', 'success');
+}
+
+function renderStatusChips(total, pending, recount) {
+  const el = document.getElementById('smp-status-chips');
+  if (!el) return;
+  const chip = (key, label, n, warn) =>
+    `<button type="button" class="smp-chip${smpStatusFilter === key ? ' on' : ''}${warn && n > 0 ? ' warn' : ''}" onclick="setStatusFilter('${key}')">${label} <b>${n}</b></button>`;
+  el.innerHTML = chip('all', 'Semua', total) + chip('pending', 'Belum dihitung', pending) + chip('recount', 'Perlu hitung ulang', recount, true);
+}
+
+function setStatusFilter(key) {
+  smpStatusFilter = (smpStatusFilter === key && key !== 'all') ? 'all' : key;
+  smpRenderLimit = SMP_PAGE;
+  renderSamplingList();
 }
 
 function groupDomId(code) {
@@ -1969,6 +2074,7 @@ function renderGroupRow(group, num) {
           <svg class="ic" style="width:16px;height:16px;transform:rotate(${isOpen ? '180' : '0'}deg);transition:transform .15s;flex-shrink:0" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
         </div>
       </div>
+      ${(!isMulti && !isOpen) ? renderQuickRow(group[0].i) : ''}
       ${isOpen ? `
       <div class="smp-group-sub">
         ${group.map(({ i }) => renderItemDetailPanel(i)).join('')}
@@ -2208,13 +2314,17 @@ function refreshItemBadge(idx) {
     if (gcardEl) gcardEl.style.borderLeftColor = borderColor;
   }
 
+  const hintEl = document.getElementById(`smp-qhint-${idx}`);
+  if (hintEl) hintEl.innerHTML = quickHintHtml(idx);
+
   scheduleIraRefresh();
 }
 
 // IRA butuh memindai semua baris -> jangan di setiap digit; cukup setelah jeda singkat.
 const scheduleIraRefresh = debounce(() => {
   const rows = appState.rows || [];
-  const { ira, needRecount } = computeIRA(rows);
+  const { ira, needRecount, counted } = computeIRA(rows);
+  renderStatusChips(rows.length, rows.length - counted, needRecount);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${ira}% / ${needRecount}`;
@@ -2235,6 +2345,7 @@ function updateItemField(idx, field, value) {
 }
 
 function saveItemNow(idx) {
+  clearTimeout(_localTimer);
   clearTimeout(samplingSaveTimer);
   _savePending = false;
   const btnEl = document.getElementById(`smp-savebtn-${idx}`);
@@ -2251,8 +2362,7 @@ function hasStokValue(v) { return v !== '' && v !== undefined && v !== null; }
 function updateStokFisik(idx, value) {
   if (value !== '' && Number(value) < 0) {
     value = '0';
-    const el = document.getElementById(`smp-input-${idx}`);
-    if (el) el.value = '0';
+    setStokInputs(idx, '0');
     showToast('Stok fisik tidak boleh negatif', 'error');
   }
   const _had = hasStokValue(appState.rows[idx].stokFisik);
@@ -2272,16 +2382,15 @@ function updateStokFisik(idx, value) {
 // Di-debounce bareng autosave (nunggu 1 detik setelah berhenti ngetik) supaya
 // tidak berisik memicu toast di setiap digit yang diketik.
 function notifyIfBadVariance(idx) {
+  // Dulu toast tiap item (berisik, diabaikan). Sekarang petunjuk menetap di bawah input + kartu oranye
+  // + hitungan di filter; di sini cukup getar singkat SEKALI saat item berubah jadi perlu hitung ulang.
   const r = appState.rows[idx];
-  if (!r || r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return;
+  if (!r || !hasStokValue(r.stokFisik)) return;
   const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-  if (!c.needRecount) return;
-  const kode = r['Material Code'] || 'Item';
-  let detail;
-  if (c.status === 'criticalShort') detail = 'stok fisik = 0, sistem mencatat ada stok — kehilangan total';
-  else if (c.status === 'unrecorded') detail = 'ada stok fisik tapi tidak tercatat di sistem';
-  else detail = `selisih ${c.variancePercent.toFixed(1)}% (di atas toleransi ${appState.config.tolerancePercent || 2}%)`;
-  showToast(`⚠️ ${kode}: ${detail} — wajib hitung ulang`, 'error');
+  if (!c.needRecount) { _recountAlerted.delete(r); return; }
+  if (_recountAlerted.has(r)) return;
+  _recountAlerted.add(r);
+  try { if (navigator.vibrate) navigator.vibrate([90, 50, 90]); } catch (e) {}
 }
 
 // ---- Antrian simpan tunggal: maksimal 1 request in-flight + 1 pending (yang terbaru menang).
@@ -2357,7 +2466,7 @@ function _runCloudSend(payload, resolvers) {
     });
 }
 
-function saveSamplingSession(status, silent) {
+function saveSamplingSession(status, silent, localOnly) {
   if (!appState.sessionId || !appState.currentAccount || !appState.config.cloudSyncUrl) return Promise.resolve({ ok: false });
   // Sesi yang sudah diminta "Selesai" tidak boleh turun kembali jadi draft hanya karena ada edit/autosave
   // sesudahnya (mis. "Selesai" gagal terkirim saat offline lalu operator mengetik lagi).
@@ -2403,6 +2512,7 @@ function saveSamplingSession(status, silent) {
     rev: rev,
     synced: false
   }).catch(() => {}); // best-effort; kegagalan IndexedDB tidak boleh menghentikan alur simpan
+  if (localOnly) return Promise.resolve({ ok: false, localOnly: true }); // backup cepat: tanpa jaringan/UI
 
   // Ukuran dataJson: di atas batas sel Sheets server pasti gagal. Data TETAP aman di IndexedDB,
   // tapi jangan menembak server (percuma, 15 dtk timeout tiap autosave) dan beri tahu operator dengan jelas.
@@ -2821,8 +2931,7 @@ function applyMultiLocResult() {
   if (!validRows.length) { showToast('Isi minimal 1 lokasi dengan qty', 'error'); return; }
   const total = validRows.reduce((sum, r) => sum + Number(r.qty), 0);
   const idx = calcCurrentIdx;
-  const inputEl = document.getElementById(`smp-input-${idx}`);
-  if (inputEl) inputEl.value = total;
+  setStokInputs(idx, total);
   updateStokFisik(idx, total);
   const note = validRows.map(r => `${r.lokasi || '?'}: ${r.qty}`).join(' + ') + ` = ${total}`;
   appState.rows[idx].calcNote = note;
@@ -2846,8 +2955,7 @@ function applyCalcResult(target) {
   }
 
   const idx = calcCurrentIdx;
-  const inputEl = document.getElementById(`smp-input-${idx}`);
-  if (inputEl) inputEl.value = val;
+  setStokInputs(idx, val);
   updateStokFisik(idx, val);
   if (calcNoteDraft) {
     appState.rows[idx].calcNote = calcNoteDraft;
