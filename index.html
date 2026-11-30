@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.42 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.43 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -323,28 +323,35 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .smp-chip.on{background:var(--blue);border-color:var(--blue);color:#fff}
 .smp-chip.warn{border-color:var(--warn);color:var(--warn)}
 .smp-chip.on.warn{background:var(--warn);border-color:var(--warn);color:#fff}
-/* v4.42: Mode Rak */
-.rak-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 12px;margin-bottom:10px;border-radius:12px;border:1.5px solid var(--bdr);background:var(--card);color:var(--tx2);font-size:13px;font-weight:800;min-height:46px;text-align:left}
-.rak-toggle small{display:block;font-size:11px;font-weight:600;color:var(--tx3);margin-top:1px}
-.rak-toggle.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
-.rak-sw{width:40px;height:22px;border-radius:12px;background:var(--bdr);position:relative;flex-shrink:0}
-.rak-sw i{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
-.rak-toggle.on .rak-sw{background:var(--blue)}
-.rak-toggle.on .rak-sw i{left:20px}
-.rak-bar{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:10px;margin-bottom:10px}
-.rak-nav{display:flex;align-items:center;gap:8px}
-.rak-nav-btn{width:46px;height:46px;flex-shrink:0;border-radius:12px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx);font-size:16px;font-weight:800}
-.rak-nav-btn:active{background:var(--blue-lt);color:var(--blue)}
-.rak-nav-mid{flex:1;min-width:0;text-align:center}
-.rak-title{font-size:18px;font-weight:800;color:var(--tx);overflow-wrap:anywhere}
-.rak-sub{font-size:12px;font-weight:700;color:var(--tx2);margin-top:1px}
-.rak-prog{height:6px;border-radius:4px;background:var(--bdr);overflow:hidden;margin-top:6px}
-.rak-prog>span{display:block;height:100%;background:var(--blue);border-radius:4px;transition:width .2s}
-.rak-prog.done>span{background:var(--green)}
-.rak-listbtn{width:100%;margin-top:8px;padding:9px;border-radius:10px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-size:12px;font-weight:800}
-.rak-chip{display:inline-block;padding:2px 8px;border-radius:10px;background:var(--card);border:1px solid var(--bdr);color:var(--tx2);font-size:11.5px;font-weight:700;margin:3px 5px 0 0;overflow-wrap:anywhere}
-.rak-chip.batch{color:var(--blue);border-color:var(--blue)}
-.rak-chip.new{color:var(--warn);border-color:var(--warn)}
+/* v4.43: Mode Jalan */
+.wk-toggle{display:flex;align-items:center;justify-content:space-between;gap:10px;width:100%;padding:10px 12px;margin-bottom:10px;border-radius:12px;border:1.5px solid var(--bdr);background:var(--card);color:var(--tx2);font-size:13px;font-weight:800;min-height:46px;text-align:left}
+.wk-toggle small{display:block;font-size:11px;font-weight:600;color:var(--tx3);margin-top:1px}
+.wk-toggle.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
+.wk-sw{width:40px;height:22px;border-radius:12px;background:var(--bdr);position:relative;flex-shrink:0}
+.wk-sw i{position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:#fff;transition:left .15s}
+.wk-toggle.on .wk-sw{background:var(--blue)}
+.wk-toggle.on .wk-sw i{left:20px}
+.wk-card{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:12px;margin-bottom:10px}
+.wk-h{font-size:12px;font-weight:800;color:var(--tx2);margin:0 0 6px;text-transform:uppercase;letter-spacing:.3px}
+.wk-lbl{display:block;font-size:12px;font-weight:800;color:var(--tx2);margin:12px 0 5px}
+.wk-in{width:100%;padding:11px 12px;border:1.5px solid var(--bdr);border-radius:10px;font-size:16px;background:var(--bg);color:var(--tx)}
+.wk-sug{display:block;width:100%;text-align:left;padding:10px 12px;margin-top:6px;border:1px solid var(--bdr);border-radius:10px;background:var(--bg);color:var(--tx)}
+.wk-sug:active{background:var(--blue-lt)}
+.wk-sug b{font-size:14px;overflow-wrap:anywhere}
+.wk-sug span{display:block;font-size:12px;color:var(--tx2);overflow-wrap:anywhere}
+.wk-sel{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
+.wk-sel .wk-ch{background:var(--bg);border:1px solid var(--bdr);border-radius:10px;padding:6px 10px;font-size:12px;font-weight:800;color:var(--blue);flex-shrink:0}
+.wk-chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:6px}
+.wk-chip{padding:7px 11px;border-radius:16px;border:1.5px solid var(--bdr);background:var(--bg);color:var(--tx2);font-size:12.5px;font-weight:800;overflow-wrap:anywhere}
+.wk-chip.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
+.wk-hint{font-size:11.5px;font-weight:700;min-height:15px;margin-top:5px}
+.wk-line{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--divider)}
+.wk-line .wk-lk{flex:1;min-width:0;font-size:12.5px;font-weight:700;color:var(--tx2);overflow-wrap:anywhere}
+.wk-line input{width:92px;padding:8px;border:1px solid var(--bdr);border-radius:8px;font-size:16px;background:var(--bg);color:var(--tx)}
+.wk-x{width:34px;height:34px;border-radius:8px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-weight:800}
+.wk-stats{display:flex;gap:8px;margin:2px 0 10px}
+.wk-stats button,.wk-stats div{flex:1;padding:9px;border-radius:10px;border:1px solid var(--bdr);background:var(--card);font-size:12px;font-weight:800;color:var(--tx2);text-align:center}
+.wk-stats button.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
 .smp-stat{background:var(--card);border-radius:var(--r-lg);padding:16px 14px;border:1px solid var(--bdr);
   text-align:center;box-shadow:var(--sh)}
 .smp-stat-ic{width:32px;height:32px;border-radius:9px;background:var(--blue-lt);color:var(--blue);
@@ -818,11 +825,11 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
         </div>
 
         <div id="sampling-save-status" style="margin-bottom:10px"></div>
-        <button type="button" id="smp-rak-toggle" class="rak-toggle" onclick="toggleRakMode()" aria-pressed="false">
-          <span>📍 Mode Rak<small>Hitung per rak: semua item &amp; batch di satu rak berurutan</small></span>
-          <span class="rak-sw"><i></i></span>
+        <button type="button" id="smp-walk-toggle" class="wk-toggle" onclick="toggleWalkMode()" aria-pressed="false">
+          <span>🚶 Mode Jalan<small>Keliling rak: catat item yang ditemukan → batch → lokasi → qty. Selisih dihitung per kode+batch (semua lokasi).</small></span>
+          <span class="wk-sw"><i></i></span>
         </button>
-        <div style="display:flex;gap:8px;margin-bottom:10px">
+        <div id="smp-filter-row" style="display:flex;gap:8px;margin-bottom:10px">
           <input type="text" id="smp-search" placeholder="Cari kode/nama/spesifikasi..." oninput="onSamplingSearchInput()"
             style="flex:1;min-width:0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px">
           <select id="smp-filter-lokasi" onchange="onLokasiChange()"
@@ -830,7 +837,6 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
             <option value="">Semua Lokasi</option>
           </select>
         </div>
-        <div id="smp-rak-bar" class="rak-bar" style="display:none"></div>
         <div id="smp-status-chips" class="smp-chips"></div>
         <div id="smp-filter-info" style="font-size:11px;color:var(--tx3);margin-bottom:8px"></div>
         <button type="button" class="btn btn-secondary" style="margin-bottom:12px" onclick="openNewItemModal()" title="Untuk barang yang kodenya belum pernah terdaftar di master sama sekali">
@@ -968,38 +974,6 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
   </div>
 </div>
 
-<!-- MODAL: TAMBAH BARANG / BATCH DI RAK (Mode Rak, v4.42) -->
-<div id="modal-rak-add" class="modal-overlay">
-  <div class="modal-content">
-    <div class="modal-header">
-      <h2 id="rakadd-title">Tambah di Rak</h2>
-      <button class="modal-close" onclick="closeRakAddModal()">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
-      </button>
-    </div>
-    <div class="modal-body">
-      <span class="settings-hint" style="display:block;margin-bottom:14px">Untuk barang atau batch yang fisiknya ada di rak ini tapi belum ada di daftar. Kalau kodenya sudah ada di master, nama, spesifikasi, dan unit terisi otomatis.</span>
-      <label class="settings-label">Material Code *</label>
-      <input type="text" class="settings-input" id="rakadd-code" placeholder="Ketik kode material" autocapitalize="characters" oninput="onRakAddCodeInput()" style="margin-bottom:6px">
-      <div id="rakadd-found" style="font-size:12px;font-weight:700;margin-bottom:14px;min-height:16px"></div>
-      <label class="settings-label">Nama Material <span id="rakadd-name-req">*</span></label>
-      <input type="text" class="settings-input" id="rakadd-name" style="margin-bottom:14px">
-      <label class="settings-label">Spesifikasi</label>
-      <input type="text" class="settings-input" id="rakadd-spek" placeholder="Opsional" style="margin-bottom:14px">
-      <label class="settings-label">Unit</label>
-      <input type="text" class="settings-input" id="rakadd-unit" placeholder="Contoh: PCS, KG" style="margin-bottom:14px">
-      <label class="settings-label">Batch</label>
-      <input type="text" class="settings-input" id="rakadd-batch" placeholder="Opsional" style="margin-bottom:14px">
-      <label class="settings-label">Stok Fisik (hasil hitung) *</label>
-      <input type="number" inputmode="decimal" min="0" step="any" class="settings-input" id="rakadd-fisik" placeholder="0">
-      <div id="rakadd-status" style="margin-top:10px"></div>
-      <button class="btn btn-primary" style="width:100%;margin-top:16px" onclick="saveRakAdd()">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Tambahkan ke Rak Ini
-      </button>
-    </div>
-  </div>
-</div>
-
 <!-- MODAL: KALKULATOR STOK ITEM -->
 <div id="modal-session-detail" class="modal-overlay" onclick="if(event.target===this)closeSessionDetail()">
   <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="sd-title">
@@ -1104,7 +1078,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.42';
+const APP_VERSION = '4.43';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1563,8 +1537,7 @@ function uuid() {
 
 function resetSamplingState() {
   smpStatusFilter = 'all';
-  expandedRows.clear();
-  _rakDoneNotified.clear();
+  walkReset();
   appState.rows = [];
   appState.sessionId = null;
   localStorage.removeItem('sto_session_id');
@@ -1883,7 +1856,7 @@ async function openSessionDetail(sessionId) {
   _detailRows = res.rows || [];
   const sm = sessionSummary(_detailRows);
   const diffKeys = new Set(sm.diffs.map(d => d.r));
-  const rest = _detailRows.filter(r => !diffKeys.has(r));
+  const rest = _detailRows.filter(r => !diffKeys.has(r) && !sm.walkRows.has(r));
   const line = (r, c) => {
     const has = hasStokValue(r.stokFisik);
     const m = c ? (VARIANCE_META[c.status] || {}) : null;
@@ -1895,7 +1868,7 @@ async function openSessionDetail(sessionId) {
       <div style="font-size:11px;color:var(--tx3)">${escapeHtml(r['Lokasi'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''}${has ? ` · Sistem ${escapeHtml(r.stokSistem)} → Fisik ${escapeHtml(r.stokFisik)} (<b>${escapeHtml(sel)}</b>)` : ''}${(r.lokasiAsal && r.lokasiAsal !== r['Lokasi']) || (r.batchAsal && r.batchAsal !== r['Batch']) ? ' · ✎ diubah operator' : ''}</div></div>`;
   };
   const LIM = 100;
-  const rowsHtml = [...sm.diffs.map(d => line(d.r, d.c)), ...rest.map(r => line(r, hasStokValue(r.stokFisik) ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) : null))];
+  const rowsHtml = [...sm.diffs.map(d => line(d.view || d.r, d.c)), ...rest.map(r => line(r, hasStokValue(r.stokFisik) ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) : null))];
   body.innerHTML = `
     <div style="font-size:12px;color:var(--tx3);margin-bottom:8px">Operator: ${escapeHtml(meta.operator || '-')} · ${meta.status === 'draft' ? 'Belum selesai' : 'Selesai'}</div>
     <div class="smp-stats">
@@ -1918,8 +1891,7 @@ function showActiveSession(sessionId, rows) {
   appState.rows = rows;
   appState.sessionId = sessionId;
   smpStatusFilter = 'all';
-  expandedRows.clear();
-  _rakDoneNotified.clear();
+  walkReset();
   localStorage.setItem('sto_session_id', sessionId);
   document.getElementById('sampling-start-card').style.display = 'none';
   document.getElementById('sampling-resume-banner').innerHTML = '';
@@ -2042,14 +2014,64 @@ const VARIANCE_META = {
 // v4.39: belum ada item terhitung -> tampil "–", bukan IRA 100% yang menyesatkan
 function iraLabel(ira, counted) { return counted > 0 ? ira + '%' : '–'; }
 
+// ====== v4.43: AGREGAT PER KODE+BATCH (semua lokasi) ======
+// Baris yang disentuh Mode Jalan (r.walk) dinilai sebagai SATU unit per kode+batch:
+// fisik = jumlah semua lokasi (lokasi yang tidak ditemukan = 0), sistem = jumlah stok sistem semua lokasi.
+// Baris lain (alur lama) tetap dinilai per baris.
+function gkey(r) {
+  return String((r && r['Material Code']) || '').trim().toLowerCase() + '\u0001' + String((r && r['Batch']) || '').trim().toLowerCase();
+}
+let _grp = null, _grpRef = null, _grpLen = -1;
+function invalidateGroups() { _grp = null; }
+function groupMap(rows) {
+  const useCache = !rows || rows === appState.rows;
+  rows = rows || appState.rows || [];
+  if (useCache && _grp && _grpRef === rows && _grpLen === rows.length) return _grp;
+  const m = new Map();
+  rows.forEach(r => {
+    const k = gkey(r);
+    let g = m.get(k);
+    if (!g) { g = { key: k, rows: [], sistem: 0, fisik: 0, counted: false, walk: false }; m.set(k, g); }
+    g.rows.push(r);
+    g.sistem += Number(r.stokSistem) || 0;
+    if (hasStokValue(r.stokFisik)) { g.fisik += Number(r.stokFisik) || 0; g.counted = true; }
+    if (r.walk) g.walk = true;
+  });
+  if (useCache) { _grp = m; _grpRef = rows; _grpLen = rows.length; }
+  return m;
+}
+function classifyRow(r) {
+  const g = groupMap().get(gkey(r));
+  if (g && g.walk) return classifyVariance(g.fisik, g.sistem);
+  return classifyVariance(+r.stokFisik, +r.stokSistem);
+}
+// Daftar unit penilaian: 1 per kode+batch (grup Mode Jalan) atau 1 per baris (alur lama).
+function evalUnits(rows) {
+  rows = rows || [];
+  const gm = groupMap(rows);
+  const seen = new Set(), out = [];
+  rows.forEach(r => {
+    const g = gm.get(gkey(r));
+    if (g && g.walk) {
+      if (seen.has(g.key)) return;
+      seen.add(g.key);
+      const view = { ...g.rows[0], 'Lokasi': g.rows.length > 1 ? 'Semua lokasi' : g.rows[0]['Lokasi'], stokSistem: g.sistem, stokFisik: g.counted ? g.fisik : '' };
+      out.push({ r: view, r0: g.rows[0], counted: g.counted, c: g.counted ? classifyVariance(g.fisik, g.sistem) : null });
+    } else {
+      const has = hasStokValue(r.stokFisik);
+      out.push({ r, r0: r, counted: has, c: has ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) : null });
+    }
+  });
+  return out;
+}
+
 function computeIRA(rows) {
   let counted = 0, accurate = 0, needRecount = 0;
-  rows.forEach(r => {
-    if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return;
+  evalUnits(rows).forEach(u => {
+    if (!u.counted) return;
     counted++;
-    const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-    if (c.status === 'match' || c.status === 'minor') accurate++;
-    if (c.needRecount) needRecount++;
+    if (u.c.status === 'match' || u.c.status === 'minor') accurate++;
+    if (u.c.needRecount) needRecount++;
   });
   const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
   return { ira, needRecount, counted };
@@ -2097,20 +2119,13 @@ const debouncedRenderHistory = debounce(() => renderHistoryList(), 200);
 function loadMoreSampling() { smpRenderLimit += SMP_PAGE; renderSamplingList(); }
 
 let expandedGroups = new Set(); // kode material yg lagi di-expand (semua item, bukan cuma yg multi lokasi)
-// v4.42 Mode Rak
-let rakMode = false;
-try { rakMode = localStorage.getItem('sto_rak_mode') === '1'; } catch (e) {}
-const expandedRows = new Set();      // index baris yg detailnya dibuka (Mode Rak)
-const _rakDoneNotified = new Set();  // rak yg sudah diberi toast "selesai"
-let _rakOverviewList = [];           // urutan rak di ringkasan (onclick by index)
 
 function renderSamplingList() {
   const el = document.getElementById('sampling-list');
   const rows = appState.rows || [];
-  document.getElementById('smp-total').textContent = rows.length;
-  document.getElementById('smp-filled').textContent = rows.filter(r => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
-
   const { ira, needRecount, counted } = computeIRA(rows);
+  document.getElementById('smp-total').textContent = evalUnits(rows).length;
+  document.getElementById('smp-filled').textContent = counted;
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
@@ -2131,11 +2146,12 @@ function renderSamplingList() {
   });
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) infoEl.dataset.shown = search ? `${indexed.length} item cocok` : '';
-  updateRakToggleUi();
+  updateWalkToggleUi();
   refreshScopedUi(rows);
 
-  // v4.42 Mode Rak: daftar rata per rak (tanpa pengelompokan per material), atau ringkasan semua rak.
-  if (rakMode) { renderRakView(rows, indexed, lokasiFilter, el); return; }
+  // v4.43 Mode Jalan: form catat temuan + log hasil per kode+batch.
+  if (walkMode) { renderWalkView(el); return; }
+  el.dataset.walk = '';
 
   // Kelompokkan berdasarkan Material Code. SEMUA item (1 lokasi maupun banyak)
   // tampil sbg satu baris ringkas bernomor urut, konsisten -> tap utk buka input.
@@ -2150,7 +2166,7 @@ function renderSamplingList() {
   if (smpStatusFilter === 'pending') {
     allGroups = allGroups.filter(g => g.some(({ r }) => !hasStokValue(r.stokFisik)));
   } else if (smpStatusFilter === 'recount') {
-    allGroups = allGroups.filter(g => g.some(({ r }) => hasStokValue(r.stokFisik) && classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount));
+    allGroups = allGroups.filter(g => g.some(({ r }) => hasStokValue(r.stokFisik) && classifyRow(r).needRecount));
   }
   const shown = allGroups.slice(0, smpRenderLimit);
   let html = shown.map((group, gi) => renderGroupRow(group, gi + 1)).join('');
@@ -2202,7 +2218,7 @@ function statusColor(c) { return appState.config.blindCount ? (c.needRecount ? '
 function quickHintHtml(i) {
   const r = appState.rows[i];
   if (!r || !hasStokValue(r.stokFisik)) return '';
-  const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+  const c = classifyRow(r);
   const dh = decimalHint(r);
   const rc = c.needRecount ? (appState.config.blindCount ? `${SVG.warn} Hitung ulang` : `${SVG.warn} Hitung ulang — ${describeVariance(c)}`) : '';
   return [rc, dh].filter(Boolean).join('<br>');
@@ -2245,13 +2261,6 @@ function focusNextQuickInput(fromIdx) {
     go(inputs[k]); showToast('Lanjut ke item yang belum terisi di atas', 'info'); return;
   }
   if (cur) cur.blur();
-  const lokNow = document.getElementById('smp-filter-lokasi')?.value || '';
-  if (rakMode && lokNow) {
-    refreshScopedUi(appState.rows || []);
-    showToast(`Rak ${rakLabel(lokNow)} selesai ✓`, 'success');
-    try { document.getElementById('smp-rak-next')?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
-    return;
-  }
   showToast('Semua item di daftar ini sudah terisi', 'success');
 }
 
@@ -2263,24 +2272,21 @@ function scopedCounts(rows) {
     if (!rowInLokasi(r, lok)) return;
     total++;
     if (!hasStokValue(r.stokFisik)) { pending++; return; }
-    if (classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount) recount++;
+    if (classifyRow(r).needRecount) recount++;
   });
   return { lok, total, pending, recount };
 }
 function refreshScopedUi(rows) {
   const sc = scopedCounts(rows);
-  const overview = rakMode && !sc.lok;
   const chipsEl = document.getElementById('smp-status-chips');
-  if (chipsEl) chipsEl.style.display = overview ? 'none' : '';
-  if (!overview) renderStatusChips(sc.total, sc.pending, sc.recount);
-  updateRakBar(sc);
+  if (chipsEl) chipsEl.style.display = walkMode ? 'none' : '';
+  if (!walkMode) renderStatusChips(sc.total, sc.pending, sc.recount);
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) {
     const shown = infoEl.dataset.shown || '';
-    if (rakMode) infoEl.textContent = shown; // ringkasan rak sudah tampil di bar rak
-    else infoEl.textContent = sc.lok ? `📍 ${rakLabel(sc.lok)}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
+    infoEl.style.display = walkMode ? 'none' : '';
+    infoEl.textContent = sc.lok ? `📍 ${rakLabel(sc.lok)}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
   }
-  if (rakMode && sc.lok) refreshRakFoot(sc);
 }
 function renderStatusChips(total, pending, recount) {
   const el = document.getElementById('smp-status-chips');
@@ -2296,341 +2302,361 @@ function setStatusFilter(key) {
   renderSamplingList();
 }
 
-// ====== v4.42: MODE RAK ======
-// Hitung per rak: satu rak = satu daftar rata berisi SEMUA item + batch di rak itu (tanpa
-// pengelompokan per Material Code), diisi berurutan, dengan progres per rak dan lompat antar rak.
+// ====== v4.43: MODE JALAN ======
+// Operator berjalan di gudang: cari item yang ditemukan -> pilih/isi batch -> isi lokasi -> isi qty fisik.
+// Setiap catatan = satu baris (kode+batch+lokasi). Selisih dinilai per kode+batch, gabungan SEMUA lokasi.
 function $id(id) { return document.getElementById(id); }
 
-function updateRakToggleUi() {
-  const b = $id('smp-rak-toggle');
+let walkMode = false;
+try { walkMode = localStorage.getItem('sto_walk_mode') === '1'; } catch (e) {}
+let walkLok = '';
+try { walkLok = localStorage.getItem('sto_walk_lok') || ''; } catch (e) {}
+let walkSel = null;            // {code,name,spek,unit,supplier}
+let walkShowPending = false;
+let walkRecent = [];           // kunci grup, terbaru di depan
+let _walkSug = [];
+let _walkBatches = [];
+let _walkPend = [];
+let _walkIdxCache = null, _walkIdxRef = null, _walkIdxLen = -1;
+
+function walkReset() { walkSel = null; walkShowPending = false; walkRecent = []; _walkSug = []; }
+
+function updateWalkToggleUi() {
+  const b = $id('smp-walk-toggle');
   if (!b) return;
-  b.classList.toggle('on', rakMode);
-  b.setAttribute('aria-pressed', rakMode ? 'true' : 'false');
+  b.classList.toggle('on', walkMode);
+  b.setAttribute('aria-pressed', walkMode ? 'true' : 'false');
+  const fr = $id('smp-filter-row');
+  if (fr) fr.style.display = walkMode ? 'none' : 'flex';
 }
 
-function toggleRakMode() {
-  rakMode = !rakMode;
-  try { localStorage.setItem('sto_rak_mode', rakMode ? '1' : '0'); } catch (e) {}
+function toggleWalkMode() {
+  walkMode = !walkMode;
+  try { localStorage.setItem('sto_walk_mode', walkMode ? '1' : '0'); } catch (e) {}
   smpRenderLimit = SMP_PAGE;
   smpStatusFilter = 'all';
+  walkSel = null;
   renderSamplingList();
-  showToast(rakMode ? 'Mode Rak aktif — pilih rak untuk mulai menghitung' : 'Mode Rak dimatikan', 'info');
+  showToast(walkMode ? 'Mode Jalan aktif — cari item yang ditemukan, lalu isi batch, lokasi, qty' : 'Mode Jalan dimatikan', 'info');
 }
 
 function onLokasiChange() {
   smpRenderLimit = SMP_PAGE;
-  if (rakMode) smpStatusFilter = 'all';
   renderSamplingList();
 }
 
-function rakStats(rows) {
+function wkId(key) { return 'g' + String(key).replace(/[^a-zA-Z0-9_-]/g, '_'); }
+function wkNorm(v) { return String(v === undefined || v === null ? '' : v).trim().toLowerCase(); }
+
+function walkCodeIndex() {
+  const rows = appState.rows || [];
+  if (_walkIdxCache && _walkIdxRef === rows && _walkIdxLen === rows.length) return _walkIdxCache;
   const m = new Map();
   rows.forEach(r => {
-    const k = rakKey(r);
-    let s = m.get(k);
-    if (!s) { s = { key: k, total: 0, filled: 0, recount: 0 }; m.set(k, s); }
-    s.total++;
-    if (hasStokValue(r.stokFisik)) {
-      s.filled++;
-      if (classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount) s.recount++;
-    }
+    const c = String(r['Material Code'] || '').trim();
+    if (!c) return;
+    const k = c.toLowerCase();
+    if (!m.has(k)) m.set(k, { code: c, name: r['Material Name'] || '', spek: r['Spesifikasi'] || '', unit: r['Unit'] || '', supplier: r['Supplier'] || '',
+      hay: `${c} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''}`.toLowerCase() });
   });
-  return m;
+  _walkIdxCache = [...m.values()]; _walkIdxRef = rows; _walkIdxLen = rows.length;
+  return _walkIdxCache;
 }
 
-function setRak(key) {
-  const sel = $id('smp-filter-lokasi');
-  if (!sel) return;
-  sel.value = key;
-  if (sel.value !== key) sel.value = '';
-  smpRenderLimit = SMP_PAGE;
-  smpStatusFilter = 'all';
-  expandedRows.clear();
-  renderSamplingList();
-  try { $id('smp-rak-toggle')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
-}
-function setRakByIdx(n) { if (_rakOverviewList[n] !== undefined) setRak(_rakOverviewList[n]); }
-
-function rakStep(dir) {
-  const list = computeRakList(appState.rows || []);
-  if (!list.length) return;
-  const cur = $id('smp-filter-lokasi')?.value || '';
-  const pos = list.indexOf(cur);
-  const next = pos < 0 ? list[0] : list[(pos + dir + list.length) % list.length];
-  setRak(next);
+function renderWalkView(el) {
+  if (el.dataset.walk !== '1') {
+    el.dataset.walk = '1';
+    el.innerHTML = '<div id="wk-entry"></div><div id="wk-log"></div>';
+    renderWalkEntry();
+  }
+  renderWalkLog();
 }
 
-function goNextIncompleteRak() {
+// ---- Form catat temuan
+function renderWalkEntry() {
+  const box = $id('wk-entry');
+  if (!box) return;
+  if (!walkSel) {
+    box.innerHTML = `<div class="wk-card">
+      <div class="wk-h">Item yang ditemukan</div>
+      <input type="text" id="wk-q" class="wk-in" placeholder="Ketik kode / nama / spesifikasi..." autocomplete="off" oninput="walkSearch()">
+      <div id="wk-sug"></div>
+    </div>`;
+    return;
+  }
   const rows = appState.rows || [];
-  const list = computeRakList(rows);
-  const stats = rakStats(rows);
-  const cur = $id('smp-filter-lokasi')?.value || '';
-  const pos = list.indexOf(cur);
-  for (let k = 1; k <= list.length; k++) {
-    const key = list[(pos + k + list.length) % list.length];
-    if (key === cur) continue;
-    const s = stats.get(key);
-    if (s && s.filled < s.total) { setRak(key); return; }
-  }
-  showToast('Semua rak sudah terisi lengkap 🎉', 'success');
-  setRak('');
-}
-
-function updateRakBar(sc) {
-  const bar = $id('smp-rak-bar');
-  if (!bar) return;
-  if (!rakMode || !sc.lok) { bar.style.display = 'none'; return; }
-  const done = sc.total - sc.pending;
-  const pct = sc.total ? Math.round((done / sc.total) * 100) : 0;
-  const complete = sc.total > 0 && sc.pending === 0;
-  const html = `
-    <div class="rak-nav">
-      <button type="button" class="rak-nav-btn" onclick="rakStep(-1)" aria-label="Rak sebelumnya">◀</button>
-      <div class="rak-nav-mid">
-        <div class="rak-title">📍 ${escapeHtml(rakLabel(sc.lok))}</div>
-        <div class="rak-sub">${done}/${sc.total} baris terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${complete ? ' · ✓ selesai' : ''}</div>
-        <div class="rak-prog${complete ? ' done' : ''}"><span style="width:${pct}%"></span></div>
+  const bm = new Map(); // batch(norm) -> {label, sistem}
+  rows.forEach(r => {
+    if (wkNorm(r['Material Code']) !== wkNorm(walkSel.code)) return;
+    const k = wkNorm(r['Batch']);
+    let b = bm.get(k);
+    if (!b) { b = { label: String(r['Batch'] || '').trim(), sistem: 0 }; bm.set(k, b); }
+    b.sistem += Number(r.stokSistem) || 0;
+  });
+  _walkBatches = [...bm.values()].sort((a, b) => a.label.localeCompare(b.label, undefined, { numeric: true, sensitivity: 'base' }));
+  const blind = !!appState.config.blindCount;
+  const chips = _walkBatches.map((b, n) =>
+    `<button type="button" class="wk-chip" onclick="walkSetBatch(${n})">${b.label ? '🏷 ' + escapeHtml(b.label) : 'Tanpa batch'}${blind ? '' : ' · sistem ' + b.sistem}</button>`).join('');
+  const locs = computeRakList(rows).filter(l => l !== RAK_NONE);
+  const unit = walkSel.unit ? ' (' + escapeHtml(walkSel.unit) + ')' : '';
+  box.innerHTML = `<div class="wk-card">
+    <div class="wk-sel">
+      <div style="min-width:0">
+        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(walkSel.code)}</div>
+        <div style="font-size:13px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(walkSel.name || '-')}</div>
+        ${walkSel.spek ? `<div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(walkSel.spek)}</div>` : ''}
       </div>
-      <button type="button" class="rak-nav-btn" onclick="rakStep(1)" aria-label="Rak berikutnya">▶</button>
+      <button type="button" class="wk-ch" onclick="walkClear()">Ganti</button>
     </div>
-    <button type="button" class="rak-listbtn" onclick="setRak('')">☰ Daftar semua rak</button>`;
-  bar.style.display = 'block';
-  if (bar.dataset.sig !== html) { bar.innerHTML = html; bar.dataset.sig = html; }
+    <label class="wk-lbl" for="wk-batch">Batch</label>
+    <div class="wk-chips">${chips}</div>
+    <input type="text" id="wk-batch" class="wk-in" placeholder="Pilih di atas atau ketik batch (kosong = tanpa batch)" autocomplete="off" autocapitalize="characters" oninput="walkBatchHint()">
+    <div class="wk-hint" id="wk-bhint"></div>
+    <label class="wk-lbl" for="wk-lok">Lokasi / rak</label>
+    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters">
+    <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
+    <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
+    <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
+    <div id="wk-status" style="margin-top:8px"></div>
+    <button type="button" class="btn btn-primary" style="width:100%;margin-top:10px" onclick="walkSave()">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Simpan &amp; item berikutnya
+    </button>
+  </div>`;
+  if (_walkBatches.length === 1) walkSetBatch(0, true);
+  walkBatchHint();
 }
 
-function notifyRakDone(rows) {
-  if (!rakMode) return;
-  const sc = scopedCounts(rows);
-  if (!sc.lok) return;
-  if (sc.total > 0 && sc.pending === 0) {
-    if (!_rakDoneNotified.has(sc.lok)) {
-      _rakDoneNotified.add(sc.lok);
-      showToast(`Rak ${rakLabel(sc.lok)} selesai ✓${sc.recount ? ' — ' + sc.recount + ' perlu hitung ulang' : ''}`, 'success');
+function walkSearch() {
+  const q = ($id('wk-q')?.value || '').trim().toLowerCase();
+  const sug = $id('wk-sug');
+  if (!sug) return;
+  if (!q) { _walkSug = []; sug.innerHTML = ''; return; }
+  const toks = q.split(/\s+/);
+  const all = walkCodeIndex().filter(it => toks.every(t => it.hay.includes(t)));
+  all.sort((a, b) => (Number(b.code.toLowerCase() === q) - Number(a.code.toLowerCase() === q)) || (Number(a.code.toLowerCase().startsWith(q)) ? -1 : 0) - (Number(b.code.toLowerCase().startsWith(q)) ? -1 : 0));
+  _walkSug = all.slice(0, 8);
+  if (!_walkSug.length) {
+    sug.innerHTML = `<div class="wk-hint" style="color:var(--warn)">Tidak ada di master. Kalau barangnya memang baru, pakai “Tambah Item Baru” di bawah.</div>`;
+    return;
+  }
+  sug.innerHTML = _walkSug.map((it, n) =>
+    `<button type="button" class="wk-sug" onclick="walkPick(${n})"><b>${escapeHtml(it.code)}</b><span>${escapeHtml(it.name)}${it.spek ? ' · ' + escapeHtml(it.spek) : ''}</span></button>`).join('')
+    + (all.length > _walkSug.length ? `<div class="wk-hint" style="color:var(--tx3)">+${all.length - _walkSug.length} lagi — persempit pencarian</div>` : '');
+  if (_walkSug.length === 1 && _walkSug[0].code.toLowerCase() === q) walkPick(0);
+}
+
+function walkPick(n) {
+  const it = _walkSug[n];
+  if (!it) return;
+  walkSel = it;
+  renderWalkEntry();
+  focusWalkNext();
+}
+
+function walkPickGroup(n) {
+  const key = _walkPend[n];
+  const g = groupMap().get(key);
+  if (!g) return;
+  const r = g.rows[0];
+  walkSel = { code: r['Material Code'], name: r['Material Name'] || '', spek: r['Spesifikasi'] || '', unit: r['Unit'] || '', supplier: r['Supplier'] || '' };
+  renderWalkEntry();
+  const b = $id('wk-batch');
+  if (b) { b.value = String(r['Batch'] || '').trim(); walkBatchHint(); }
+  focusWalkNext();
+  try { $id('wk-entry')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+}
+
+function focusWalkNext() {
+  const lok = $id('wk-lok'), qty = $id('wk-qty');
+  setTimeout(() => { try { ((lok && !lok.value.trim()) ? lok : qty)?.focus(); } catch (e) {} }, 50);
+}
+
+function walkClear() {
+  walkSel = null;
+  renderWalkEntry();
+  setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
+}
+
+function walkSetBatch(n, silent) {
+  const b = _walkBatches[n];
+  const inp = $id('wk-batch');
+  if (!b || !inp) return;
+  inp.value = b.label;
+  walkBatchHint();
+}
+
+function walkBatchHint() {
+  const inp = $id('wk-batch'), h = $id('wk-bhint');
+  if (!inp || !h) return;
+  const v = wkNorm(inp.value);
+  document.querySelectorAll('#wk-entry .wk-chip').forEach((c, n) => c.classList.toggle('on', _walkBatches[n] && wkNorm(_walkBatches[n].label) === v));
+  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; return; }
+  const known = _walkBatches.some(b => wkNorm(b.label) === v);
+  h.innerHTML = known ? `<span style="color:var(--green)">✓ Batch ada di master</span>`
+    : `<span style="color:var(--warn)">Batch belum ada di master — dicatat sebagai temuan baru</span>`;
+}
+
+function walkTouch(code, batch) {
+  const k = wkNorm(code) + '\u0001' + wkNorm(batch);
+  (appState.rows || []).forEach(r => { if (gkey(r) === k) r.walk = true; });
+  walkRecent = [k, ...walkRecent.filter(x => x !== k)];
+  return k;
+}
+
+function walkSave() {
+  if (!walkSel) { showError('wk-status', 'Pilih item dulu'); return; }
+  const batch = ($id('wk-batch')?.value || '').trim();
+  const lok = ($id('wk-lok')?.value || '').trim();
+  const qtyRaw = $id('wk-qty')?.value;
+  if (!lok) { showError('wk-status', 'Lokasi wajib diisi'); $id('wk-lok')?.focus(); return; }
+  if (qtyRaw === '' || qtyRaw === undefined || isNaN(Number(qtyRaw)) || Number(qtyRaw) < 0) { showError('wk-status', 'Qty fisik wajib angka (boleh 0)'); $id('wk-qty')?.focus(); return; }
+  const qty = Number(qtyRaw);
+  const rows = appState.rows;
+  const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
+  const tgt = rows.find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
+  let msg;
+  if (tgt) {
+    if (hasStokValue(tgt.stokFisik)) {
+      const prev = Number(tgt.stokFisik) || 0;
+      tgt.stokFisik = prev + qty;
+      tgt.calcNote = (tgt.calcNote ? tgt.calcNote + ' ; ' : '') + `+${qty} (tambahan, Mode Jalan)`;
+      msg = `Ditambahkan ke hitungan lokasi ini: ${prev} + ${qty} = ${tgt.stokFisik}`;
+    } else {
+      tgt.stokFisik = qty;
+      tgt.calcNote = tgt.calcNote || 'Mode Jalan';
+      msg = 'Tersimpan';
     }
   } else {
-    _rakDoneNotified.delete(sc.lok);
+    const anyRow = rows.find(r => wkNorm(r['Material Code']) === wkNorm(walkSel.code));
+    rows.push({
+      'Material Code': anyRow ? (anyRow['Material Code'] || walkSel.code) : walkSel.code,
+      'Material Name': walkSel.name,
+      'Spesifikasi': walkSel.spek,
+      'Unit': walkSel.unit,
+      'Supplier': walkSel.supplier || '',
+      'Batch': batch,
+      'Lokasi': lok,
+      'Tanggal Kedatangan': '',
+      stokSistem: 0,
+      stokFisik: qty,
+      calcNote: 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master',
+      rakAdded: true
+    });
+    msg = 'Tersimpan (lokasi/batch baru)';
   }
-}
-
-function rakFootHtml(sc) {
-  const complete = sc.total > 0 && sc.pending === 0;
-  return `
-    <button type="button" class="btn btn-secondary" style="width:100%;margin-top:4px" onclick="openRakAddModal()">
-      <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Ada barang / batch lain di rak ini?
-    </button>
-    <button type="button" id="smp-rak-next" class="btn ${complete ? 'btn-primary' : 'btn-secondary'}" style="width:100%;margin-top:8px" onclick="${complete ? 'goNextIncompleteRak()' : 'rakStep(1)'}">
-      ${complete ? '✓ Rak selesai — lanjut rak yang belum selesai ▶' : 'Rak berikutnya ▶'}
-    </button>`;
-}
-function refreshRakFoot(sc) {
-  const el = $id('smp-rak-foot');
-  if (!el) return;
-  const html = rakFootHtml(sc);
-  if (el.dataset.sig !== html) { el.innerHTML = html; el.dataset.sig = html; }
-}
-
-function rakLineMeta(i) {
-  const r = appState.rows[i];
-  if (!r || !hasStokValue(r.stokFisik)) {
-    return { border: 'var(--bdr)', bg: 'var(--card)', badge: `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>` };
-  }
-  const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-  if (c.needRecount) {
-    return { border: 'var(--warn)', bg: 'var(--warn-lt)', badge: `<span class="status-pill" style="background:#FEF3C7;color:var(--warn)">${SVG.warn} Cek Ulang</span>` };
-  }
-  return { border: 'var(--green)', bg: 'var(--green-lt)', badge: `<span class="status-pill" style="background:var(--card);color:var(--green)">✓ Terisi</span>` };
-}
-
-function refreshRakLine(idx) {
-  const card = $id(`smp-rakline-${idx}`);
-  if (!card) return;
-  const m = rakLineMeta(idx);
-  card.style.background = m.bg;
-  card.style.borderLeftColor = m.border;
-  const b = $id(`smp-rakbadge-${idx}`);
-  if (b) b.innerHTML = m.badge;
-}
-
-function toggleRakLine(i) {
-  if (expandedRows.has(i)) expandedRows.delete(i); else expandedRows.add(i);
-  renderSamplingList();
-}
-
-function renderRakLine(i, num) {
-  const r = appState.rows[i];
-  const m = rakLineMeta(i);
-  const isOpen = expandedRows.has(i);
-  const unit = r['Unit'] ? `<span class="rak-chip">Unit ${escapeHtml(r['Unit'])}</span>` : '';
-  const batch = r['Batch'] ? `<span class="rak-chip batch">🏷 Batch ${escapeHtml(r['Batch'])}</span>` : `<span class="rak-chip">Tanpa batch</span>`;
-  const added = (r.rakAdded || r.isNewItem) ? `<span class="rak-chip new">＋ Ditemukan saat STO</span>` : '';
-  return `
-    <div class="smp-group-card" id="smp-rakline-${i}" style="border-left:4px solid ${m.border};background:${m.bg}">
-      <div class="smp-group-head" onclick="toggleRakLine(${i})">
-        <div class="smp-idx-badge" style="flex-shrink:0">${num}</div>
-        <div style="min-width:0;flex:1">
-          <div style="font-weight:800;font-size:15px;color:var(--tx);overflow-wrap:anywhere">${escapeHtml(r['Material Code'] || '-')}</div>
-          <div style="font-size:13px;font-weight:700;color:var(--tx);margin-top:2px;overflow-wrap:anywhere">${escapeHtml(r['Material Name'] || '-')}</div>
-          ${r['Spesifikasi'] ? `<div style="font-size:12px;font-weight:600;color:var(--tx2);margin-top:1px;overflow-wrap:anywhere">${escapeHtml(r['Spesifikasi'])}</div>` : ''}
-          <div>${batch}${unit}${added}</div>
-        </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-          <span id="smp-rakbadge-${i}">${m.badge}</span>
-          <svg class="ic" style="width:16px;height:16px;transform:rotate(${isOpen ? '180' : '0'}deg);transition:transform .15s;flex-shrink:0" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
-        </div>
-      </div>
-      ${isOpen ? `
-      <div class="smp-group-sub">
-        ${renderItemDetailPanel(i)}
-        <div style="padding:4px 8px 10px">
-          <button type="button" class="btn btn-primary" style="width:100%" onclick="saveItemNow(${i})">
-            <svg class="ic" style="width:13px;height:13px" viewBox="0 0 24 24"><path d="M19 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11l5 5v11a2 2 0 0 1-2 2Z"/><path d="M17 21v-8H7v8M7 3v5h8"/></svg>
-            <span id="smp-savebtn-${i}">Simpan</span>
-          </button>
-        </div>
-      </div>` : renderQuickRow(i)}
-    </div>`;
-}
-
-function renderRakOverview(rows, indexed, el) {
-  const stats = rakStats(rows);
-  const search = (document.getElementById('smp-search')?.value || '').trim();
-  let keys = computeRakList(rows);
-  if (search) { const hit = new Set(indexed.map(({ r }) => rakKey(r))); keys = keys.filter(k => hit.has(k)); }
-  _rakOverviewList = keys;
-  let doneRaks = 0;
-  keys.forEach(k => { const s = stats.get(k); if (s && s.total > 0 && s.filled === s.total) doneRaks++; });
-  const shown = keys.slice(0, smpRenderLimit);
-  let html = `<div style="font-size:12px;font-weight:700;color:var(--tx2);margin:0 2px 10px">${keys.length} rak${search ? ' berisi “' + escapeHtml(search) + '”' : ''} · ${doneRaks} selesai. Pilih rak untuk mulai menghitung.</div>`;
-  if (!keys.length) {
-    html += `<div style="text-align:center;padding:24px 8px;color:var(--tx3);font-weight:700">${rows.length ? 'Tidak ada rak yang cocok dengan pencarian' : 'Belum ada data'}</div>`;
-  }
-  html += shown.map((k, n) => {
-    const s = stats.get(k) || { total: 0, filled: 0, recount: 0 };
-    const complete = s.total > 0 && s.filled === s.total;
-    const pct = s.total ? Math.round((s.filled / s.total) * 100) : 0;
-    const border = s.recount ? 'var(--warn)' : (complete ? 'var(--green)' : (s.filled ? 'var(--blue)' : 'var(--bdr)'));
-    const bg = s.recount ? 'var(--warn-lt)' : (complete ? 'var(--green-lt)' : (s.filled ? 'var(--blue-lt)' : 'var(--card)'));
-    return `
-    <div class="smp-group-card" style="border-left:4px solid ${border};background:${bg}">
-      <div class="smp-group-head" onclick="setRakByIdx(${n})">
-        <div style="min-width:0;flex:1">
-          <div style="font-weight:800;font-size:16px;color:var(--tx);overflow-wrap:anywhere">📍 ${escapeHtml(rakLabel(k))}</div>
-          <div style="font-size:12px;font-weight:700;color:var(--tx2);margin-top:2px">${s.filled}/${s.total} baris terisi${s.recount ? ' · ' + s.recount + ' perlu hitung ulang' : ''}${complete ? ' · ✓ selesai' : ''}</div>
-          <div class="rak-prog${complete ? ' done' : ''}"><span style="width:${pct}%"></span></div>
-        </div>
-        <svg class="ic" style="width:18px;height:18px;flex-shrink:0;transform:rotate(-90deg)" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
-      </div>
-    </div>`;
-  }).join('');
-  if (keys.length > shown.length) {
-    html += `<div style="padding:10px 8px 16px"><button type="button" class="btn btn-secondary" style="width:100%" onclick="loadMoreSampling()">Muat ${Math.min(SMP_PAGE, keys.length - shown.length)} lagi (${shown.length} dari ${keys.length} rak)</button></div>`;
-  }
-  el.innerHTML = html;
-}
-
-function renderRakView(rows, indexed, lok, el) {
-  if (!lok) { renderRakOverview(rows, indexed, el); return; }
-  let lines = indexed.slice();
-  lines.sort((a, b) =>
-    String(a.r['Material Code'] || '').localeCompare(String(b.r['Material Code'] || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
-    String(a.r['Batch'] || '').localeCompare(String(b.r['Batch'] || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
-    a.i - b.i);
-  if (smpStatusFilter === 'pending') lines = lines.filter(({ r }) => !hasStokValue(r.stokFisik));
-  else if (smpStatusFilter === 'recount') lines = lines.filter(({ r }) => hasStokValue(r.stokFisik) && classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount);
-  const shown = lines.slice(0, smpRenderLimit);
-  let html = shown.map(({ i }, k) => renderRakLine(i, k + 1)).join('');
-  if (!lines.length) {
-    const msg = smpStatusFilter === 'pending' ? '🎉 Semua baris di rak ini sudah dihitung'
-      : smpStatusFilter === 'recount' ? '✓ Tidak ada baris yang perlu dihitung ulang'
-      : 'Tidak ada baris yang cocok dengan pencarian';
-    html = `<div style="text-align:center;padding:24px 8px;color:var(--tx3);font-weight:700">${msg}</div>`;
-  }
-  if (lines.length > shown.length) {
-    html += `<div style="padding:10px 8px 16px"><button type="button" class="btn btn-secondary" style="width:100%" onclick="loadMoreSampling()">Muat ${Math.min(SMP_PAGE, lines.length - shown.length)} lagi (${shown.length} dari ${lines.length} baris)</button></div>`;
-  }
-  const footHtml = rakFootHtml(scopedCounts(rows));
-  html += `<div id="smp-rak-foot" style="padding:4px 0 16px"></div>`;
-  el.innerHTML = html;
-  const foot = $id('smp-rak-foot');
-  if (foot) { foot.innerHTML = footHtml; foot.dataset.sig = footHtml; }
-}
-
-let _rakAddAuto = false;
-function openRakAddModal() {
-  const lok = $id('smp-filter-lokasi')?.value || '';
-  if (!lok) { showToast('Pilih rak dulu', 'error'); return; }
-  ['code', 'name', 'spek', 'unit', 'batch', 'fisik'].forEach(f => { $id('rakadd-' + f).value = ''; });
-  _rakAddAuto = false;
-  $id('rakadd-found').innerHTML = '';
-  $id('rakadd-status').innerHTML = '';
-  $id('rakadd-title').textContent = 'Tambah di Rak ' + rakLabel(lok);
-  $id('modal-rak-add').classList.add('open');
-}
-function closeRakAddModal() { $id('modal-rak-add').classList.remove('open'); }
-
-function findMasterByCode(code) {
-  const c = String(code || '').trim().toLowerCase();
-  if (!c) return null;
-  return (appState.rows || []).find(r => String(r['Material Code'] || '').trim().toLowerCase() === c) || null;
-}
-function onRakAddCodeInput() {
-  const code = $id('rakadd-code').value.trim();
-  const found = $id('rakadd-found');
-  if (!code) { found.innerHTML = ''; return; }
-  const m = findMasterByCode(code);
-  if (m) {
-    $id('rakadd-name').value = m['Material Name'] || '';
-    $id('rakadd-spek').value = m['Spesifikasi'] || '';
-    $id('rakadd-unit').value = m['Unit'] || '';
-    _rakAddAuto = true;
-    found.innerHTML = `<span style="color:var(--green)">✓ Kode ada di master — nama, spesifikasi, unit terisi otomatis</span>`;
-  } else {
-    if (_rakAddAuto) { ['name', 'spek', 'unit'].forEach(f => { $id('rakadd-' + f).value = ''; }); _rakAddAuto = false; }
-    found.innerHTML = `<span style="color:var(--warn)">Kode belum ada di master — isi nama &amp; unit (dicatat sebagai item baru)</span>`;
-  }
-}
-
-function saveRakAdd() {
-  const lok = $id('smp-filter-lokasi')?.value || '';
-  if (!lok) { showError('rakadd-status', 'Pilih rak dulu'); return; }
-  const code = $id('rakadd-code').value.trim();
-  const batch = $id('rakadd-batch').value.trim();
-  const fisikRaw = $id('rakadd-fisik').value;
-  if (!code) { showError('rakadd-status', 'Material Code wajib diisi'); return; }
-  if (fisikRaw === '' || isNaN(Number(fisikRaw)) || Number(fisikRaw) < 0) { showError('rakadd-status', 'Stok fisik wajib diisi angka (boleh 0)'); return; }
-
-  const master = findMasterByCode(code);
-  const name = master ? (master['Material Name'] || '') : $id('rakadd-name').value.trim();
-  if (!master && !name) { showError('rakadd-status', 'Kode baru: Nama Material wajib diisi'); return; }
-
-  const dup = (appState.rows || []).some(r =>
-    rakKey(r) === lok &&
-    String(r['Material Code'] || '').trim().toLowerCase() === code.toLowerCase() &&
-    String(r['Batch'] || '').trim().toLowerCase() === batch.toLowerCase());
-  if (dup) { showError('rakadd-status', 'Kode + batch ini sudah ada di rak ini. Isi langsung di daftar.'); return; }
-
-  const lokVal = lok === RAK_NONE ? '' : lok;
-  appState.rows.push({
-    'Material Code': master ? (master['Material Code'] || code) : code,
-    'Material Name': name,
-    'Spesifikasi': master ? (master['Spesifikasi'] || '') : $id('rakadd-spek').value.trim(),
-    'Unit': master ? (master['Unit'] || '') : $id('rakadd-unit').value.trim(),
-    'Supplier': master ? (master['Supplier'] || '') : '',
-    'Batch': batch,
-    'Lokasi': lokVal,
-    'Tanggal Kedatangan': '',
-    stokSistem: 0,
-    stokFisik: Number(fisikRaw),
-    calcNote: `Ditemukan di rak ${rakLabel(lok)} saat STO (belum tercatat di master untuk kode/batch/lokasi ini)`,
-    isNewItem: !master,
-    rakAdded: true
-  });
-  const newIdx = appState.rows.length - 1;
-  closeRakAddModal();
-  renderSamplingList();
+  const key = walkTouch(walkSel.code, batch);
+  invalidateGroups();
+  walkLok = lok;
+  try { localStorage.setItem('sto_walk_lok', lok); } catch (e) {}
+  const g = groupMap().get(key);
+  const code = walkSel.code;
+  walkSel = null;
+  renderWalkEntry();
+  renderWalkLog();
   scheduleAutosave();
-  showToast('Ditambahkan ke rak ' + rakLabel(lok), 'success');
-  try { $id(`smp-rakline-${newIdx}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' }); } catch (e) {}
+  scheduleIraRefresh();
+  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
+  setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
+}
+
+// ---- Log hasil
+function walkGroupSumHtml(g) {
+  const unit = g.rows[0]['Unit'] ? ' ' + escapeHtml(g.rows[0]['Unit']) : '';
+  if (!g.walk) return '';
+  const c = classifyVariance(g.fisik, g.sistem);
+  const sis = appState.config.blindCount ? '' : ` · Sistem ${g.sistem}`;
+  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1.5px solid var(--bdr)">
+    <div style="font-size:12.5px;font-weight:800;color:var(--tx)">Total fisik ${g.fisik}${unit}${sis}</div>
+    <div>${statusPillHtml(c)}</div></div>
+    ${c.needRecount ? `<div class="recount-badge" style="margin-top:6px">${SVG.warn} Hitung ulang — cek semua lokasi kode+batch ini</div>` : ''}`;
+}
+
+function refreshWalkGroupFor(r) {
+  const g = groupMap().get(gkey(r));
+  if (!g) return;
+  const el = $id('wk-gsum-' + wkId(g.key));
+  if (el) el.innerHTML = walkGroupSumHtml(g);
+}
+
+function walkEditQty(i, v) { updateStokFisik(i, v); }
+
+function walkClearRow(i) {
+  const r = appState.rows[i];
+  if (!r) return;
+  if (r.rakAdded) {
+    appState.rows.splice(i, 1);
+  } else {
+    r.stokFisik = '';
+  }
+  invalidateGroups();
+  scheduleAutosave();
+  scheduleIraRefresh();
+  renderWalkLog();
+}
+
+function walkTogglePending() { walkShowPending = !walkShowPending; renderWalkLog(); }
+
+function renderWalkLog() {
+  const box = $id('wk-log');
+  if (!box) return;
+  const rows = appState.rows || [];
+  const gm = groupMap();
+  const groups = [...gm.values()];
+  const counted = groups.filter(g => g.counted);
+  const pending = groups.filter(g => !g.counted);
+  const rec = new Map(walkRecent.map((k, n) => [k, n]));
+  counted.sort((a, b) => (rec.has(a.key) ? rec.get(a.key) : 1e9) - (rec.has(b.key) ? rec.get(b.key) : 1e9));
+  const idxOf = new Map(); rows.forEach((r, i) => idxOf.set(r, i));
+  const blind = !!appState.config.blindCount;
+
+  let html = `<div class="wk-stats">
+    <div>Sudah dicatat <b id="wk-cnt-done">${counted.length}</b></div>
+    <button type="button" class="${walkShowPending ? 'on' : ''}" onclick="walkTogglePending()">Belum ditemukan <b id="wk-cnt-pend">${pending.length}</b></button>
+  </div>`;
+
+  if (walkShowPending) {
+    _walkPend = pending.slice(0, 100).map(g => g.key);
+    html += pending.length ? `<div class="wk-card"><div class="wk-h">Belum ditemukan (ketuk untuk mencatat)</div>` +
+      pending.slice(0, 100).map((g, n) => {
+        const r = g.rows[0];
+        const locs = g.rows.map(x => (x['Lokasi'] || '-') + (blind ? '' : ' (' + (Number(x.stokSistem) || 0) + ')')).join(', ');
+        return `<button type="button" class="wk-sug" onclick="walkPickGroup(${n})"><b>${escapeHtml(r['Material Code'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''}</b><span>${escapeHtml(r['Material Name'] || '')}</span><span>📍 ${escapeHtml(locs)}</span></button>`;
+      }).join('') + (pending.length > 100 ? `<div class="wk-hint" style="color:var(--tx3)">+${pending.length - 100} lagi</div>` : '') + `</div>`
+      : `<div style="text-align:center;padding:16px;color:var(--tx3);font-weight:700">🎉 Semua kode+batch sudah dicatat</div>`;
+  }
+
+  if (!counted.length) {
+    html += `<div style="text-align:center;padding:20px 8px;color:var(--tx3);font-weight:700">Belum ada temuan. Mulai dari rak pertama.</div>`;
+  } else {
+    html += counted.slice(0, 80).map(g => {
+      const r0 = g.rows[0];
+      const cLoks = new Set(g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => wkNorm(r['Lokasi'])));
+      const sisLok = (r) => g.rows.filter(x => wkNorm(x['Lokasi']) === wkNorm(r['Lokasi'])).reduce((a, x) => a + (Number(x.stokSistem) || 0), 0);
+      // baris master kembar (kode+batch+lokasi sama) digabung: baris yang belum terisi tidak ditampilkan terpisah bila lokasinya sudah dicatat
+      const lines = g.rows.filter(r => hasStokValue(r.stokFisik) || (g.walk && (Number(r.stokSistem) || 0) !== 0 && !cLoks.has(wkNorm(r['Lokasi'])))).map(r => {
+        const i = idxOf.get(r);
+        const own = hasStokValue(r.stokFisik);
+        const lk = escapeHtml(r['Lokasi'] || '(tanpa lokasi)');
+        const tag = r.rakAdded ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
+        if (!own) {
+          return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
+        }
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}</div>
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value)" aria-label="Qty ${lk}">
+          <button type="button" class="wk-x" onclick="walkClearRow(${i})" aria-label="${r.rakAdded ? 'Hapus' : 'Kosongkan'}">✕</button></div>`;
+      }).join('');
+      const perRow = !g.walk ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
+      return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
+        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(r0['Material Code'] || '-')}${r0['Batch'] ? ' <span style="color:var(--blue)">· 🏷 ' + escapeHtml(r0['Batch']) + '</span>' : ' <span style="color:var(--tx3);font-size:12px">· tanpa batch</span>'}</div>
+        <div style="font-size:13px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(r0['Material Name'] || '')}</div>
+        ${r0['Spesifikasi'] ? `<div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r0['Spesifikasi'])}</div>` : ''}
+        <div style="margin-top:6px">${lines}</div>${perRow}
+        <div id="wk-gsum-${wkId(g.key)}">${walkGroupSumHtml(g)}</div>
+      </div>`;
+    }).join('');
+    if (counted.length > 80) html += `<div class="wk-hint" style="text-align:center;color:var(--tx3)">Menampilkan 80 terbaru dari ${counted.length}</div>`;
+  }
+  box.innerHTML = html;
 }
 
 function groupDomId(code) {
@@ -2643,7 +2669,7 @@ function renderGroupRow(group, num) {
   const filled = group.filter(({ r }) => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
   const anyRecount = group.some(({ r }) => {
     if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return false;
-    return classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount;
+    return classifyRow(r).needRecount;
   });
   const isOpen = expandedGroups.has(code);
 
@@ -2813,7 +2839,7 @@ function renderItemDetailPanel(i) {
   const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
   let statusPill = '', recountBadge = '', borderColor = 'var(--bdr)';
   if (hasValue) {
-    const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+    const c = classifyRow(r);
     statusPill = statusPillHtml(c);
     borderColor = statusColor(c);
     if (c.needRecount) recountBadge = `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>`;
@@ -2883,7 +2909,7 @@ function refreshItemBadge(idx) {
   const r = appState.rows[idx];
   if (!r) return;
   const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
-  if (rakMode) refreshRakLine(idx);
+  if (walkMode) refreshWalkGroupFor(r);
   const deltaEl = document.getElementById(`smp-delta-${idx}`);
   const recountEl = document.getElementById(`smp-recount-${idx}`);
   const cardEl = null; // (id smp-card-* tidak ada lagi di layout grup)
@@ -2892,7 +2918,7 @@ function refreshItemBadge(idx) {
     if (recountEl) recountEl.innerHTML = '';
     if (cardEl) cardEl.style.borderLeftColor = 'var(--bdr)';
   } else {
-    const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+    const c = classifyRow(r);
     if (deltaEl) deltaEl.innerHTML = statusPillHtml(c);
     if (recountEl) recountEl.innerHTML = c.needRecount ? `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>` : '';
     if (cardEl) cardEl.style.borderLeftColor = statusColor(c);
@@ -2906,7 +2932,7 @@ function refreshItemBadge(idx) {
     const filled = siblings.filter(row => row.stokFisik !== '' && row.stokFisik !== undefined && row.stokFisik !== null).length;
     const anyRecount = siblings.some(row => {
       if (row.stokFisik === '' || row.stokFisik === undefined || row.stokFisik === null) return false;
-      return classifyVariance(Number(row.stokFisik), Number(row.stokSistem)).needRecount;
+      return classifyRow(row).needRecount;
     });
     const isMulti = siblings.length > 1;
     let borderColor, bgColor, headBadge;
@@ -2943,7 +2969,8 @@ const scheduleIraRefresh = debounce(() => {
   const rows = appState.rows || [];
   const { ira, needRecount, counted } = computeIRA(rows);
   refreshScopedUi(rows);
-  notifyRakDone(rows);
+  const fe = document.getElementById('smp-filled'); if (fe) fe.textContent = counted;
+  const te = document.getElementById('smp-total'); if (te) te.textContent = evalUnits(rows).length;
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
@@ -2960,6 +2987,7 @@ function toggleDetail(idx) {
 
 function updateItemField(idx, field, value) {
   const r = appState.rows[idx];
+  invalidateGroups();
   // #16: ingat nilai ASLI (dari master) saat Lokasi/Batch pertama kali diubah, dan tandai barisnya.
   if (field === 'Lokasi' || field === 'Batch') {
     const k = field === 'Lokasi' ? 'lokasiAsal' : 'batchAsal';
@@ -3002,13 +3030,8 @@ function updateStokFisik(idx, value) {
     setStokInputs(idx, '0');
     showToast('Stok fisik tidak boleh negatif', 'error');
   }
-  const _had = hasStokValue(appState.rows[idx].stokFisik);
   appState.rows[idx].stokFisik = value === '' ? '' : Number(value);
-  const _has = hasStokValue(appState.rows[idx].stokFisik);
-  if (_had !== _has) {   // counter inkremental, tanpa memindai seluruh rows
-    const fe = document.getElementById('smp-filled');
-    if (fe) fe.textContent = Math.max(0, (Number(fe.textContent) || 0) + (_has ? 1 : -1));
-  }
+  invalidateGroups();
   refreshItemBadge(idx);
 
   scheduleAutosave(() => notifyIfBadVariance(idx));
@@ -3023,7 +3046,7 @@ function notifyIfBadVariance(idx) {
   // + hitungan di filter; di sini cukup getar singkat SEKALI saat item berubah jadi perlu hitung ulang.
   const r = appState.rows[idx];
   if (!r || !hasStokValue(r.stokFisik)) return;
-  const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+  const c = classifyRow(r);
   if (!c.needRecount) { _recountAlerted.delete(r); return; }
   if (_recountAlerted.has(r)) return;
   _recountAlerted.add(r);
@@ -3139,17 +3162,15 @@ function saveSamplingSession(status, silent, localOnly) {
 
   // Sertakan hasil klasifikasi (selisih/varians%/status) yang SAMA PERSIS dengan yang ditampilkan
   // di kartu & di PDF, supaya data di spreadsheet selalu konsisten dengan laporan.
+  const _gm = groupMap(appState.rows);
   const enrichedRows = (appState.rows || []).map(r => {
-    const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
-    if (!hasValue) return { ...r, selisih: '', variancePercent: '', status: 'pending', needRecount: false };
-    // memo klasifikasi per baris: hitung ulang hanya bila stokFisik/stokSistem berubah
-    let m = _classMemo.get(r);
-    if (!m || m.f !== r.stokFisik || m.s !== r.stokSistem || m.t !== appState.config.tolerancePercent) {
-      m = { f: r.stokFisik, s: r.stokSistem, t: appState.config.tolerancePercent, c: classifyVariance(Number(r.stokFisik), Number(r.stokSistem)) };
-      _classMemo.set(r, m);
-    }
-    const c = m.c;
-    return { ...r, selisih: c.selisih, variancePercent: c.variancePercent, status: c.status, needRecount: c.needRecount };
+    const g = _gm.get(gkey(r));
+    const wg = !!(g && g.walk);
+    const own = hasStokValue(r.stokFisik);
+    if (!own && !(wg && g.counted)) return { ...r, selisih: '', variancePercent: '', status: 'pending', needRecount: false };
+    const c = wg ? classifyVariance(g.fisik, g.sistem) : classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+    const selisih = wg ? (own ? Number(r.stokFisik) : 0) - (Number(r.stokSistem) || 0) : c.selisih;
+    return { ...r, selisih, variancePercent: c.variancePercent, status: c.status, needRecount: c.needRecount };
   });
 
   const payload = {
@@ -3656,14 +3677,14 @@ function confirmDialog(o) {
 function sessionSummary(rows) {
   rows = rows || [];
   const { ira, needRecount, counted } = computeIRA(rows);
+  const units = evalUnits(rows);
   const diffs = [];
-  rows.forEach(r => {
-    if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return;
-    const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-    if (c.status !== 'match') diffs.push({ r, c });
-  });
+  units.forEach(u => { if (u.counted && u.c.status !== 'match') diffs.push({ r: u.r0, view: u.r, c: u.c }); });
   diffs.sort((a, b) => (Number(b.c.needRecount) - Number(a.c.needRecount)) || (Math.abs(b.c.selisih) - Math.abs(a.c.selisih)));
-  return { total: rows.length, counted, pending: rows.length - counted, ira, needRecount, diffs };
+  const gm = groupMap(rows);
+  const walkRows = new Set();
+  rows.forEach(r => { const g = gm.get(gkey(r)); if (g && g.walk) walkRows.add(r); });
+  return { total: units.length, counted, pending: units.length - counted, ira, needRecount, diffs, walkRows };
 }
 
 async function finishSampling() {
@@ -3711,7 +3732,8 @@ function renderSamplingResult() {
   const acc = appState.currentAccount;
   const iraCls = sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad');
   const MAXN = 15;
-  const list = sm.diffs.slice(0, MAXN).map(({ r, c }) => {
+  const list = sm.diffs.slice(0, MAXN).map(({ r: r0, view, c }) => {
+    const r = view || r0;
     const meta = VARIANCE_META[c.status] || { label: c.status, color: 'var(--tx2)' };
     const sel = (c.selisih > 0 ? '+' : '') + c.selisih;
     return `<div style="padding:9px 0;border-top:1px solid var(--divider)">
@@ -3937,9 +3959,9 @@ function saveGeneralSettings() {
     appState.rows.forEach(r => {
       if (!hasStokValue(r.stokFisik)) return;
       appState.config.tolerancePercent = oldTol;
-      const a = classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount;
+      const a = classifyRow(r).needRecount;
       appState.config.tolerancePercent = tolerance;
-      const b = classifyVariance(Number(r.stokFisik), Number(r.stokSistem)).needRecount;
+      const b = classifyRow(r).needRecount;
       if (a !== b) changed++;
     });
   }
@@ -4125,17 +4147,27 @@ async function confirmAndUploadExcel() {
 
 // ====== EXPORT PDF (SAMPLING STO) — Laporan STO standar manufaktur ======
 function buildStoExportRows(rows) {
+  const gm = groupMap(rows);
+  const seen = new Set();
   return rows.map((r, i) => {
     const sistem = Number(r.stokSistem) || 0;
-    const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+    const g = gm.get(gkey(r));
+    const wg = !!(g && g.walk);
+    const own = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+    const hasValue = own || (wg && g.counted);
     let selisih = '-', variancePercent = null, status = 'pending', needRecount = false;
+    const fis = own ? Number(r.stokFisik) : 0;
     if (hasValue) {
-      const c = classifyVariance(Number(r.stokFisik), sistem);
-      selisih = c.selisih;
+      const c = wg ? classifyVariance(g.fisik, g.sistem) : classifyVariance(fis, sistem);
+      selisih = wg ? fis - sistem : c.selisih;
       variancePercent = c.variancePercent;
       status = c.status;
       needRecount = c.needRecount;
     }
+    let unitFirst = true;
+    if (wg) { unitFirst = !seen.has(g.key); seen.add(g.key); }
+    let cara = r.calcNote || (hasValue && !own ? 'Tidak ditemukan di lokasi ini' : '-');
+    if (wg && g.counted && unitFirst) cara += (cara === '-' ? '' : ' | ') + `Total kode+batch: fisik ${g.fisik} / sistem ${g.sistem}`;
     return {
       no: i + 1,
       kode: r['Material Code'] || '',
@@ -4147,9 +4179,9 @@ function buildStoExportRows(rows) {
       supplier: r['Supplier'] || '-',
       unit: r['Unit'] || '',
       sistem,
-      fisik: hasValue ? Number(r.stokFisik) : '-',
-      caraHitung: r.calcNote || '-',
-      selisih, variancePercent, status, needRecount
+      fisik: hasValue ? fis : '-',
+      caraHitung: cara,
+      selisih, variancePercent, status, needRecount, unitFirst
     };
   });
 }
@@ -4186,12 +4218,13 @@ function exportPdf(rowsArg) {
   };
 
   const enriched = buildStoExportRows(rows);
+  const U = enriched.filter(r => r.unitFirst); // 1 unit per kode+batch (Mode Jalan) / per baris
 
-  const total = enriched.length;
-  const filled = enriched.filter(r => r.status !== 'pending').length;
-  const matchCount = enriched.filter(r => r.status === 'match').length;
-  const minorCount = enriched.filter(r => r.status === 'minor').length;
-  const majorCount = enriched.filter(r => r.needRecount).length;
+  const total = U.length;
+  const filled = U.filter(r => r.status !== 'pending').length;
+  const matchCount = U.filter(r => r.status === 'match').length;
+  const minorCount = U.filter(r => r.status === 'minor').length;
+  const majorCount = U.filter(r => r.needRecount).length;
   const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : 100;
 
   // ---- HEADER ----
@@ -4494,11 +4527,12 @@ function exportExcel(rowsArg) {
   };
 
   const enriched = buildStoExportRows(rows);
-  const total = enriched.length;
-  const filled = enriched.filter(r => r.status !== 'pending').length;
-  const matchCount = enriched.filter(r => r.status === 'match').length;
-  const minorCount = enriched.filter(r => r.status === 'minor').length;
-  const majorCount = enriched.filter(r => r.needRecount).length;
+  const U = enriched.filter(r => r.unitFirst); // 1 unit per kode+batch (Mode Jalan) / per baris
+  const total = U.length;
+  const filled = U.filter(r => r.status !== 'pending').length;
+  const matchCount = U.filter(r => r.status === 'match').length;
+  const minorCount = U.filter(r => r.status === 'minor').length;
+  const majorCount = U.filter(r => r.needRecount).length;
   const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : 100;
 
   const aoa = [
