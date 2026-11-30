@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.37 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.38 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -369,7 +369,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
         <span id="login-btn-label">Masuk</span>
       </button>
       <div style="text-align:center;margin-top:14px">
-        <button type="button" id="login-change-server" onclick="toggleLoginServer()" style="background:none;border:none;color:var(--blue);font-size:12.5px;font-weight:700;padding:10px 12px;min-height:44px">Ubah server</button>
+        <button type="button" id="login-change-server" onclick="toggleLoginServer()" hidden style="display:none;background:none;border:none;color:var(--blue);font-size:12.5px;font-weight:700;padding:10px 12px;min-height:44px">Ubah server</button>
       </div>
     </div>
   </div>
@@ -490,8 +490,8 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
       </div>
       <div class="page-title">Pengaturan Aplikasi</div>
 
-      <!-- CLOUD SYNC URL -->
-      <div class="settings-section">
+      <!-- CLOUD SYNC URL (v4.38: disembunyikan, URL tertanam di kode) -->
+      <div class="settings-section" style="display:none">
         <h3><span class="ic-wrap"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></span>Cloud Sync URL</h3>
         <div class="settings-field">
           <label class="settings-label">Google Apps Script URL</label>
@@ -1045,7 +1045,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.37';
+const APP_VERSION = '4.38';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1194,10 +1194,13 @@ const SVG = {
   info: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6"/><circle cx="12" cy="7.4" r="0.6" fill="currentColor" stroke="none"/></svg>',
 };
 
+// v4.38: URL Google Apps Script ditanam di aplikasi (operator cukup login). Ganti di sini bila deployment baru.
+const CLOUD_URL = 'https://script.google.com/macros/s/AKfycbxPuFBhzUa_JZFK5yYNPwC2tgHCczYC_nd0oJA0VfUzGMRQUJNCXTQMwUUTwK12Urt-/exec';
+
 // ====== APP STATE ======
 const appState = {
   config: {
-    cloudSyncUrl: localStorage.getItem('sto_cloud_sync_url') || '',
+    cloudSyncUrl: CLOUD_URL,
     company: localStorage.getItem('sto_company') || '',
     username: localStorage.getItem('sto_username') || '',
     tolerancePercent: Number(localStorage.getItem('sto_tolerance_percent')) || 2,
@@ -4156,7 +4159,7 @@ async function doLogin() {
     try {
       res = await fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify({ action: 'login', username, password }), 20000);
     } catch (e) {
-      showErr(e && e.name === 'AbortError' ? 'Server tidak merespons. Periksa sinyal atau URL server ("Ubah server").' : 'Tidak bisa terhubung ke server. Periksa sinyal atau URL server ("Ubah server").');
+      showErr(e && e.name === 'AbortError' ? 'Server tidak merespons. Periksa sinyal Anda lalu coba lagi.' : 'Tidak bisa terhubung ke server. Periksa sinyal Anda lalu coba lagi.');
       return;
     }
     if (!res || !res.ok) { showErr((res && res.error) || 'Login gagal'); return; }
