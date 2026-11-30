@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.31 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.32 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1000,7 +1000,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.31';
+const APP_VERSION = '4.32';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1393,6 +1393,32 @@ function renderAccountsList() {
 
 // ====== SAMPLING STO ======
 let samplingSaveTimer = null;
+let _savePending = false;       // true = ada ketikan yang belum sempat di-autosave (timer 1,5 dtk masih jalan)
+// Batas sel Google Sheets = 50.000 karakter. dataJson disimpan utuh dalam 1 sel, jadi di atas batas
+// ini server pasti gagal menyimpan. Beri margin supaya tidak mepet.
+const DATAJSON_MAX_CHARS = 48000;
+const DATAJSON_WARN_CHARS = 40000;
+let _sizeWarnedFor = '';        // sessionId yang sudah diberi peringatan ukuran (supaya toast tidak berulang)
+
+// Jadwalkan autosave (debounce 1,5 dtk). `after` dijalankan setelah simpan dipicu.
+function scheduleAutosave(after) {
+  _savePending = true;
+  clearTimeout(samplingSaveTimer);
+  samplingSaveTimer = setTimeout(() => {
+    _savePending = false;
+    saveSamplingSession('draft', false);
+    if (after) after();
+  }, 1500);
+}
+
+// Simpan SEKARANG bila masih ada ketikan yang menunggu timer. Dipanggil saat app masuk background /
+// halaman ditutup, supaya angka terakhir yang diketik tidak hilang.
+function flushAutosaveNow() {
+  if (!_savePending) return;
+  clearTimeout(samplingSaveTimer);
+  _savePending = false;
+  saveSamplingSession('draft', true);
+}
 
 function uuid() {
   if (window.crypto && crypto.randomUUID) return crypto.randomUUID();
@@ -2205,12 +2231,12 @@ function toggleDetail(idx) {
 
 function updateItemField(idx, field, value) {
   appState.rows[idx][field] = value;
-  clearTimeout(samplingSaveTimer);
-  samplingSaveTimer = setTimeout(() => saveSamplingSession('draft', false), 1500);
+  scheduleAutosave();
 }
 
 function saveItemNow(idx) {
   clearTimeout(samplingSaveTimer);
+  _savePending = false;
   const btnEl = document.getElementById(`smp-savebtn-${idx}`);
   if (btnEl) btnEl.textContent = 'Menyimpan...';
   saveSamplingSession('draft', false);
@@ -2238,11 +2264,7 @@ function updateStokFisik(idx, value) {
   }
   refreshItemBadge(idx);
 
-  clearTimeout(samplingSaveTimer);
-  samplingSaveTimer = setTimeout(() => {
-    saveSamplingSession('draft', false);
-    notifyIfBadVariance(idx);
-  }, 1500);
+  scheduleAutosave(() => notifyIfBadVariance(idx));
 }
 
 // Notifikasi TEGAS (toast, bukan cuma badge warna di kartu) kalau hasil hitung
@@ -2337,6 +2359,9 @@ function _runCloudSend(payload, resolvers) {
 
 function saveSamplingSession(status, silent) {
   if (!appState.sessionId || !appState.currentAccount || !appState.config.cloudSyncUrl) return Promise.resolve({ ok: false });
+  // Sesi yang sudah diminta "Selesai" tidak boleh turun kembali jadi draft hanya karena ada edit/autosave
+  // sesudahnya (mis. "Selesai" gagal terkirim saat offline lalu operator mengetik lagi).
+  if (status === 'draft' && localStorage.getItem('sto_final_sid') === appState.sessionId) status = 'final';
   const statusEl = document.getElementById('sampling-save-status');
   if (!silent && statusEl) statusEl.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Menyimpan progres...</span></div>`;
 
@@ -2379,6 +2404,22 @@ function saveSamplingSession(status, silent) {
     synced: false
   }).catch(() => {}); // best-effort; kegagalan IndexedDB tidak boleh menghentikan alur simpan
 
+  // Ukuran dataJson: di atas batas sel Sheets server pasti gagal. Data TETAP aman di IndexedDB,
+  // tapi jangan menembak server (percuma, 15 dtk timeout tiap autosave) dan beri tahu operator dengan jelas.
+  const _len = payload.dataJson.length;
+  if (_len > DATAJSON_MAX_CHARS) {
+    if (statusEl) statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Tersimpan di HP, TAPI terlalu besar untuk server (${_len.toLocaleString('id-ID')} karakter)</span></div>`;
+    if (_sizeWarnedFor !== appState.sessionId + ':max') {
+      _sizeWarnedFor = appState.sessionId + ':max';
+      showToast('⚠️ Data sesi terlalu besar untuk disimpan ke server. Progres aman di HP. Pecah sesi (mode sampel atau per gudang) dan hubungi admin.', 'error');
+    }
+    return Promise.resolve({ ok: false, tooLarge: true, code: 'TOO_LARGE' });
+  }
+  if (_len > DATAJSON_WARN_CHARS && _sizeWarnedFor !== appState.sessionId + ':warn' && _sizeWarnedFor !== appState.sessionId + ':max') {
+    _sizeWarnedFor = appState.sessionId + ':warn';
+    showToast('Sesi mendekati batas ukuran simpan ke server. Pertimbangkan memecah sesi.', 'info');
+  }
+
   // 2) Coba kirim ke cloud seperti biasa. Return promise-nya supaya caller
   //    (mis. finishSampling) bisa MENUNGGU konfirmasi sukses sebelum lanjut.
   return sendSessionQueued(payload)
@@ -2389,13 +2430,18 @@ function saveSamplingSession(status, silent) {
       return { ...data, authExpired: true };
     }
     if (data && data.ok) StoLocalDB.markSynced(payload.sessionId, data.sentRev).catch(() => {});
+    // Server sibuk (antre kunci): bukan kegagalan permanen. Data aman di HP dan dicoba ulang otomatis.
+    if (data && data.code === 'BUSY') {
+      if (statusEl) statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Server sedang sibuk, akan dicoba ulang otomatis</span></div>`;
+      return { ...data, ok: false, busy: true };
+    }
     if (data && data.offline) {
       if (statusEl) statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Tersimpan lokal, akan disinkron ulang saat online</span></div>`;
       return data;
     }
     if (statusEl) {
       if (data.ok) statusEl.innerHTML = `<div class="settings-status success" style="font-size:11px">${SVG.check}<span>Tersimpan ${new Date().toLocaleTimeString('id-ID')}</span></div>`;
-      else statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Gagal simpan: ${data.error}</span></div>`;
+      else statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Gagal simpan: ${escapeHtml(data.error)}</span></div>`;
     }
     return data;
   })
@@ -2419,6 +2465,7 @@ async function flushPendingStoSessions() {
     const pending = await StoLocalDB.getAllPending();
     for (const rec of pending) {
       try {
+        if (rec.payload && rec.payload.dataJson && rec.payload.dataJson.length > DATAJSON_MAX_CHARS) continue; // pasti ditolak server
         // Sesi yang SEDANG dikerjakan: kirim lewat antrian simpan (diserialkan dgn simpan biasa,
         // memakai data TERBARU), bukan payload lama dari IndexedDB — kalau tidak, dua request bisa
         // balapan di server dan versi lama menimpa yang baru.
@@ -2438,7 +2485,9 @@ async function flushPendingStoSessions() {
   }
 }
 window.addEventListener('online', flushPendingStoSessions);
+window.addEventListener('pagehide', flushAutosaveNow);
 document.addEventListener('visibilitychange', () => {
+  if (document.hidden) { flushAutosaveNow(); return; }
   if (!document.hidden) { flushPendingStoSessions(); if (typeof samplingVisibilityTimer !== 'undefined' && samplingVisibilityTimer) refreshSamplingVisibility(); }
 });
 
@@ -2813,10 +2862,16 @@ async function finishSampling() {
   if (!confirm('Tandai sesi STO ini selesai? Data tetap bisa di-export PDF setelahnya.')) return;
   const btn = event?.target?.closest('button');
   if (btn) { btn.disabled = true; btn.innerHTML = `${SVG.loader}<span>Menyimpan...</span>`; }
+  // Tandai dulu: mulai saat ini sesi ini tidak boleh turun jadi draft, walau pengiriman ke server gagal.
+  localStorage.setItem('sto_final_sid', appState.sessionId);
   const data = await saveSamplingSession('final', false);
   if (data && data.ok) {
     showToast('STO ditandai selesai', 'success');
     localStorage.removeItem('sto_session_id');
+  } else if (data && data.tooLarge) {
+    showToast('⚠️ Sesi terlalu besar untuk disimpan ke server. Progres aman di HP. Hubungi admin sebelum menutup aplikasi.', 'error');
+  } else if (data && data.busy) {
+    showToast('Server sedang sibuk. Status selesai akan dikirim otomatis begitu server siap.', 'info');
   } else if (!(data && data.authExpired)) {
     showToast('⚠️ Belum tersimpan ke server (offline?). Progres aman di HP, coba "Tandai Selesai" lagi saat sinyal ada.', 'error');
   }
