@@ -1,5 +1,5 @@
 // Service Worker RDI-STO — wajib ada supaya Chrome mengizinkan "Install" (bukan cuma Add to Home Screen)
-const CACHE_NAME = 'rdi-sto-v4.38';
+const CACHE_NAME = 'rdi-sto-v4.39';
 const APP_SHELL = [
   './',
   './index.html',

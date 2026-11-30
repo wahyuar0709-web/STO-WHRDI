@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.38 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.39 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1045,7 +1045,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.38';
+const APP_VERSION = '4.39';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1840,7 +1840,7 @@ async function openSessionDetail(sessionId) {
     <div class="smp-stats">
       <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}/${sm.total}</div></div>
       <div class="smp-stat"><div class="smp-stat-label">Belum Dihitung</div><div class="smp-stat-value">${sm.pending}</div></div>
-      <div class="smp-stat ${sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad')}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${sm.ira}% / ${sm.needRecount}</div></div>
+      <div class="smp-stat ${sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad')}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${iraLabel(sm.ira, sm.counted)} / ${sm.needRecount}</div></div>
     </div>
     <div style="font-size:11px;color:var(--tx3);margin:6px 0">Status dihitung dengan toleransi saat ini (${appState.config.tolerancePercent}%). Item dengan selisih ditampilkan lebih dulu.</div>
     <div style="display:flex;gap:8px;margin:8px 0">
@@ -1962,7 +1962,7 @@ function classifyVariance(fisik, sistem) {
   if (sistem === 0 && fisik > 0) return { selisih, variancePercent: null, status: 'unrecorded', needRecount: true };
   if (sistem > 0 && fisik === 0) return { selisih, variancePercent: -100, status: 'criticalShort', needRecount: true };
   if (selisih === 0) return { selisih: 0, variancePercent: 0, status: 'match', needRecount: false };
-  const variancePercent = sistem !== 0 ? (Math.abs(selisih) / sistem) * 100 : 0;
+  const variancePercent = sistem !== 0 ? (Math.abs(selisih) / Math.abs(sistem)) * 100 : 0; // v4.39: |sistem| agar stok sistem negatif tetap terdeteksi
   const needRecount = variancePercent > tol;
   return { selisih, variancePercent, status: needRecount ? 'major' : 'minor', needRecount };
 }
@@ -1975,6 +1975,9 @@ const VARIANCE_META = {
   unrecorded:    { label: 'Stok Tak Tercatat',       color: '#B45309' },
   criticalShort: { label: 'Stok Hilang Total',       color: '#DC2626' }
 };
+
+// v4.39: belum ada item terhitung -> tampil "–", bukan IRA 100% yang menyesatkan
+function iraLabel(ira, counted) { return counted > 0 ? ira + '%' : '–'; }
 
 function computeIRA(rows) {
   let counted = 0, accurate = 0, needRecount = 0;
@@ -2025,7 +2028,7 @@ function renderSamplingList() {
   const { ira, needRecount, counted } = computeIRA(rows);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
-  if (iraEl) iraEl.textContent = `${ira}% / ${needRecount}`;
+  if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
   if (iraCard) {
     iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
     iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
@@ -2461,7 +2464,7 @@ const scheduleIraRefresh = debounce(() => {
   renderStatusChips(rows.length, rows.length - counted, needRecount);
   const iraEl = document.getElementById('smp-ira');
   const iraCard = document.getElementById('smp-ira-card');
-  if (iraEl) iraEl.textContent = `${ira}% / ${needRecount}`;
+  if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
   if (iraCard) {
     iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
     iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
@@ -2982,7 +2985,7 @@ function renderMultiLocRows() {
   el.innerHTML = multiLocRows.map((row, i) => `
     <div style="margin-bottom:8px">
       <div style="display:flex;gap:7px;align-items:center">
-        <input type="text" value="${row.lokasi}" placeholder="Lokasi" oninput="updateMultiLocRow(${i},'lokasi',this.value)"
+        <input type="text" value="${escapeHtml(row.lokasi)}" placeholder="Lokasi" oninput="updateMultiLocRow(${i},'lokasi',this.value)"
           style="flex:1.4;min-width:0;padding:11px 10px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;background:var(--card)">
         <input type="number" value="${row.qty}" placeholder="Qty" oninput="updateMultiLocRow(${i},'qty',this.value)"
           style="width:72px;padding:11px 8px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;background:var(--card);font-weight:700">
@@ -3121,6 +3124,7 @@ function applyCalcResult(target) {
   if (calcHadError) { showToast('Hitungan belum lengkap/tidak valid — cek lagi angkanya', 'error'); return; }
   const val = Number(calcExpr);
   if (isNaN(val)) { showToast('Hasil kalkulator tidak valid', 'error'); return; }
+  if (val < 0) { showToast('Hasil negatif tidak bisa jadi stok fisik — cek lagi hitungannya', 'error'); return; } // v4.39: dulu diam-diam jadi 0
 
   if (target === 'packCount') {
     document.getElementById('calc-pack-count').value = val;
@@ -3191,7 +3195,7 @@ async function finishSampling() {
     </div>
     ${warnLine(sm.pending, 'item belum dihitung (akan tercatat "belum dihitung" di laporan)')}
     ${warnLine(sm.needRecount, 'item perlu hitung ulang')}
-    <div style="margin-top:6px">IRA sementara: <b>${sm.ira}%</b></div>
+    <div style="margin-top:6px">IRA sementara: <b>${iraLabel(sm.ira, sm.counted)}</b></div>
     <div style="margin-top:8px;color:var(--tx3);font-size:12px">Setelah selesai, hasil bisa di-export dari layar hasil. Item tidak bisa diedit lagi dari layar ini.</div>`;
   const choice = await confirmDialog({
     title: 'Selesaikan STO?', html,
@@ -3246,7 +3250,7 @@ function renderSamplingResult() {
         <div class="smp-stats">
           <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}/${sm.total}</div></div>
           <div class="smp-stat"><div class="smp-stat-label">Belum Dihitung</div><div class="smp-stat-value">${sm.pending}</div></div>
-          <div class="smp-stat ${iraCls}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${sm.ira}% / ${sm.needRecount}</div></div>
+          <div class="smp-stat ${iraCls}"><div class="smp-stat-label">IRA / Perlu Ulang</div><div class="smp-stat-value" style="font-size:16px">${iraLabel(sm.ira, sm.counted)} / ${sm.needRecount}</div></div>
         </div>
       </div>
     </div>
