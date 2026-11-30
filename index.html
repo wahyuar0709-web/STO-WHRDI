@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.35 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.36 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -352,22 +352,25 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
         <div style="font-size:12px;color:var(--tx3);margin-top:2px">Login untuk mulai Stock Take Opname</div>
       </div>
       <div id="login-cloud-wrap" style="display:none;margin-bottom:14px">
-        <label class="settings-label">Google Apps Script URL</label>
-        <input type="text" id="login-cloud-url" class="settings-input" placeholder="https://script.google.com/macros/.../exec">
+        <label class="settings-label" for="login-cloud-url">Google Apps Script URL</label>
+        <input type="text" id="login-cloud-url" class="settings-input" onkeydown="if(event.key==='Enter')saveLoginCloudUrl()" placeholder="https://script.google.com/macros/.../exec">
         <button class="btn btn-secondary btn-sm" style="width:100%;margin-top:8px" onclick="saveLoginCloudUrl()">Simpan URL</button>
       </div>
       <div class="settings-field">
-        <label class="settings-label">Username</label>
-        <input type="text" id="login-username" class="settings-input" placeholder="Username">
+        <label class="settings-label" for="login-username">Username</label>
+        <input type="text" id="login-username" class="settings-input" placeholder="Username" autocomplete="username" onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('login-password').focus()}">
       </div>
       <div class="settings-field">
-        <label class="settings-label">Password</label>
-        <input type="password" id="login-password" class="settings-input" placeholder="Password">
+        <label class="settings-label" for="login-password">Password</label>
+        <input type="password" id="login-password" class="settings-input" placeholder="Password" autocomplete="current-password" onkeydown="if(event.key==='Enter'){event.preventDefault();doLogin()}">
       </div>
       <div id="login-status"></div>
-      <button class="btn btn-primary" style="width:100%;margin-top:6px" onclick="doLogin()">
+      <button class="btn btn-primary" id="login-btn" style="width:100%;margin-top:6px" onclick="doLogin()">
         <span id="login-btn-label">Masuk</span>
       </button>
+      <div style="text-align:center;margin-top:14px">
+        <button type="button" id="login-change-server" onclick="toggleLoginServer()" style="background:none;border:none;color:var(--blue);font-size:12.5px;font-weight:700;padding:10px 12px;min-height:44px">Ubah server</button>
+      </div>
     </div>
   </div>
 
@@ -1028,7 +1031,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.35';
+const APP_VERSION = '4.36';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -3372,20 +3375,49 @@ function downloadTemplate() {
   }
 }
 
+const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
+
+function resetUploadState() {
+  appState.excelData = null;
+  document.getElementById('upload-validation').innerHTML = '';
+  const b = document.getElementById('upload-btn'); b.style.display = 'none'; b.disabled = false;
+}
+
 function handleExcelUpload(event) {
-  const file = event.target.files[0];
+  const input = event.target;
+  const file = input.files[0];
   if (!file) return;
+  resetUploadState();
+  const validDiv = document.getElementById('upload-validation');
+  validDiv.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Membaca ${escapeHtml(file.name)}...</span></div>`;
 
   const reader = new FileReader();
   reader.onload = (e) => {
+    input.value = ''; // supaya file yang sama bisa dipilih ulang setelah diperbaiki
     try {
       const XLSX = window.XLSX;
       const workbook = XLSX.read(e.target.result, { type: 'array', cellDates: true });
       const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+      const header = (XLSX.utils.sheet_to_json(firstSheet, { header: 1 })[0] || []).map(h => String(h).trim());
       const data = XLSX.utils.sheet_to_json(firstSheet);
 
-      // Normalisasi kolom Tanggal Kedatangan ke format YYYY-MM-DD yang bersih & tidak ambigu,
-      // supaya tidak muncul "Invalid Date" di kartu/PDF akibat serial Excel atau format campuran.
+      const missing = UPLOAD_REQUIRED_COLS.filter(col => !header.includes(col));
+      if (missing.length > 0) {
+        validDiv.innerHTML = `<div class="error-box">
+          <h4>${SVG.warn} Kolom tidak lengkap</h4>
+          <ul class="error-list">
+            ${missing.map(col => `<li>${SVG.error}<span>Kolom "${escapeHtml(col)}" tidak ditemukan</span></li>`).join('')}
+          </ul>
+          <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Kolom wajib: ${UPLOAD_REQUIRED_COLS.join(', ')}. Perbaiki file lalu pilih lagi.</div>
+        </div>`;
+        return;
+      }
+      if (!data.length) {
+        validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak punya baris data</span></div>`;
+        return;
+      }
+
+      // Normalisasi kolom Tanggal Kedatangan ke YYYY-MM-DD supaya tidak muncul "Invalid Date" di kartu/PDF.
       data.forEach(row => {
         const raw = row['Tanggal Kedatangan'];
         if (raw === undefined || raw === null || raw === '') { row['Tanggal Kedatangan'] = ''; return; }
@@ -3395,32 +3427,56 @@ function handleExcelUpload(event) {
         row['Tanggal Kedatangan'] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
       });
 
-      const REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
-      const missing = REQUIRED_COLS.filter(col => !Object.keys(data[0] || {}).includes(col));
+      // Validasi SEMUA baris (bukan hanya baris pertama). Nomor baris = nomor baris di Excel (header = baris 1).
+      const problems = [], zeroRows = [];
+      data.forEach((row, i) => {
+        const n = i + 2, why = [];
+        ['Material Code', 'Material Name', 'Lokasi', 'Unit'].forEach(c => {
+          if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
+        });
+        const stok = row['Stok Inventory'];
+        if (stok === '' || stok === undefined || stok === null || isNaN(Number(stok))) why.push('Stok Inventory bukan angka');
+        else if (Number(stok) < 0) why.push('Stok Inventory negatif');
+        else if (Number(stok) === 0) zeroRows.push(n);
+        if (why.length) problems.push({ n, why: why.join(', ') });
+      });
 
-      const validDiv = document.getElementById('upload-validation');
-      if (missing.length > 0) {
-        validDiv.innerHTML = `<div class="error-box">
-          <h4>${SVG.warn} Kolom tidak lengkap</h4>
-          <ul class="error-list">
-            ${missing.map(col => `<li>${SVG.error}<span>Kolom "${col}" tidak ditemukan</span></li>`).join('')}
-          </ul>
-        </div>`;
-        return;
+      const prev = data.slice(0, 5).map(r => `<tr>
+        <td>${escapeHtml(r['Material Code'])}</td><td>${escapeHtml(r['Material Name'])}</td>
+        <td>${escapeHtml(r['Lokasi'])}</td><td>${escapeHtml(r['Batch'] || '')}</td>
+        <td style="text-align:right">${escapeHtml(r['Stok Inventory'])}</td><td>${escapeHtml(r['Unit'])}</td></tr>`).join('');
+      const table = `<div style="overflow-x:auto;margin:10px 0"><table style="width:100%;border-collapse:collapse;font-size:11.5px;white-space:nowrap">
+        <thead><tr style="text-align:left;color:var(--tx3)"><th>Kode</th><th>Nama</th><th>Lokasi</th><th>Batch</th><th style="text-align:right">Stok</th><th>Unit</th></tr></thead>
+        <tbody>${prev}</tbody></table></div>`;
+
+      let html = `<div class="list-card"><div style="padding:14px 16px">
+        <div style="font-weight:700;color:var(--tx)">${escapeHtml(file.name)}</div>
+        <div style="font-size:12px;color:var(--tx3)">${data.length} baris · pratinjau ${Math.min(5, data.length)} baris pertama</div>${table}`;
+      if (problems.length) {
+        html += `<div class="error-box" style="margin-bottom:0"><h4>${SVG.warn} ${problems.length} baris bermasalah — perbaiki dulu</h4><ul class="error-list">
+          ${problems.slice(0, 10).map(x => `<li>${SVG.error}<span>Baris ${x.n}: ${escapeHtml(x.why)}</span></li>`).join('')}
+          ${problems.length > 10 ? `<li><span>dan ${problems.length - 10} baris lain</span></li>` : ''}</ul>
+          <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Perbaiki file di Excel lalu pilih file lagi (file yang sama boleh).</div></div>`;
+      } else {
+        if (zeroRows.length) html += `<div class="settings-status" style="background:#FEF3C7;color:#B45309;margin-bottom:8px">${SVG.warn}<span>${zeroRows.length} baris bernilai stok 0 (baris ${zeroRows.slice(0, 5).join(', ')}${zeroRows.length > 5 ? ', …' : ''}). Server bisa menolaknya.</span></div>`;
+        html += `<div class="settings-status success">${SVG.check}<span>${data.length} baris valid, siap diupload</span></div>
+          <div style="font-size:11.5px;color:var(--tx3);margin-top:8px">Upload bersifat <b>gabung</b>: baris dengan Kode + Batch + Lokasi yang sama diperbarui, baris baru ditambahkan. Baris lain di gudang ini tidak dihapus.</div>`;
       }
-
-      validDiv.innerHTML = `<div class="settings-status success">${SVG.check}<span>${data.length} baris data siap diupload</span></div>`;
-      appState.excelData = data;
-      document.getElementById('upload-btn').style.display = 'flex';
+      html += `</div></div>`;
+      validDiv.innerHTML = html;
+      if (!problems.length) {
+        appState.excelData = data;
+        document.getElementById('upload-btn').style.display = 'flex';
+      }
     } catch (err) {
-      document.getElementById('upload-validation').innerHTML =
-        `<div class="settings-status error">${SVG.error}<span>Error membaca file: ${err.message}</span></div>`;
+      validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>Error membaca file: ${escapeHtml(err.message)}</span></div>`;
     }
   };
+  reader.onerror = () => { input.value = ''; validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak bisa dibaca</span></div>`; };
   reader.readAsArrayBuffer(file);
 }
 
-function confirmAndUploadExcel() {
+async function confirmAndUploadExcel() {
   if (!appState.excelData || !appState.excelData.length) {
     showToast('Tidak ada data untuk diupload', 'error');
     return;
@@ -3437,41 +3493,28 @@ function confirmAndUploadExcel() {
   }
 
   const btn = document.getElementById('upload-btn');
+  if (btn.disabled) return;
   btn.disabled = true;
-  btn.innerHTML = `${SVG.loader}<span>Mengirim...</span>`;
-
-  const payload = {
-    action: 'upsertMaster',
-    token: appState.auth.token,
-    sheetName: appState.currentAccount.sheetName,
-    rows: appState.excelData,
-    forceInsert: false
-  };
-
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify(payload)
-  })
-  .then(r => r.json())
-  .then(data => {
-    if (data.ok) {
-      showToast(`${data.upserted} baris data berhasil disimpan ke cloud`, 'success');
-      document.getElementById('upload-validation').innerHTML =
-        `<div class="settings-status success">${SVG.check}<span>Berhasil! Data tersimpan di cloud pada ${new Date().toLocaleString('id-ID')}</span></div>`;
-      setTimeout(() => showPage('page-sampling'), 1500);
-    } else {
-      showToast('Error: ' + data.error, 'error');
-      document.getElementById('upload-validation').innerHTML =
-        `<div class="settings-status error">${SVG.error}<span>${data.error}</span></div>`;
-    }
-  })
-  .catch(err => {
-    showToast('Gagal mengirim ke cloud: ' + err.message, 'error');
-  })
-  .finally(() => {
-    btn.disabled = false;
-    btn.innerHTML = `${SVG.cloud}<span>Push ke Cloud & Simpan</span>`;
-  });
+  btn.innerHTML = `${SVG.loader}<span>Mengirim ${appState.excelData.length} baris...</span>`;
+  const n = appState.excelData.length;
+  const data = await callApi('upsertMaster', { sheetName: appState.currentAccount.sheetName, rows: appState.excelData, forceInsert: false }, { timeout: 90000 });
+  const vd = document.getElementById('upload-validation');
+  if (data.ok) {
+    appState.excelData = null;
+    btn.style.display = 'none';
+    showToast(`${data.upserted !== undefined ? data.upserted : n} baris berhasil disimpan ke cloud`, 'success');
+    vd.innerHTML = `<div class="list-card" style="border-color:var(--green)"><div style="padding:14px 16px">
+      <div class="settings-status success" style="margin-bottom:10px">${SVG.check}<span>Berhasil: ${data.upserted !== undefined ? data.upserted : n} baris tersimpan · ${new Date().toLocaleString('id-ID')}</span></div>
+      <button class="btn btn-primary" style="margin-bottom:8px" onclick="showPage('page-sampling')">Lanjut ke STO</button>
+      <button class="btn btn-secondary" onclick="resetUploadState()">Upload File Lain</button></div></div>`;
+  } else if (!data.authExpired) {
+    const msg = data.offline ? data.error + '. Data belum terkirim, file masih siap — coba lagi.' : (data.error || 'Upload gagal');
+    showToast(msg, 'error');
+    const prevErr = document.getElementById('upload-err'); if (prevErr) prevErr.remove();
+    vd.insertAdjacentHTML('afterbegin', `<div class="error-box" id="upload-err"><h4>${SVG.warn} Upload gagal</h4><div style="font-size:12px;color:var(--tx2)">${escapeHtml(msg)}</div></div>`);
+  }
+  btn.disabled = false;
+  btn.innerHTML = `${SVG.cloud}<span>Push ke Cloud & Simpan</span>`;
 }
 
 // ====== EXPORT PDF (SAMPLING STO) — Laporan STO standar manufaktur ======
@@ -3966,46 +4009,82 @@ function saveLoginCloudUrl() {
   showToast('URL tersimpan, silakan login', 'success');
 }
 
-function doLogin() {
+function toggleLoginServer() {
+  const w = document.getElementById('login-cloud-wrap');
+  const open = w.style.display !== 'block';
+  w.style.display = open ? 'block' : 'none';
+  if (open) { const u = document.getElementById('login-cloud-url'); u.value = appState.config.cloudSyncUrl || ''; u.focus(); }
+}
+
+let _loginBusy = false;
+async function doLogin() {
+  if (_loginBusy) return; // cegah kirim ganda (Enter + tap)
   const username = document.getElementById('login-username').value.trim();
   const password = document.getElementById('login-password').value;
   const statusEl = document.getElementById('login-status');
+  const showErr = msg => { statusEl.innerHTML = `<div class="settings-status error" style="margin-bottom:8px">${SVG.error}<span>${escapeHtml(msg)}</span></div>`; showToast(msg, 'error'); };
+  statusEl.innerHTML = '';
   if (!appState.config.cloudSyncUrl) {
     document.getElementById('login-cloud-wrap').style.display = 'block';
     showToast('Atur Google Apps Script URL dulu', 'error');
     return;
   }
-  if (!username || !password) { showToast('Username & password wajib diisi', 'error'); return; }
+  if (!username || !password) { showErr('Username & password wajib diisi'); return; }
 
+  _loginBusy = true;
+  const btn = document.getElementById('login-btn');
+  btn.disabled = true;
   document.getElementById('login-btn-label').textContent = 'Memeriksa...';
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'login', username, password })
-  })
-    .then(r => r.json())
-    .then(res => {
-      if (!res.ok) { showToast(res.error || 'Login gagal', 'error'); return; }
-      const lanjutSesi = _authExpired; // login ulang di tengah kerja: jangan lempar user ke Home
-      _authExpired = false;
-      localStorage.setItem('sto_auth_token', res.token);
-      localStorage.setItem('sto_auth_username', res.username);
-      localStorage.setItem('sto_auth_role', res.role);
-      appState.auth = { token: res.token, username: res.username, role: res.role };
-      // Isi otomatis nama operator dari akun login (dipakai untuk pencatatan sesi STO)
-      localStorage.setItem('sto_username', res.username);
-      appState.config.username = res.username;
-      document.getElementById('login-overlay').style.display = 'none';
-      showToast(`Selamat datang, ${res.username}`, 'success');
-      if (lanjutSesi) loadConfig(); else initAppAfterLogin();
-      flushPendingStoSessions(); // kirim sesi yang tertahan selama sesi habis
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'))
-    .finally(() => { document.getElementById('login-btn-label').textContent = 'Masuk'; });
+  try {
+    let res;
+    try {
+      res = await fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify({ action: 'login', username, password }), 20000);
+    } catch (e) {
+      showErr(e && e.name === 'AbortError' ? 'Server tidak merespons. Periksa sinyal atau URL server ("Ubah server").' : 'Tidak bisa terhubung ke server. Periksa sinyal atau URL server ("Ubah server").');
+      return;
+    }
+    if (!res || !res.ok) { showErr((res && res.error) || 'Login gagal'); return; }
+    const lanjutSesi = _authExpired; // login ulang di tengah kerja: jangan lempar user ke Home
+    _authExpired = false;
+    localStorage.setItem('sto_auth_token', res.token);
+    localStorage.setItem('sto_auth_username', res.username);
+    localStorage.setItem('sto_auth_role', res.role);
+    appState.auth = { token: res.token, username: res.username, role: res.role };
+    // Isi otomatis nama operator dari akun login (dipakai untuk pencatatan sesi STO)
+    localStorage.setItem('sto_username', res.username);
+    appState.config.username = res.username;
+    document.getElementById('login-password').value = '';
+    document.getElementById('login-overlay').style.display = 'none';
+    showToast(`Selamat datang, ${res.username}`, 'success');
+    if (lanjutSesi) loadConfig(); else initAppAfterLogin();
+    flushPendingStoSessions(); // kirim sesi yang tertahan selama sesi habis
+  } finally {
+    _loginBusy = false;
+    btn.disabled = false;
+    document.getElementById('login-btn-label').textContent = 'Masuk';
+  }
 }
 
-function doLogout() {
-  // Cabut token di server dulu (best-effort, tidak blocking) supaya token lama
-  // tidak bisa dipakai lagi walau device/browser masih menyimpannya.
+// #15: logout dengan konfirmasi dan pemeriksaan data yang belum tersinkron.
+async function doLogout() {
+  try { flushAutosaveNow(); } catch (e) {}
+  let pending = [];
+  try {
+    pending = await StoLocalDB.getAllPending();
+    if (pending.length && navigator.onLine && appState.auth.token) {
+      await flushPendingStoSessions();            // coba kirim dulu
+      pending = await StoLocalDB.getAllPending();
+    }
+  } catch (e) { pending = []; }
+  const html = pending.length
+    ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.`
+    : 'Anda akan keluar dari akun ini. Semua data sudah tersinkron.';
+  const ok = await confirmDialog({
+    title: pending.length ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
+    html, okText: pending.length ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
+  });
+  if (ok !== 'ok') return;
+  // Cabut token di server (best-effort, tidak blocking) supaya token lama tidak bisa dipakai lagi.
   if (appState.config.cloudSyncUrl && appState.auth.token) {
     fetch(appState.config.cloudSyncUrl, {
       method: 'POST',
