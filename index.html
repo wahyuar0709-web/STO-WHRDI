@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.39 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.40 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1045,7 +1045,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.39';
+const APP_VERSION = '4.40';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -2089,11 +2089,35 @@ function describeVariance(c) {
   return `selisih ${c.variancePercent.toFixed(1)}% (toleransi ${appState.config.tolerancePercent || 2}%)`;
 }
 
+// v4.40: satuan diskret -> peringatan lembut bila diisi desimal
+const DISCRETE_UNITS = new Set(['PCS','PC','PAK','PACK','ROLL','BOX','SET','LBR','BTL','UNIT','BH','BUAH','DUS','KARUNG','SAK','PAIL','DRUM','CAN','TUBE','PASANG','PSG','LEMBAR','BOTOL','BATANG','BTG']);
+function isDiscreteUnit(u) { return DISCRETE_UNITS.has(String(u || '').trim().toUpperCase()); }
+function decimalHint(r) {
+  if (!r || !hasStokValue(r.stokFisik)) return '';
+  const v = Number(r.stokFisik);
+  if (!isFinite(v) || Number.isInteger(v) || !isDiscreteUnit(r['Unit'])) return '';
+  return `${SVG.warn} Satuan ${escapeHtml(String(r['Unit']).toUpperCase())} biasanya bilangan bulat — cek lagi angkanya`;
+}
+// v4.40: pill status. Mode buta: tanpa selisih/persen/label spesifik agar Qty Sistem tidak bisa ditebak.
+function statusPillHtml(c) {
+  if (appState.config.blindCount) {
+    return c.needRecount
+      ? `<span class="status-pill" style="background:#FFF1E8;color:#C2410C">Perlu Hitung Ulang</span>`
+      : `<span class="status-pill" style="background:var(--blue-lt);color:var(--blue)">Tercatat</span>`;
+  }
+  const meta = VARIANCE_META[c.status];
+  const pctTx = c.variancePercent === null ? '' : ` (${c.selisih > 0 ? '+' + c.selisih : c.selisih}${c.status !== 'match' && c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})`;
+  return `<span class="status-pill" style="background:${STATUS_BG[c.status]};color:${meta.color}">${meta.label}${pctTx}</span>`;
+}
+function statusColor(c) { return appState.config.blindCount ? (c.needRecount ? '#C2410C' : 'var(--blue)') : VARIANCE_META[c.status].color; }
+
 function quickHintHtml(i) {
   const r = appState.rows[i];
   if (!r || !hasStokValue(r.stokFisik)) return '';
   const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-  return c.needRecount ? `${SVG.warn} Hitung ulang — ${describeVariance(c)}` : '';
+  const dh = decimalHint(r);
+  const rc = c.needRecount ? (appState.config.blindCount ? `${SVG.warn} Hitung ulang` : `${SVG.warn} Hitung ulang — ${describeVariance(c)}`) : '';
+  return [rc, dh].filter(Boolean).join('<br>');
 }
 
 function renderQuickRow(i) {
@@ -2331,10 +2355,8 @@ function renderItemDetailPanel(i) {
   let statusPill = '', recountBadge = '', borderColor = 'var(--bdr)';
   if (hasValue) {
     const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-    const meta = VARIANCE_META[c.status];
-    const pctTx = c.variancePercent === null ? '' : ` (${c.variancePercent > 0 ? (c.selisih > 0 ? '+' : '') + c.selisih : c.selisih}${c.status !== 'match' && c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})`;
-    statusPill = `<span class="status-pill" style="background:${STATUS_BG[c.status]};color:${meta.color}">${meta.label}${pctTx}</span>`;
-    borderColor = meta.color;
+    statusPill = statusPillHtml(c);
+    borderColor = statusColor(c);
     if (c.needRecount) recountBadge = `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>`;
   } else {
     statusPill = `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>`;
@@ -2375,6 +2397,7 @@ function renderItemDetailPanel(i) {
           </button>
         </div>
 
+        <div class="smp-qhint" id="smp-qhint-${i}" style="padding:4px 0 0;margin:0">${quickHintHtml(i)}</div>
         <div class="smp-quick-row" style="grid-template-columns:1fr">
           <button type="button" class="smp-quick-btn" onclick="openCalcModal(${i},'multiloc')">📍 Item ini ada di lokasi lain?</button>
         </div>
@@ -2410,11 +2433,9 @@ function refreshItemBadge(idx) {
     if (cardEl) cardEl.style.borderLeftColor = 'var(--bdr)';
   } else {
     const c = classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
-    const meta = VARIANCE_META[c.status];
-    const pctTx = c.variancePercent === null ? '' : ` (${c.selisih > 0 ? '+' + c.selisih : c.selisih}${c.status !== 'match' && c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})`;
-    if (deltaEl) deltaEl.innerHTML = `<span class="status-pill" style="background:${STATUS_BG[c.status]};color:${meta.color}">${meta.label}${pctTx}</span>`;
+    if (deltaEl) deltaEl.innerHTML = statusPillHtml(c);
     if (recountEl) recountEl.innerHTML = c.needRecount ? `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>` : '';
-    if (cardEl) cardEl.style.borderLeftColor = meta.color;
+    if (cardEl) cardEl.style.borderLeftColor = statusColor(c);
   }
 
   // Sinkronkan badge & border di HEADER grup (yg mungkin masih terlihat sekalipun
@@ -3105,8 +3126,9 @@ function updateMultiLocTotal() {
 }
 
 function applyMultiLocResult() {
-  const validRows = multiLocRows.filter(r => r.qty !== '' && !isNaN(Number(r.qty)) && Number(r.qty) > 0);
+  const validRows = multiLocRows.filter(r => r.qty !== '' && r.qty !== null && r.qty !== undefined && !isNaN(Number(r.qty)));
   if (!validRows.length) { showToast('Isi minimal 1 lokasi dengan qty', 'error'); return; }
+  if (validRows.some(r => Number(r.qty) < 0)) { showToast('Qty lokasi tidak boleh negatif', 'error'); return; } // v4.40: 0 sah, negatif ditolak
   const total = validRows.reduce((sum, r) => sum + Number(r.qty), 0);
   const idx = calcCurrentIdx;
   setStokInputs(idx, total);
