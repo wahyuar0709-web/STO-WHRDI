@@ -1076,9 +1076,24 @@ const StoLocalDB = (function () {
     });
   }
 
-  async function markSynced(sessionId) {
-    const rec = await get(sessionId);
-    if (rec) { rec.synced = true; await put(rec); }
+  // Atomik: baca-cek-tulis dalam SATU transaksi readwrite, jadi put() lain tidak bisa menyelip
+  // di antaranya (versi lama: get lalu put terpisah -> record baru bisa tertimpa versi lama).
+  // Hanya menandai synced bila record MASIH revisi yang sama dengan yang berhasil terkirim;
+  // kalau sudah ditimpa edit yang lebih baru, biarkan unsynced agar terkirim di siklus berikut.
+  async function markSynced(sessionId, rev) {
+    const db = await open();
+    return new Promise((resolve, reject) => {
+      const tx = db.transaction(STORE, 'readwrite');
+      const store = tx.objectStore(STORE);
+      const req = store.get(sessionId);
+      req.onsuccess = () => {
+        const rec = req.result;
+        if (rec && rec.rev === rev) { rec.synced = true; store.put(rec); }
+      };
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(tx.error);
+    });
   }
 
   return { put, get, getAllPending, markSynced };
@@ -1679,7 +1694,26 @@ function exportHistorySessionExcel(sessionId) {
     .catch(() => showToast('Gagal terhubung ke server', 'error'));
 }
 
-function resumeSampling(sessionId) {
+async function resumeSampling(sessionId) {
+  // Backup lokal yang BELUM sinkron = progres terbaru di HP ini (server belum menerimanya).
+  // Tampilkan itu, bukan data server yang lebih lama — kalau tidak, edit berikutnya menimpa
+  // backup lokal yang lebih baru dan progresnya hilang.
+  try {
+    const rec = await StoLocalDB.get(sessionId);
+    if (rec && !rec.synced && rec.payload && rec.payload.dataJson) {
+      appState.rows = JSON.parse(rec.payload.dataJson);
+      appState.sessionId = sessionId;
+      localStorage.setItem('sto_session_id', sessionId);
+      document.getElementById('sampling-start-card').style.display = 'none';
+      document.getElementById('sampling-resume-banner').innerHTML = '';
+      document.getElementById('sampling-active-wrap').style.display = 'block';
+      stopSamplingVisibilityRefresh();
+      renderSamplingList();
+      showToast('Sesi dilanjutkan dari backup lokal (ada progres yang belum tersinkron)', 'success');
+      flushPendingStoSessions(); // kirim progres itu ke server
+      return;
+    }
+  } catch (e) { /* IndexedDB tak tersedia/rusak: lanjut ambil dari server */ }
   fetch(appState.config.cloudSyncUrl, {
     method: 'POST',
     body: JSON.stringify({ action: 'loadSession', sessionId: sessionId, token: appState.auth.token })
@@ -2231,6 +2265,10 @@ function notifyIfBadVariance(idx) {
 // ---- Antrian simpan tunggal: maksimal 1 request in-flight + 1 pending (yang terbaru menang).
 // Mencegah request lambat menimpa data yang lebih baru, dan membatasi beban ke backend.
 const _classMemo = new WeakMap();
+// Revisi record lokal: tiap simpan = revisi baru. _payloadRev mengingat revisi MILIK payload yang
+// benar-benar dikirim (antrian bisa menggabung beberapa simpan jadi satu kiriman).
+let _localRev = 0;
+const _payloadRev = new WeakMap();
 const CLOUD_TIMEOUT_MS = 15000;
 let _cloudInFlight = false;
 let _cloudPending = null; // { payload, resolvers: [] }
@@ -2241,6 +2279,23 @@ function fetchJsonTimeout(url, body, ms) {
   return fetch(url, { method: 'POST', body, signal: ctrl.signal })
     .then(r => r.json())
     .finally(() => clearTimeout(t));
+}
+
+// ---- Sesi login habis (token kedaluwarsa/dicabut): minta login ulang TANPA menyentuh data lokal.
+// Data di IndexedDB tetap utuh dan akan dikirim ulang (dengan token baru) setelah login.
+let _authExpired = false;
+function isAuthExpired(data) {
+  const msg = (data && !data.ok && typeof data.error === 'string') ? data.error.toLowerCase() : '';
+  return msg.includes('sesi habis') || msg.includes('belum login');
+}
+function handleAuthExpired() {
+  if (_authExpired) return;
+  _authExpired = true;
+  localStorage.removeItem('sto_auth_token');
+  appState.auth.token = '';
+  const ov = document.getElementById('login-overlay');
+  if (ov) ov.style.display = 'flex';
+  showToast('Sesi login habis. Silakan login ulang — progres Anda aman di HP.', 'error');
 }
 
 function sendSessionQueued(payload) {
@@ -2259,8 +2314,17 @@ function sendSessionQueued(payload) {
 
 function _runCloudSend(payload, resolvers) {
   _cloudInFlight = true;
-  fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify(payload))
-    .then(data => resolvers.forEach(f => f(data)))
+  // Token selalu diambil saat KIRIM (bukan saat payload dibuat), supaya antrian lama
+  // tidak membawa token basi. Tanpa token = belum login ulang: jangan menembak server.
+  payload.token = appState.auth.token || '';
+  const kirim = payload.token
+    ? fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify(payload))
+    : Promise.resolve({ ok: false, authExpired: true, error: 'Sesi habis atau belum login' });
+  kirim
+    .then(data => {
+      const sentRev = _payloadRev.get(payload); // revisi yang SEBENARNYA dikirim, bukan yang terbaru
+      resolvers.forEach(f => f(data && typeof data === 'object' ? { ...data, sentRev } : data));
+    })
     .catch(() => resolvers.forEach(f => f({ ok: false, offline: true })))
     .finally(() => {
       _cloudInFlight = false;
@@ -2305,10 +2369,13 @@ function saveSamplingSession(status, silent) {
 
   // 1) Backup lokal DULU (selalu berhasil, tidak tergantung jaringan).
   //    Ini yang mencegah data hilang kalau fetch di bawah gagal/timeout.
+  const rev = Date.now().toString(36) + '.' + (++_localRev);
+  _payloadRev.set(payload, rev);
   StoLocalDB.put({
     sessionId: appState.sessionId,
     payload: payload,
     updatedAt: Date.now(),
+    rev: rev,
     synced: false
   }).catch(() => {}); // best-effort; kegagalan IndexedDB tidak boleh menghentikan alur simpan
 
@@ -2316,7 +2383,12 @@ function saveSamplingSession(status, silent) {
   //    (mis. finishSampling) bisa MENUNGGU konfirmasi sukses sebelum lanjut.
   return sendSessionQueued(payload)
   .then(data => {
-    if (data && data.ok) StoLocalDB.markSynced(appState.sessionId).catch(() => {});
+    if (data && (data.authExpired || isAuthExpired(data))) {
+      handleAuthExpired();
+      if (statusEl) statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Tersimpan lokal — login ulang untuk sinkron</span></div>`;
+      return { ...data, authExpired: true };
+    }
+    if (data && data.ok) StoLocalDB.markSynced(payload.sessionId, data.sentRev).catch(() => {});
     if (data && data.offline) {
       if (statusEl) statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Tersimpan lokal, akan disinkron ulang saat online</span></div>`;
       return data;
@@ -2341,15 +2413,24 @@ let stoFlushInFlight = false;
 async function flushPendingStoSessions() {
   if (stoFlushInFlight || !appState.config.cloudSyncUrl) return;
   if (document.hidden || !navigator.onLine) return; // tidak ada gunanya saat background/offline
+  if (!appState.auth.token) return; // belum login (atau sesi habis): tunggu login ulang
   stoFlushInFlight = true;
   try {
     const pending = await StoLocalDB.getAllPending();
     for (const rec of pending) {
       try {
-        // sesi aktif sedang ditangani antrian simpan -> jangan balapan dgn data lama
-        if (rec.sessionId === appState.sessionId && (_cloudInFlight || _cloudPending)) continue;
+        // Sesi yang SEDANG dikerjakan: kirim lewat antrian simpan (diserialkan dgn simpan biasa,
+        // memakai data TERBARU), bukan payload lama dari IndexedDB — kalau tidak, dua request bisa
+        // balapan di server dan versi lama menimpa yang baru.
+        if (rec.sessionId === appState.sessionId && appState.rows.length &&
+            rec.payload.sheetName === (appState.currentAccount && appState.currentAccount.sheetName)) {
+          await saveSamplingSession(rec.payload.status || 'draft', true);
+          continue;
+        }
+        rec.payload.token = appState.auth.token; // token terbaru, bukan token beku saat disimpan
         const data = await fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify(rec.payload));
-        if (data.ok) await StoLocalDB.markSynced(rec.sessionId);
+        if (isAuthExpired(data)) { handleAuthExpired(); break; }
+        if (data.ok) await StoLocalDB.markSynced(rec.sessionId, rec.rev);
       } catch (e) { /* masih offline, coba lagi nanti */ }
     }
   } finally {
@@ -2736,7 +2817,7 @@ async function finishSampling() {
   if (data && data.ok) {
     showToast('STO ditandai selesai', 'success');
     localStorage.removeItem('sto_session_id');
-  } else {
+  } else if (!(data && data.authExpired)) {
     showToast('⚠️ Belum tersimpan ke server (offline?). Progres aman di HP, coba "Tandai Selesai" lagi saat sinyal ada.', 'error');
   }
   if (btn) { btn.disabled = false; btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Selesai STO`; }
@@ -3568,6 +3649,8 @@ function doLogin() {
     .then(r => r.json())
     .then(res => {
       if (!res.ok) { showToast(res.error || 'Login gagal', 'error'); return; }
+      const lanjutSesi = _authExpired; // login ulang di tengah kerja: jangan lempar user ke Home
+      _authExpired = false;
       localStorage.setItem('sto_auth_token', res.token);
       localStorage.setItem('sto_auth_username', res.username);
       localStorage.setItem('sto_auth_role', res.role);
@@ -3577,7 +3660,8 @@ function doLogin() {
       appState.config.username = res.username;
       document.getElementById('login-overlay').style.display = 'none';
       showToast(`Selamat datang, ${res.username}`, 'success');
-      initAppAfterLogin();
+      if (lanjutSesi) loadConfig(); else initAppAfterLogin();
+      flushPendingStoSessions(); // kirim sesi yang tertahan selama sesi habis
     })
     .catch(() => showToast('Gagal terhubung ke server', 'error'))
     .finally(() => { document.getElementById('login-btn-label').textContent = 'Masuk'; });
