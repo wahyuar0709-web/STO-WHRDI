@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.33 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.34 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#073E78">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1013,7 +1013,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.33';
+const APP_VERSION = '4.34';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1343,6 +1343,11 @@ function saveNewAccount() {
 function selectAccount(id) {
   const acc = appState.accounts.find(a => a.id === id);
   if (!acc) return;
+  if (appState.currentAccount && appState.currentAccount.id === id) { showToast('Gudang ini sudah aktif', 'info'); return; }
+  if (appState.sessionId && (appState.rows || []).length && localStorage.getItem('sto_final_sid') !== appState.sessionId) {
+    if (!confirm('Sesi STO gudang aktif masih berjalan. Pindah gudang akan menutup layar sesi itu (data tetap tersimpan sebagai draft dan bisa dilanjutkan dari banner "Lanjutkan"). Pindah gudang?')) return;
+    flushAutosaveNow();
+  }
   appState.currentAccount = acc;
   persistCurrentAccount();
   resetSamplingState();
@@ -1479,6 +1484,17 @@ function enterSamplingPage() {
       </div>`;
     return;
   }
+  // Sesi yang sudah ditandai Selesai: tutup di memori supaya operator bisa mulai sesi baru.
+  if (appState.sessionId && localStorage.getItem('sto_final_sid') === appState.sessionId) resetSamplingState();
+
+  // Sesi masih berjalan di memori (pindah tab lalu kembali): tampilkan lagi, JANGAN kembali ke layar "Mulai STO".
+  if (appState.sessionId && (appState.rows || []).length) {
+    document.getElementById('sampling-start-card').style.display = 'none';
+    document.getElementById('sampling-active-wrap').style.display = 'block';
+    renderSamplingList();
+    return;
+  }
+
   document.getElementById('sampling-start-card').style.display = 'block';
   document.getElementById('sampling-active-wrap').style.display = 'none';
 
@@ -1493,7 +1509,7 @@ function enterSamplingPage() {
 function refreshSamplingVisibility() {
   if (document.hidden) return; // tab di background -> jangan polling
   if (!appState.currentAccount || !appState.config.cloudSyncUrl) return;
-  const myUsername = appState.config.username || appState.auth.username || '';
+  const myUsername = appState.auth.username || appState.config.username || '';
   const isAdmin = appState.auth.role === 'admin';
 
   fetch(appState.config.cloudSyncUrl, {
@@ -1574,7 +1590,7 @@ async function startSampling() {
 
   const mode = document.querySelector('input[name="sampling-mode"]:checked').value;
   const percent = Math.min(100, Math.max(1, Number(document.getElementById('sampling-random-percent').value) || 20));
-  const myUsername = appState.config.username || appState.auth.username || '';
+  const myUsername = appState.auth.username || appState.config.username || '';
 
   const btn = event.target.closest('button');
   btn.disabled = true;
@@ -1588,6 +1604,21 @@ async function startSampling() {
       method: 'POST',
       body: JSON.stringify({ action: 'listGroupSessions', groupId: appState.currentAccount.sheetName, token: appState.auth.token })
     }).then(r => r.json());
+    const myDraftSrv = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator === myUsername) : null;
+    if (myDraftSrv) {
+      const d = myDraftSrv.stats.match + myDraftSrv.stats.over + myDraftSrv.stats.short;
+      if (confirm(`Anda masih punya sesi STO yang belum selesai (${d}/${myDraftSrv.stats.total} item).\n\nLanjutkan sesi itu?\n(OK = lanjutkan, Batal = lihat pilihan lain)`)) {
+        btn.disabled = false;
+        btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
+        resumeSampling(myDraftSrv.sessionId);
+        return;
+      }
+      if (!confirm('Mulai sesi BARU? Sesi lama tetap tersimpan sebagai draft di server, tetapi tidak ikut dihitung di sesi baru.')) {
+        btn.disabled = false;
+        btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
+        return;
+      }
+    }
     const otherDraft = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator !== myUsername) : null;
     if (otherDraft) {
       const done = otherDraft.stats.match + otherDraft.stats.over + otherDraft.stats.short;
@@ -2348,13 +2379,15 @@ function saveItemNow(idx) {
   clearTimeout(_localTimer);
   clearTimeout(samplingSaveTimer);
   _savePending = false;
-  const btnEl = document.getElementById(`smp-savebtn-${idx}`);
-  if (btnEl) btnEl.textContent = 'Menyimpan...';
-  saveSamplingSession('draft', false);
-  setTimeout(() => {
-    if (btnEl) btnEl.textContent = 'Tersimpan ✓';
-    setTimeout(() => { if (btnEl) btnEl.textContent = 'Simpan Item'; }, 1500);
-  }, 400);
+  const setLbl = (tx) => { const el = document.getElementById(`smp-savebtn-${idx}`); if (el) el.textContent = tx; };
+  setLbl('Menyimpan...');
+  saveSamplingSession('draft', false).then(data => {
+    if (data && data.ok) setLbl('Tersimpan ✓');
+    else if (data && data.tooLarge) setLbl('Terlalu besar ⚠');
+    else if (data && data.authExpired) setLbl('Login ulang ⚠');
+    else setLbl('Di HP, belum sinkron');
+    setTimeout(() => setLbl('Simpan'), 2500);
+  });
 }
 
 function hasStokValue(v) { return v !== '' && v !== undefined && v !== null; }
