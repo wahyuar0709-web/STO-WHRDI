@@ -2,7 +2,7 @@
 
 Aplikasi web (PWA) untuk **stock opname (STO) gudang** PT Rayard Deli Indonesia. Operator menghitung stok fisik di HP, aplikasi membandingkannya dengan stok sistem, lalu menghasilkan **IRA** (Inventory Record Accuracy) dan laporan PDF/Excel. Data disimpan di Google Sheets lewat Google Apps Script (GAS), tanpa server berbayar.
 
-- **Versi aplikasi:** 4.46 (`APP_VERSION`, cache service worker `rdi-sto-v4.46`)
+- **Versi aplikasi:** 4.47 (`APP_VERSION`, cache service worker `rdi-sto-v4.47`)
 - **Versi backend:** Code.gs v3.4 (Sesi Bersama sudah digabung, tanpa SharedSync.gs terpisah)
 - **Bahasa antarmuka:** Indonesia
 - **Cocok untuk:** gudang material/spare part dengan kode, batch, dan lokasi rak
@@ -331,6 +331,7 @@ Sesi Bersama diuji dengan dua konteks browser (dua "HP") dan server tiruan: gabu
 | 4.44 | Tema baru, animasi ringan, mode malam disesuaikan |
 | 4.45 | **Sesi Bersama** (sinkron banyak HP) + backend `SharedSync.gs` v3.3 |
 | 4.46 | Audit Sesi Bersama: Selesai atomik (cek `seq`, `STALE`), ID perangkat di eid (akun sama di 2 HP), entri ditolak server dibatalkan di layar; backend Code.gs v3.4 |
+| 4.47 | UI/UX Sesi Bersama: Tambah Item Baru jadi catatan sesi, kirim antrian sebelum Logout/Pindah gudang, tombol Selesai khusus pembuat/admin, edit qty log berbasis kunci baris, peringatan "sudah dihitung operator lain" sebelum Simpan |
 
 ---
 

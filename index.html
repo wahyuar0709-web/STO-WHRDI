@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.46 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.47 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -982,9 +982,10 @@ main{padding-bottom:118px}
         </button>
         <div id="sampling-list"></div>
 
-        <button class="btn btn-primary" onclick="finishSampling()" style="margin-bottom:8px">
+        <button class="btn btn-primary" id="smp-finish-btn" onclick="finishSampling()" style="margin-bottom:8px">
           <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Selesai STO
         </button>
+        <div id="smp-finish-hint" style="display:none;font-size:12px;color:var(--tx3);margin:-2px 2px 10px"></div>
         <button class="btn" onclick="exportPdf()">
           <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8M8 12v6.5M12 12v6.5M16 12v6.5"/></svg>Export PDF
         </button>
@@ -1216,7 +1217,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.46';
+const APP_VERSION = '4.47';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1567,9 +1568,20 @@ async function selectAccount(id) {
   if (!acc) return;
   if (appState.currentAccount && appState.currentAccount.id === id) { showToast('Gudang ini sudah aktif', 'info'); return; }
   if (appState.sessionId && (appState.rows || []).length && localStorage.getItem('sto_final_sid') !== appState.sessionId) {
-    const ok = await confirmDialog({ title: 'Pindah gudang?', html: 'Sesi STO gudang aktif masih berjalan. Pindah gudang menutup layar sesi itu. Data tetap tersimpan sebagai draft dan bisa dilanjutkan dari banner "Lanjutkan".', okText: 'Pindah Gudang', cancelText: 'Tetap di Sini' });
-    if (ok !== 'ok') return;
-    flushAutosaveNow();
+    if (appState.shared && SH) {
+      // v4.47: sesi bersama — kirim dulu hitungan yang tertunda; jalur kembali = banner "Gabung", bukan "Lanjutkan".
+      if (SH.queue.size && navigator.onLine && appState.auth.token) { SH.pushing = false; await shFlush(); }
+      const left = SH ? SH.queue.size : 0;
+      const okS = await confirmDialog({ title: 'Pindah gudang?', html: left
+        ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${left} hitungan belum terkirim (offline/sibuk).</div>Hitungan itu tersimpan di HP ini dan terkirim saat Anda <b>Gabung</b> lagi ke sesi ini dengan sinyal. Tetap pindah?`
+        : 'Hitungan Anda sudah tersimpan di server. Sesi bersama tetap berjalan untuk operator lain. Untuk kembali, buka Sampling STO gudang ini lalu tekan <b>Gabung</b>.',
+        okText: 'Pindah Gudang', cancelText: 'Tetap di Sini' });
+      if (okS !== 'ok') return;
+    } else {
+      const ok = await confirmDialog({ title: 'Pindah gudang?', html: 'Sesi STO gudang aktif masih berjalan. Pindah gudang menutup layar sesi itu. Data tetap tersimpan sebagai draft dan bisa dilanjutkan dari banner "Lanjutkan".', okText: 'Pindah Gudang', cancelText: 'Tetap di Sini' });
+      if (ok !== 'ok') return;
+      flushAutosaveNow();
+    }
   }
   appState.currentAccount = acc;
   persistCurrentAccount();
@@ -2554,7 +2566,8 @@ function renderWalkEntry() {
     <input type="text" id="wk-batch" class="wk-in" placeholder="Pilih di atas atau ketik batch (kosong = tanpa batch)" autocomplete="off" autocapitalize="characters" oninput="walkBatchHint()">
     <div class="wk-hint" id="wk-bhint"></div>
     <label class="wk-lbl" for="wk-lok">Lokasi / rak</label>
-    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters">
+    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters" oninput="shEntryHint()">
+    <div id="wk-shhint"></div>
     <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
     <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
     <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
@@ -2631,10 +2644,11 @@ function walkBatchHint() {
   if (!inp || !h) return;
   const v = wkNorm(inp.value);
   document.querySelectorAll('#wk-entry .wk-chip').forEach((c, n) => c.classList.toggle('on', _walkBatches[n] && wkNorm(_walkBatches[n].label) === v));
-  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; return; }
+  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; shEntryHint(); return; }
   const known = _walkBatches.some(b => wkNorm(b.label) === v);
   h.innerHTML = known ? `<span style="color:var(--green)">✓ Batch ada di master</span>`
     : `<span style="color:var(--warn)">Batch belum ada di master — dicatat sebagai temuan baru</span>`;
+  shEntryHint();
 }
 
 function walkTouch(code, batch) {
@@ -2652,7 +2666,7 @@ function walkSave() {
   if (!lok) { showError('wk-status', 'Lokasi wajib diisi'); $id('wk-lok')?.focus(); return; }
   if (qtyRaw === '' || qtyRaw === undefined || isNaN(Number(qtyRaw)) || Number(qtyRaw) < 0) { showError('wk-status', 'Qty fisik wajib angka (boleh 0)'); $id('wk-qty')?.focus(); return; }
   const qty = Number(qtyRaw);
-  if (appState.shared) { shWalkSave(batch, lok, qty); return; }
+  if (appState.shared) { shWalkSaveGuarded(batch, lok, qty); return; }
   const rows = appState.rows;
   const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
   const tgt = rows.find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
@@ -2720,10 +2734,24 @@ function refreshWalkGroupFor(r) {
   if (el) el.innerHTML = walkGroupSumHtml(g);
 }
 
-function walkEditQty(i, v) { if (appState.shared) { shEditQty(i, v); return; } updateStokFisik(i, v); }
+// v4.47: di sesi bersama baris dirujuk lewat KUNCI (kode+batch+lokasi) dari atribut data-*, bukan indeks array
+// (array dibangun ulang tiap poll; indeks bisa bergeser saat input sedang fokus).
+function shRowIdxFromEl(el) {
+  if (!el || !el.dataset || el.dataset.cd === undefined) return -1;
+  const k = shKeyOf(el.dataset.cd, el.dataset.bt, el.dataset.lk);
+  return (appState.rows || []).findIndex(r => shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']) === k);
+}
+function walkEditQty(i, v, el) {
+  if (appState.shared) {
+    const j = el ? shRowIdxFromEl(el) : i;
+    if (j >= 0) shEditQty(j, v, el);
+    return;
+  }
+  updateStokFisik(i, v);
+}
 
-function walkClearRow(i) {
-  if (appState.shared) { shClearRow(i); return; }
+function walkClearRow(i, el) {
+  if (appState.shared) { const j = el ? shRowIdxFromEl(el) : i; if (j >= 0) shClearRow(j); return; }
   const r = appState.rows[i];
   if (!r) return;
   if (r.rakAdded) {
@@ -2785,8 +2813,8 @@ function renderWalkLog() {
           return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
         }
         return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value)" aria-label="Qty ${lk}">
-          <button type="button" class="wk-x" onclick="walkClearRow(${i})" aria-label="${r.rakAdded ? 'Hapus' : 'Kosongkan'}">✕</button></div>`;
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="Qty ${lk}">
+          <button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${r.rakAdded ? 'Hapus' : 'Kosongkan'}">✕</button></div>`;
       }).join('');
       const perRow = !g.walk ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
       return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
@@ -2945,6 +2973,17 @@ function saveNewItem() {
     return;
   }
 
+  // v4.47: sesi bersama — layar dibangun ulang dari master + catatan, jadi item baru HARUS jadi catatan (dikirim ke server).
+  if (appState.shared && SH) {
+    if (!lokasi) { showError('newitem-status', 'Lokasi wajib diisi di sesi bersama'); return; }
+    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, Number(fisikRaw), 'add');
+    try { walkTouch(code, batch); } catch (e) {}
+    expandedGroups.add(code);
+    closeNewItemModal();
+    renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
+    showToast('Item baru tercatat di sesi bersama', 'success');
+    return;
+  }
   appState.rows.push({
     'Material Code': code,
     'Material Name': name,
@@ -3578,6 +3617,7 @@ async function shPoll() {
 function shApplyChange() {
   shRebuild();
   shUpdateStats();
+  shEntryHint();
   const a = document.activeElement;
   if (a && a.closest && a.closest('#wk-log')) { SH.dirty = true; scheduleIraRefresh(); return; } // jangan ganggu ketikan
   renderWalkLog();
@@ -3604,6 +3644,53 @@ function shSetMine(sel, batch, lok, qty, mode) {
   shPersistQueue(); shSchedulePush(); shRebuild(); shRenderBar();
 }
 
+// v4.47: hitungan operator LAIN untuk kode+batch (semua lokasi) dan di lokasi yang sama. Fungsi murni (dites di luar browser).
+function shOthersFor(code, batch, lok, myEid) {
+  const kb = wkNorm(code) + '\u0001' + wkNorm(batch), kl = wkNorm(lok);
+  const here = [], all = [];
+  let sumHere = 0, sumAll = 0;
+  SH.entries.forEach(e => {
+    if (e.del || e.eid === myEid || (wkNorm(e.code) + '\u0001' + wkNorm(e.batch)) !== kb) return;
+    const q = Number(e.qty) || 0;
+    all.push({ op: e.op, qty: q, lok: e.lokasi }); sumAll += q;
+    if (wkNorm(e.lokasi) === kl) { here.push({ op: e.op, qty: q }); sumHere += q; }
+  });
+  return { here, all, sumHere, sumAll };
+}
+
+// Petunjuk di form SEBELUM Simpan: siapa sudah menghitung kode+batch ini (dan di lokasi yang diisi).
+function shEntryHint() {
+  const h = $id('wk-shhint');
+  if (!h) return;
+  if (!appState.shared || !SH || !walkSel) { h.innerHTML = ''; return; }
+  const batch = ($id('wk-batch')?.value || '').trim(), lok = ($id('wk-lok')?.value || '').trim();
+  const o = shOthersFor(walkSel.code, batch, lok, shEid(shMe(), walkSel.code, batch, lok));
+  if (!o.all.length) { h.innerHTML = ''; return; }
+  const names = [...new Set(o.all.map(x => x.op))].join(', ');
+  const hereTxt = o.here.length ? `<b>${escapeHtml(o.here.map(x => x.op + ' ' + x.qty).join(', '))}</b> sudah dihitung di lokasi ini (akan dijumlahkan). ` : '';
+  h.innerHTML = `<div class="wk-hint" style="color:var(--warn);font-weight:700">👥 ${hereTxt}Batch ini di semua lokasi oleh ${escapeHtml(names)}: ${o.sumAll}</div>`;
+}
+
+// Konfirmasi sekali per kode+batch+lokasi bila operator lain sudah menghitung di lokasi yang sama.
+async function shWalkSaveGuarded(batch, lok, qty) {
+  const sel = walkSel;
+  if (!sel || !SH) return;
+  const o = shOthersFor(sel.code, batch, lok, shEid(shMe(), sel.code, batch, lok));
+  const k = shKeyOf(sel.code, batch, lok);
+  SH.ack = SH.ack || new Set();
+  if (o.here.length && !SH.ack.has(k)) {
+    const ok = await confirmDialog({
+      title: 'Lokasi ini sudah dihitung',
+      html: `${escapeHtml(o.here.map(x => x.op + ' ' + x.qty).join(', '))} sudah menghitung ${escapeHtml(sel.code)} di <b>${escapeHtml(lok)}</b>.<br>Hitungan Anda (${qty}) akan <b>dijumlahkan</b>, bukan menggantikan. Lanjut simpan?`,
+      okText: 'Ya, jumlahkan', cancelText: 'Periksa lagi'
+    });
+    if (ok !== 'ok') return;
+    if (!SH || walkSel !== sel) return; // sesi/pilihan berubah saat dialog terbuka
+    SH.ack.add(k);
+  }
+  shWalkSave(batch, lok, qty);
+}
+
 function shWalkSave(batch, lok, qty) {
   const sel = walkSel, me = shMe();
   const k = shKeyOf(sel.code, batch, lok);
@@ -3625,17 +3712,18 @@ function shWalkSave(batch, lok, qty) {
 }
 
 // Edit qty di log = total di lokasi itu. Bagian saya = total - hitungan operator lain.
-function shEditQty(i, v) {
+function shEditQty(i, v, el) {
   const r = appState.rows[i];
   if (!r || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
   const me = shMe(), k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
   let others = 0; const who = [], myEid0 = shEid(me, r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
   SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
   let mine = Number(v) - others;
-  if (mine < 0) { mine = 0; showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini`, 'info'); }
+  if (mine < 0) { mine = 0; if (el) el.value = others; showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini — total tidak bisa di bawah itu`, 'info'); }
   shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', mine, 'set');
   shUpdateStats();
-  const nr = appState.rows[i];
+  const ji = el ? shRowIdxFromEl(el) : -1;
+  const nr = appState.rows[ji >= 0 ? ji : i];
   if (nr) refreshWalkGroupFor(nr);
   scheduleIraRefresh();
 }
@@ -3650,9 +3738,22 @@ function shClearRow(i) {
 }
 
 // ---- tampilan
+// v4.47: hanya pembuat sesi atau admin yang boleh menyelesaikan — tombol dinonaktifkan + alasan, bukan error setelah ditekan.
+function shUpdateFinishBtn() {
+  const b = $id('smp-finish-btn'), h = $id('smp-finish-hint');
+  if (!b) return;
+  const can = !SH || !SH.creator || SH.creator === shMe() || appState.auth.role === 'admin';
+  b.disabled = !can;
+  if (h) {
+    if (SH && !can) { h.style.display = 'block'; h.textContent = 'Hanya ' + SH.creator + ' (pembuat sesi) atau admin yang bisa menyelesaikan. Layar ini pindah otomatis ke hasil saat sesi ditutup.'; }
+    else { h.style.display = 'none'; h.textContent = ''; }
+  }
+}
+
 function shRenderBar() {
   const el = $id('sh-bar');
   if (!el) return;
+  shUpdateFinishBtn();
   if (!SH) { el.innerHTML = ''; el.style.display = 'none'; return; }
   el.style.display = 'block';
   const act = (SH.parts || []).filter(p => p.ago < 120);
@@ -3689,6 +3790,7 @@ function shStop() {
     try { walkMode = localStorage.getItem('sto_walk_mode') === '1'; } catch (e) {}
   }
   const b = $id('sh-bar'); if (b) { b.innerHTML = ''; b.style.display = 'none'; }
+  shUpdateFinishBtn();
 }
 
 async function sharedStartOrJoin(knownSid) {
@@ -5253,6 +5355,14 @@ async function doLogin() {
 // #15: logout dengan konfirmasi dan pemeriksaan data yang belum tersinkron.
 async function doLogout() {
   try { flushAutosaveNow(); } catch (e) {}
+  // v4.47: hitungan Sesi Bersama yang belum terkirim juga harus dicoba dikirim dan ikut diperingatkan.
+  let shPend = 0;
+  try {
+    if (typeof SH !== 'undefined' && SH && SH.queue && SH.queue.size) {
+      if (navigator.onLine && appState.auth.token) { SH.pushing = false; await shFlush(); }
+      shPend = SH && SH.queue ? SH.queue.size : 0;
+    }
+  } catch (e) {}
   let pending = [];
   try {
     pending = await StoLocalDB.getAllPending();
@@ -5261,12 +5371,13 @@ async function doLogout() {
       pending = await StoLocalDB.getAllPending();
     }
   } catch (e) { pending = []; }
-  const html = pending.length
-    ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.`
+  const shWarn = shPend ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${shPend} hitungan Sesi Bersama belum terkirim ke server.</div>Hitungan itu hanya ada di HP ini. Tetap di sini sampai bar menunjukkan "✓ Tersinkron". Bila keluar lalu login dengan AKUN LAIN di HP ini, hitungan tersebut akan ditolak server.<br><br>` : '';
+  const html = (pending.length || shPend)
+    ? shWarn + (pending.length ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.` : '')
     : 'Anda akan keluar dari akun ini. Semua data sudah tersinkron.';
   const ok = await confirmDialog({
-    title: pending.length ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
-    html, okText: pending.length ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
+    title: (pending.length || shPend) ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
+    html, okText: (pending.length || shPend) ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
   });
   if (ok !== 'ok') return;
   // Cabut token di server (best-effort, tidak blocking) supaya token lama tidak bisa dipakai lagi.
