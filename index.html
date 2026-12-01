@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.47 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.48 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -351,7 +351,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .wk-x{width:34px;height:34px;border-radius:8px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-weight:800}
 .wk-stats{display:flex;gap:8px;margin:2px 0 10px}
 /* v4.45: Sesi Bersama */
-.sh-bar{background:var(--blue-lt);border:1.5px solid var(--blue);border-radius:16px;padding:10px 12px;margin-bottom:12px}
+.sh-bar{background:var(--blue-lt);border:1.5px solid var(--blue);border-radius:16px;padding:10px 12px;margin-bottom:12px;position:sticky;top:0;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.12)}
 .sh-top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--blue);font-weight:800}
 .sh-st{font-size:12px;font-weight:700;color:var(--tx2);margin-top:3px}
 .sh-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
@@ -986,10 +986,11 @@ main{padding-bottom:118px}
           <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Selesai STO
         </button>
         <div id="smp-finish-hint" style="display:none;font-size:12px;color:var(--tx3);margin:-2px 2px 10px"></div>
-        <button class="btn" onclick="exportPdf()">
+        <div id="smp-export-hint" style="display:none;font-size:12px;color:var(--tx3);margin:2px 2px 10px">Export tersedia setelah sesi bersama diselesaikan (di layar hasil).</div>
+        <button class="btn" id="smp-export-pdf" onclick="exportPdf()">
           <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8M8 12v6.5M12 12v6.5M16 12v6.5"/></svg>Export PDF
         </button>
-        <button class="btn" onclick="exportExcel()">
+        <button class="btn" id="smp-export-xls" onclick="exportExcel()">
           <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 8h8M8 12h3M13 12h3M8 16h3M13 16h3"/></svg>Export Excel
         </button>
       </div>
@@ -1217,7 +1218,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.47';
+const APP_VERSION = '4.48';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -2743,11 +2744,21 @@ function shRowIdxFromEl(el) {
 }
 function walkEditQty(i, v, el) {
   if (appState.shared) {
-    const j = el ? shRowIdxFromEl(el) : i;
-    if (j >= 0) shEditQty(j, v, el);
+    // v4.48 (U8): jangan kirim nilai antara ("1" sebelum "12") — tunggu jeda 800 ms, atau langsung saat blur/Enter (onchange).
+    if (el) { clearTimeout(el._wt); el._wt = setTimeout(() => walkEditQtyFire(el), 800); return; }
+    if (i >= 0) shEditQty(i, v, null);
     return;
   }
   updateStokFisik(i, v);
+}
+function walkEditQtyFire(el) {
+  if (!el || !appState.shared || !SH) return;
+  clearTimeout(el._wt);
+  const v = el.value;
+  if ((el._last === undefined ? el.defaultValue : el._last) === v) return;
+  el._last = v;
+  const j = shRowIdxFromEl(el);
+  if (j >= 0) shEditQty(j, v, el);
 }
 
 function walkClearRow(i, el) {
@@ -2809,12 +2820,16 @@ function renderWalkLog() {
         const own = hasStokValue(r.stokFisik);
         const lk = escapeHtml(r['Lokasi'] || '(tanpa lokasi)');
         const tag = r.rakAdded ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
+        // v4.48 (U6): sesi bersama — rincian per operator; ✕ hanya bila ada hitungan saya
+        const shMine = (appState.shared && SH) ? SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '')) : null;
+        const shNote = (appState.shared && SH && r.calcNote) ? `<div style="font-size:11px;color:var(--tx3);font-weight:600">${escapeHtml(r.calcNote)}</div>` : '';
+        const xBtn = (appState.shared && SH && !(shMine && !shMine.del)) ? '' : null; // '' = sembunyikan ✕
         if (!own) {
           return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
         }
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="Qty ${lk}">
-          <button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${r.rakAdded ? 'Hapus' : 'Kosongkan'}">✕</button></div>`;
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}</div>
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="Qty ${lk}">
+          ${xBtn === '' ? '' : `<button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
       const perRow = !g.walk ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
       return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
@@ -3606,6 +3621,7 @@ async function shPoll() {
     SH.lastSync = Date.now();
     if (d.participants) SH.parts = d.participants;
     if (d.creator) SH.creator = d.creator;
+    if (d.finishedAt) SH.finTs = d.finishedAt;
     const changed = (d.entries && d.entries.length) ? shMerge(d.entries) : false;
     if (typeof d.seq === 'number' && d.seq > SH.since) SH.since = d.seq;
     if (changed) shApplyChange();
@@ -3728,11 +3744,16 @@ function shEditQty(i, v, el) {
   scheduleIraRefresh();
 }
 
-function shClearRow(i) {
+async function shClearRow(i) {
   const r = appState.rows[i];
   if (!r) return;
   const cur = SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || ''));
   if (!cur || cur.del) { showToast('Hitungan di lokasi ini milik operator lain — hanya dia yang bisa menghapusnya', 'info'); return; }
+  // v4.48 (U6): konfirmasi sebelum menghapus hitungan saya (bagian operator lain tidak ikut terhapus)
+  if ((Number(cur.qty) || 0) > 0) {
+    const ok = await confirmDialog({ title: 'Hapus hitungan saya?', html: `Hitungan Anda <b>${Number(cur.qty) || 0}</b> untuk ${escapeHtml(cur.code)} di <b>${escapeHtml(cur.lokasi || '-')}</b> akan dihapus. Hitungan operator lain tidak ikut terhapus.`, okText: 'Hapus', cancelText: 'Batal' });
+    if (ok !== 'ok' || !SH) return;
+  }
   shSetMine({ code: cur.code, name: cur.name, spek: cur.spek, unit: cur.unit, supplier: cur.supplier }, cur.batch, cur.lokasi, Number(cur.qty) || 0, 'del');
   shUpdateStats(); renderWalkLog(); scheduleIraRefresh();
 }
@@ -3741,6 +3762,10 @@ function shClearRow(i) {
 // v4.47: hanya pembuat sesi atau admin yang boleh menyelesaikan — tombol dinonaktifkan + alasan, bukan error setelah ditekan.
 function shUpdateFinishBtn() {
   const b = $id('smp-finish-btn'), h = $id('smp-finish-hint');
+  // v4.48 (U7): selama sesi bersama berjalan, tampilan lokal bersifat sementara — export disembunyikan sampai selesai.
+  const live = !!(SH && SH.status === 'shared');
+  ['smp-export-pdf', 'smp-export-xls'].forEach(id => { const x = $id(id); if (x) x.style.display = live ? 'none' : ''; });
+  const eh = $id('smp-export-hint'); if (eh) eh.style.display = live ? 'block' : 'none';
   if (!b) return;
   const can = !SH || !SH.creator || SH.creator === shMe() || appState.auth.role === 'admin';
   b.disabled = !can;
@@ -3765,6 +3790,12 @@ function shRenderBar() {
   el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}`;
 }
 
+// v4.48 (U11): beri tahu bila ada hitungan lokal yang belum terkirim untuk sesi ini
+function shBannerPendingNote(sid) {
+  let n = 0;
+  try { n = JSON.parse(localStorage.getItem('sto_shq_' + sid) || '[]').length; } catch (e) {}
+  return n ? `<div style="padding:0 16px 12px;font-size:12px;color:#B45309;font-weight:700">⏳ Anda sudah pernah bergabung — ${n} hitungan di HP ini belum terkirim dan akan dikirim setelah Anda Gabung (pastikan ada sinyal).</div>` : '';
+}
 function shRenderBanner(list) {
   const el = $id('sampling-shared-banner');
   if (!el) return;
@@ -3778,6 +3809,7 @@ function shRenderBanner(list) {
         </div>
         <button class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" onclick="sharedStartOrJoin('${escapeHtml(s.sessionId)}')">Gabung</button>
       </div>
+      ${shBannerPendingNote(s.sessionId)}
     </div>`).join('');
 }
 
@@ -3906,8 +3938,9 @@ async function sharedFinish(btn) {
     const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson, seq: seqSeen }, { timeout: 30000 });
     if (d && d.ok) {
       localStorage.setItem('sto_final_sid', SH.sid);
+      const finTs = d.savedAt || d.updatedAt || d.finishedAt || null; // v4.48 (U10): jam dari server, sama di semua HP
       shStop();
-      renderSamplingResult();
+      renderSamplingResult(finTs);
     } else if (d && d.code === 'STALE') {
       showToast('Ada hitungan baru dari operator lain. Data dimuat ulang — tekan Selesai STO lagi.', 'info');
       SH.polling = false; await shPoll();
@@ -3926,9 +3959,10 @@ async function sharedFinish(btn) {
 function shOnClosedByOther() {
   const pend = SH.queue.size, who = SH.creator || 'pembuat sesi', sid = SH.sid;
   localStorage.setItem('sto_final_sid', sid);
+  const finTs = SH.finTs || null;
   shStop();
   showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success');
-  renderSamplingResult();
+  renderSamplingResult(finTs);
 }
 
 // ====== INDIKATOR KONEKSI PROAKTIF ======
@@ -4374,7 +4408,7 @@ async function finishSampling() {
 }
 
 // #7: layar hasil setelah sesi berhasil ditandai selesai.
-function renderSamplingResult() {
+function renderSamplingResult(ts) {
   const sm = sessionSummary(appState.rows);
   const acc = appState.currentAccount;
   const iraCls = sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad');
@@ -4398,7 +4432,7 @@ function renderSamplingResult() {
     <div class="list-card" style="margin-bottom:12px;border-color:var(--green)">
       <div style="padding:16px">
         <div style="font-size:12px;font-weight:800;color:var(--green);letter-spacing:.04em">${SVG.check} STO SELESAI</div>
-        <div style="font-size:12px;color:var(--tx3);margin:2px 0 12px">${escapeHtml(acc ? acc.name : '')} · ${new Date().toLocaleString('id-ID')}</div>
+        <div style="font-size:12px;color:var(--tx3);margin:2px 0 12px">${escapeHtml(acc ? acc.name : '')} · ${(ts ? new Date(ts) : new Date()).toLocaleString('id-ID')}</div>
         <div class="smp-stats">
           <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}/${sm.total}</div></div>
           <div class="smp-stat"><div class="smp-stat-label">Belum Dihitung</div><div class="smp-stat-value">${sm.pending}</div></div>
