@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.45 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.46 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1216,7 +1216,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.45';
+const APP_VERSION = '4.46';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -3438,8 +3438,12 @@ let SH = null;
 function shMe() { return appState.auth.username || appState.config.username || ''; }
 function shHash(s, seed) { let h = seed >>> 0; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h.toString(36); }
 // ID catatan deterministik: operator yang sama + kode/batch/lokasi yang sama = catatan yang sama (tidak dobel walau HP ganti/aplikasi dibuka ulang).
+// v4.46: ID perangkat — akun yang sama di 2 HP punya catatan sendiri-sendiri (tidak saling menimpa), dijumlahkan di layar.
+function shDev() {
+  try { let d = localStorage.getItem('sto_dev'); if (!d) { d = Math.random().toString(36).slice(2, 8); localStorage.setItem('sto_dev', d); } return d; } catch (e) { return 'x'; }
+}
 function shEid(user, code, batch, lok) {
-  const s = [SH.sid, user, code, batch, lok].map(wkNorm).join('|');
+  const s = [SH.sid, user, shDev(), code, batch, lok].map(wkNorm).join('|');
   return 'e' + shHash(s, 2166136261) + shHash(s, 5381) + shHash(s + '#', 33);
 }
 function shKeyOf(code, batch, lok) { return wkNorm(code) + '\u0001' + wkNorm(batch) + '\u0001' + wkNorm(lok); }
@@ -3512,8 +3516,13 @@ async function shFlush() {
   SH.pushing = false;
   if (d && d.ok) {
     const acc = new Set(d.accepted || []), rej = new Set(d.rejected || []);
-    batch.forEach(e => { if ((acc.has(e.eid) || rej.has(e.eid)) && SH.queue.get(e.eid) === e) SH.queue.delete(e.eid); });
-    if (rej.size) showToast(`${rej.size} hitungan ditolak server`, 'error');
+    batch.forEach(e => {
+      if ((acc.has(e.eid) || rej.has(e.eid)) && SH.queue.get(e.eid) === e) {
+        SH.queue.delete(e.eid);
+        if (rej.has(e.eid)) SH.entries.delete(e.eid); // v4.46: yang ditolak server jangan tersisa sebagai angka hantu di layar
+      }
+    });
+    if (rej.size) { SH.since = 0; shRebuild(); shApplyChange(); shSchedulePoll(100); showToast(`${rej.size} hitungan ditolak server dan dibatalkan`, 'error'); }
     SH.lastOk = Date.now(); SH.fail = 0;
     shPersistQueue();
     if (SH.queue.size) shSchedulePush(100);
@@ -3598,8 +3607,8 @@ function shSetMine(sel, batch, lok, qty, mode) {
 function shWalkSave(batch, lok, qty) {
   const sel = walkSel, me = shMe();
   const k = shKeyOf(sel.code, batch, lok);
-  const others = [];
-  SH.entries.forEach(e => { if (!e.del && e.op !== me && shKeyOf(e.code, e.batch, e.lokasi) === k) others.push(`${e.op} ${e.qty}`); });
+  const others = [], myEid0 = shEid(me, sel.code, batch, lok);
+  SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) others.push(`${e.op} ${e.qty}`); });
   const had = SH.entries.get(shEid(me, sel.code, batch, lok));
   const prev = had && !had.del ? Number(had.qty) || 0 : null;
   shSetMine(sel, batch, lok, qty, 'add');
@@ -3620,8 +3629,8 @@ function shEditQty(i, v) {
   const r = appState.rows[i];
   if (!r || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
   const me = shMe(), k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
-  let others = 0; const who = [];
-  SH.entries.forEach(e => { if (!e.del && e.op !== me && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
+  let others = 0; const who = [], myEid0 = shEid(me, r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+  SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
   let mine = Number(v) - others;
   if (mine < 0) { mine = 0; showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini`, 'info'); }
   shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', mine, 'set');
@@ -3791,11 +3800,15 @@ async function sharedFinish(btn) {
     if (choice !== 'ok') return;
     setBtn('Menyimpan...');
     const dataJson = JSON.stringify(shEnrichRows());
-    const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson }, { timeout: 30000 });
+    const seqSeen = SH.since; // v4.46: dibaca sinkron dengan rows; server menolak STALE bila ada catatan lebih baru
+    const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson, seq: seqSeen }, { timeout: 30000 });
     if (d && d.ok) {
       localStorage.setItem('sto_final_sid', SH.sid);
       shStop();
       renderSamplingResult();
+    } else if (d && d.code === 'STALE') {
+      showToast('Ada hitungan baru dari operator lain. Data dimuat ulang — tekan Selesai STO lagi.', 'info');
+      SH.polling = false; await shPoll();
     } else if (d && d.code === 'TOO_LARGE') {
       showToast('⚠️ Hasil terlalu besar untuk disimpan ke server. Hubungi admin.', 'error');
     } else if (d && d.code === 'FORBIDDEN') {
