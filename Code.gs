@@ -1,0 +1,1177 @@
+/**
+ * ============================================================
+ *  RDI-STO — Backend Google Apps Script v3.3 (file utuh: Code.gs)
+ *  ============================================================
+ *  Riwayat:
+ *  v2.1  Klasifikasi selisih standar cycle counting (match/minor/major/unrecorded/criticalShort),
+ *        toleransi % dan IRA (Inventory Record Accuracy).
+ *  v3.0  Login username/password per-operator. Password di-hash SHA-256 + salt.
+ *  v3.1  Hasil audit: sheet sistem _Users/_Tokens disaring dari daftar gudang, upsertMaster tanpa
+ *        duplikat dalam 1 batch, admin terakhir tidak bisa menonaktifkan diri, token expire 24 jam,
+ *        rate-limit login, safeCompare, error internal tidak bocor, getMaster paginasi opsional,
+ *        cleanupExpiredTokens().
+ *  v3.2  PAKET 1 "Berhenti kehilangan kerja":
+ *        - Kunci (ScriptLock) hanya untuk aksi TULIS; aksi BACA tidak antre. Kunci gagal -> {code:'BUSY'}
+ *          dalam 10 dtk (sebelum klien timeout 15 dtk).
+ *        - Sesi 'final' tidak bisa turun jadi 'draft' (draft terlambat diabaikan: {ok:true, ignored:true}).
+ *        - dataJson > 49.000 karakter ditolak dengan {code:'TOO_LARGE'} (batas sel Sheets 50.000).
+ *        - handleSaveSession mencari baris lewat kolom A saja (kunci ditahan lebih singkat).
+ *        - verifyToken tidak menghapus baris pada jalur baca tanpa kunci.
+ *        - CEK_ukuranDataJson() untuk memeriksa sesi terbesar yang sudah ada.
+ *  v3.3  SESI BERSAMA (banyak HP, 1 gudang) — SEKARANG SATU FILE: kode SharedSync.gs digabung di bagian
+ *        paling bawah file ini ("SESI BERSAMA"). Aksi sharedStart/sharedList/sharedPull/sharedPush/
+ *        sharedFinish diteruskan ke handleSharedAction().
+ *        - adminDeleteSession membuang cache meta Sesi Bersama sesi di bawah baris yang dihapus
+ *          (nomor baris bergeser), supaya "Selesai" tidak menulis ke baris yang salah.
+ *
+ *  SETUP AWAL LOGIN (WAJIB, SEKALI SAJA):
+ *  1. Di fungsi ADMIN_createFirstAdmin(), ganti PASSWORD dengan password kuat milik Anda.
+ *  2. Pilih fungsi itu di dropdown atas -> Run (sekali saja).
+ *  3. Login ke aplikasi pakai "admin" + password itu. Tambah operator lewat menu "Kelola Operator".
+ *  4. (Disarankan) Trigger harian untuk cleanupExpiredTokens (Time-driven -> Day timer).
+ *
+ *  CARA PASANG:
+ *  1. Google Sheet = database. Extensions -> Apps Script.
+ *  2. Tempel file ini sebagai Code.gs (timpa isi lama). HAPUS file SharedSync.gs dari proyek bila ada:
+ *     isinya sudah ada di file ini, dan dua file sekaligus menyebabkan error "deklarasi ganda".
+ *  3. Deploy -> Manage deployments -> Edit (pensil) -> Version: New version -> Deploy.
+ *     (Pertama kali: New deployment -> Web app, Execute as: Me, Who has access: Anyone.)
+ *     Dengan "Edit -> New version" URL /exec TIDAK berubah.
+ *  4. Salin URL /exec ke aplikasi (Settings -> Cloud Sync URL).
+ *
+ *  ACTIONS:
+ *    login | logout
+ *    adminListUsers | adminAddUser | adminSetActive | adminDeleteSession   (khusus admin)
+ *    upsertMaster | getMaster | createAccount | listAccounts
+ *    save/saveSession | load/loadSession | listGroupSessions | getTrend
+ *    getTemplate | validateStructure
+ *    sharedStart | sharedList | sharedPull | sharedPush | sharedFinish    (bagian SESI BERSAMA di bawah)
+ * ============================================================
+ */
+
+// ---- KONFIGURASI ----
+const SESSIONS_SHEET = '_Sessions';
+const CONFIG_SHEET = '_Config';
+const USERS_SHEET = '_Users';
+const TOKENS_SHEET = '_Tokens';
+const MASTER_PREFIX = '';
+const LOCK_TIMEOUT_MS = 10000;          // < CLOUD_TIMEOUT_MS klien (15 dtk) supaya BUSY terkirim sebelum klien menyerah
+const DATAJSON_MAX_CHARS = 49000;       // batas sel Google Sheets 50.000 karakter, sisakan margin
+const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // token expire 24 jam sejak login
+const LOGIN_MAX_ATTEMPTS = 5;
+const LOGIN_LOCKOUT_SECONDS = 300;      // 5 menit
+const USER_HEADERS = ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'];
+const TOKEN_HEADERS = ['token', 'username', 'role', 'createdAt'];
+
+// Aksi yang HANYA membaca: tidak butuh kunci global (tidak antre di belakang autosave operator lain).
+const READ_ACTIONS = [
+  'getMaster', 'load', 'loadSession', 'listGroupSessions', 'getTrend',
+  'getTemplate', 'validateStructure', 'listAccounts', 'adminListUsers',
+  'sharedList', 'sharedPull'
+];
+
+// Template header standar yang WAJIB
+const MASTER_HEADERS = [
+  'Material Code',
+  'Material Name',
+  'Spesifikasi',
+  'Tanggal Kedatangan',
+  'Batch',
+  'Lokasi',
+  'Stok Inventory',
+  'Unit',
+  'Supplier'
+];
+
+// Header untuk hasil STO (sampling)
+const SAMPLING_HEADERS = [
+  '_id',
+  'materialCode',
+  'materialName',
+  'spesifikasi',
+  'batch',
+  'lokasi',
+  'stokSistem',
+  'stokFisik',
+  'selisih',
+  'status',
+  'keterangan',
+  'tanggal',
+  'operator'
+];
+
+// ---- ENTRY POINT ----
+function doPost(e) {
+  let lock = null;
+  try {
+    const body = JSON.parse((e && e.postData && e.postData.contents) || '{}');
+    const action = String(body.action || '');
+    const needsLock = READ_ACTIONS.indexOf(action) === -1;
+
+    if (needsLock) {
+      lock = LockService.getScriptLock();
+      try {
+        lock.waitLock(LOCK_TIMEOUT_MS);
+      } catch (lockErr) {
+        lock = null; // kunci tidak didapat: jangan dilepas di finally
+        return jsonOut({ ok: false, code: 'BUSY', retry: true, error: 'Server sedang sibuk. Coba lagi sebentar lagi.' });
+      }
+    }
+
+    // 'login' tidak butuh token (itu tujuannya). Semua action lain WAJIB token valid.
+    let auth = null;
+    if (action !== 'login') {
+      // allowDelete hanya saat memegang kunci (menghapus baris tanpa kunci bisa salah baris).
+      auth = verifyToken(body.token, needsLock);
+      if (!auth) return jsonOut({ ok: false, code: 'AUTH_EXPIRED', error: 'Sesi habis atau belum login. Silakan login kembali.' });
+      if (action.indexOf('admin') === 0 && auth.role !== 'admin') {
+        return jsonOut({ ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: khusus admin.' });
+      }
+    }
+
+    let result;
+    switch (action) {
+      case 'login':
+        result = handleLogin(body);
+        break;
+      case 'adminListUsers':
+        result = handleAdminListUsers(body);
+        break;
+      case 'adminAddUser':
+        result = handleAdminAddUser(body);
+        break;
+      case 'adminSetActive':
+        result = handleAdminSetActive(body);
+        break;
+      case 'upsertMaster':
+        result = handleUpsertMaster(body);
+        break;
+      case 'getMaster':
+        result = handleGetMaster(body);
+        break;
+      case 'save':
+      case 'saveSession':
+        result = handleSaveSession(body, auth);
+        break;
+      case 'load':
+      case 'loadSession':
+        result = handleLoadSession(body);
+        break;
+      case 'listGroupSessions':
+        result = handleListGroupSessions(body);
+        break;
+      case 'getTrend':
+        result = handleGetTrend(body);
+        break;
+      case 'getTemplate':
+        result = handleGetTemplate(body);
+        break;
+      case 'validateStructure':
+        result = handleValidateStructure(body);
+        break;
+      case 'createAccount':
+        result = handleCreateAccount(body);
+        break;
+      case 'listAccounts':
+        result = handleListAccounts(body);
+        break;
+      case 'logout':
+        result = handleLogout(body);
+        break;
+      case 'adminDeleteSession':
+        result = handleAdminDeleteSession(body);
+        break;
+      default:
+        // Sesi Bersama (bagian SESI BERSAMA di bawah); null = bukan aksi shared -> Unknown action.
+        result = handleSharedAction(action, body, auth) || { ok: false, error: 'Unknown action: ' + action };
+    }
+    return jsonOut(result);
+  } catch (err) {
+    // Jangan bocorkan detail internal ke client; detail lengkap tetap dicatat di log.
+    Logger.log('doPost error: ' + (err && err.stack || err));
+    return jsonOut({ ok: false, error: 'Terjadi kesalahan pada server. Coba lagi atau hubungi admin.' });
+  } finally {
+    if (lock) lock.releaseLock();
+  }
+}
+
+// ---- AUTH: hashing, token, login, admin kelola user ----
+function genSalt() {
+  return Utilities.getUuid().replace(/-/g, '');
+}
+
+function hashPw(password, salt) {
+  const bytes = Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, String(password) + String(salt));
+  return bytes.map(b => ((b < 0 ? b + 256 : b).toString(16)).padStart(2, '0')).join('');
+}
+
+function genToken() {
+  return Utilities.getUuid() + Utilities.getUuid().replace(/-/g, '');
+}
+
+function findUserRow(sh, username) {
+  const data = sh.getDataRange().getValues();
+  const idx = data[0] || USER_HEADERS;
+  for (let r = 1; r < data.length; r++) {
+    if (String(data[r][idx.indexOf('username')]).toLowerCase() === String(username).toLowerCase()) {
+      return { rowNum: r + 1, headers: idx, row: data[r] };
+    }
+  }
+  return null;
+}
+
+function verifyToken(token, allowDelete) {
+  if (!token) return null;
+  const sh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  const data = sh.getDataRange().getValues();
+  const idx = data[0] || TOKEN_HEADERS;
+  for (let r = 1; r < data.length; r++) {
+    if (data[r][idx.indexOf('token')] === token) {
+      const createdAt = data[r][idx.indexOf('createdAt')];
+      const ageMs = Date.now() - new Date(createdAt).getTime();
+      if (ageMs > TOKEN_TTL_MS) {
+        // Hapus baris hanya bila sedang memegang kunci. Pada jalur baca (tanpa kunci), biarkan:
+        // cleanupExpiredTokens() / panggilan tulis berikutnya yang membersihkan.
+        if (allowDelete) sh.deleteRow(r + 1);
+        return null;
+      }
+      return { username: data[r][idx.indexOf('username')], role: data[r][idx.indexOf('role')] };
+    }
+  }
+  return null;
+}
+
+// Constant-time-ish comparison untuk menghindari timing attack saat cek hash password.
+function safeCompare(a, b) {
+  a = String(a); b = String(b);
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  return diff === 0;
+}
+
+function handleLogin(body) {
+  const username = String(body.username || '').trim();
+  const password = String(body.password || '');
+  if (!username || !password) return { ok: false, error: 'Username dan password wajib diisi' };
+
+  const cache = CacheService.getScriptCache();
+  const failKey = 'loginfail_' + username.toLowerCase();
+  const failCount = Number(cache.get(failKey) || 0);
+  if (failCount >= LOGIN_MAX_ATTEMPTS) {
+    return { ok: false, error: `Terlalu banyak percobaan gagal. Coba lagi dalam ${Math.ceil(LOGIN_LOCKOUT_SECONDS / 60)} menit.` };
+  }
+  const registerFail = () => cache.put(failKey, String(failCount + 1), LOGIN_LOCKOUT_SECONDS);
+
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  const found = findUserRow(sh, username);
+  if (!found) { registerFail(); return { ok: false, error: 'Username atau password salah' }; }
+
+  const idx = found.headers;
+  const activeVal = found.row[idx.indexOf('active')];
+  if (activeVal === false || activeVal === 'false' || activeVal === 'no') {
+    return { ok: false, error: 'Akun dinonaktifkan. Hubungi admin.' };
+  }
+  const storedHash = found.row[idx.indexOf('passwordHash')];
+  const salt = found.row[idx.indexOf('salt')];
+  if (!safeCompare(hashPw(password, salt), storedHash)) {
+    registerFail();
+    return { ok: false, error: 'Username atau password salah' };
+  }
+
+  cache.remove(failKey); // login sukses -> reset counter percobaan gagal
+
+  const role = found.row[idx.indexOf('role')] || 'operator';
+  const token = genToken();
+  const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  tokSh.appendRow([token, username, role, new Date().toISOString()]);
+  return { ok: true, token, username, role };
+}
+
+function handleAdminListUsers(body) {
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  const data = sh.getDataRange().getValues();
+  const idx = data[0] || USER_HEADERS;
+  const users = [];
+  for (let r = 1; r < data.length; r++) {
+    users.push({
+      username: data[r][idx.indexOf('username')],
+      role: data[r][idx.indexOf('role')],
+      active: data[r][idx.indexOf('active')] !== false && data[r][idx.indexOf('active')] !== 'false',
+      createdAt: data[r][idx.indexOf('createdAt')]
+    });
+  }
+  return { ok: true, users };
+}
+
+function handleAdminAddUser(body) {
+  const username = String(body.newUsername || '').trim();
+  const password = String(body.newPassword || '');
+  const role = (body.newRole === 'admin') ? 'admin' : 'operator';
+  if (!username || !password) return { ok: false, error: 'Username dan password wajib diisi' };
+  if (!/^[a-zA-Z0-9_.]{3,30}$/.test(username)) {
+    return { ok: false, error: 'Username hanya boleh huruf, angka, titik, underscore (3-30 karakter)' };
+  }
+  if (password.length < 4) return { ok: false, error: 'Password minimal 4 karakter' };
+
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  if (findUserRow(sh, username)) return { ok: false, error: 'Username sudah dipakai' };
+
+  const salt = genSalt();
+  const hash = hashPw(password, salt);
+  sh.appendRow([username, hash, salt, role, true, new Date().toISOString()]);
+  return { ok: true };
+}
+
+function handleAdminSetActive(body) {
+  const username = String(body.targetUsername || '').trim();
+  const active = !!body.active;
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  const found = findUserRow(sh, username);
+  if (!found) return { ok: false, error: 'User tidak ditemukan' };
+
+  const idx = found.headers;
+  if (!active && found.row[idx.indexOf('role')] === 'admin') {
+    // Cegah admin aktif terakhir menonaktifkan dirinya sendiri (atau admin lain)
+    // sampai terkunci total dari menu Kelola Operator.
+    const data = sh.getDataRange().getValues();
+    let activeAdminCount = 0;
+    for (let r = 1; r < data.length; r++) {
+      const roleVal = data[r][idx.indexOf('role')];
+      const activeVal = data[r][idx.indexOf('active')];
+      const isActive = activeVal !== false && activeVal !== 'false' && activeVal !== 'no';
+      if (roleVal === 'admin' && isActive) activeAdminCount++;
+    }
+    if (activeAdminCount <= 1) {
+      return { ok: false, error: 'Tidak bisa menonaktifkan admin aktif terakhir.' };
+    }
+  }
+
+  const col = idx.indexOf('active') + 1;
+  sh.getRange(found.rowNum, col).setValue(active);
+  return { ok: true };
+}
+
+// Jalankan SEKALI SAJA manual dari editor Apps Script (pilih fungsi ini di dropdown > Run)
+// untuk membuat admin pertama. GANTI PASSWORD di bawah dulu; fungsi menolak jalan bila belum diganti.
+function ADMIN_createFirstAdmin() {
+  const username = 'admin';
+  const password = 'GANTI_PASSWORD_INI';
+  if (password === 'GANTI_PASSWORD_INI' || password.length < 8) {
+    Logger.log('DIBATALKAN: ganti nilai "password" di fungsi ini (minimal 8 karakter) lalu Run lagi.');
+    return;
+  }
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  if (findUserRow(sh, username)) {
+    Logger.log('User "' + username + '" sudah ada, tidak dibuat ulang.');
+    return;
+  }
+  const salt = genSalt();
+  sh.appendRow([username, hashPw(password, salt), salt, 'admin', true, new Date().toISOString()]);
+  Logger.log('Admin pertama dibuat: ' + username + '. Segera login dan hapus password dari kode ini.');
+}
+
+// Reset password admin (jalankan manual dari editor). Ganti newPassword dulu; menolak jalan bila belum diganti.
+function ADMIN_resetPassword() {
+  const username = 'admin';
+  const newPassword = 'GANTI_PASSWORD_INI';
+  if (newPassword === 'GANTI_PASSWORD_INI' || newPassword.length < 8) {
+    Logger.log('DIBATALKAN: ganti nilai "newPassword" di fungsi ini (minimal 8 karakter) lalu Run lagi.');
+    return;
+  }
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  const found = findUserRow(sh, username);
+  if (!found) { Logger.log('User tidak ditemukan'); return; }
+  const idx = found.headers;
+  const salt = genSalt();
+  sh.getRange(found.rowNum, idx.indexOf('passwordHash') + 1).setValue(hashPw(newPassword, salt));
+  sh.getRange(found.rowNum, idx.indexOf('salt') + 1).setValue(salt);
+  sh.getRange(found.rowNum, idx.indexOf('active') + 1).setValue(true);
+  CacheService.getScriptCache().remove('loginfail_' + username.toLowerCase());
+  Logger.log('Password "' + username + '" direset.');
+}
+
+// Bersihkan token kadaluarsa (TTL) dan token yatim dari sheet _Tokens supaya sheet
+// tidak tumbuh tanpa batas. Pasang sebagai time-driven trigger harian.
+function cleanupExpiredTokens() {
+  const sh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  const data = sh.getDataRange().getValues();
+  const idx = data[0] || TOKEN_HEADERS;
+  const now = Date.now();
+  let removed = 0;
+  for (let r = data.length - 1; r >= 1; r--) {
+    const createdAt = data[r][idx.indexOf('createdAt')];
+    const ageMs = now - new Date(createdAt).getTime();
+    if (!createdAt || isNaN(ageMs) || ageMs > TOKEN_TTL_MS) {
+      sh.deleteRow(r + 1);
+      removed++;
+    }
+  }
+  Logger.log('cleanupExpiredTokens: ' + removed + ' token dihapus.');
+  return removed;
+}
+
+function doGet(e) {
+  return jsonOut({
+    ok: true,
+    message: 'RDI-STO v' + BACKEND_VERSION + ' backend aktif',
+    version: BACKEND_VERSION
+  });
+}
+
+function jsonOut(obj) {
+  return ContentService
+    .createTextOutput(JSON.stringify(obj))
+    .setMimeType(ContentService.MimeType.JSON);
+}
+
+// ---- HELPERS ----
+function getSS() {
+  return SpreadsheetApp.getActiveSpreadsheet();
+}
+
+function safeSheetName(name) {
+  const n = String(name || 'default').trim();
+  return n.length ? n.replace(/[\[\]\*\/\\\?:]/g, '_').slice(0, 100) : 'default';
+}
+
+function getOrCreateSheet(name, headerRow) {
+  const ss = getSS();
+  let sh = ss.getSheetByName(name);
+  if (!sh) {
+    sh = ss.insertSheet(name);
+    if (headerRow && headerRow.length) {
+      sh.getRange(1, 1, 1, headerRow.length).setValues([headerRow]);
+      sh.setFrozenRows(1);
+    }
+  }
+  return sh;
+}
+
+function sheetToObjects(sh) {
+  const data = sh.getDataRange().getValues();
+  if (data.length < 2) return [];
+  const headers = data[0];
+  const rows = [];
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    if (row.every(c => c === '' || c === null)) continue;
+    const obj = {};
+    headers.forEach((h, idx) => { obj[h] = row[idx]; });
+    rows.push(obj);
+  }
+  return rows;
+}
+
+// ---- VERSION ----
+const BACKEND_VERSION = '3.3';
+
+// ---- TEMPLATE & VALIDATION ----
+function handleGetTemplate(body) {
+  return {
+    ok: true,
+    version: BACKEND_VERSION,
+    headers: MASTER_HEADERS,
+    samplingHeaders: SAMPLING_HEADERS,
+    example: {
+      'Material Code': 'MAT-001',
+      'Material Name': 'Kayu Jati Grade A',
+      'Spesifikasi': '100x200x4 cm',
+      'Batch': 'BTH-2026-01',
+      'Lokasi': 'Gudang A - Rak 1',
+      'Stok Inventory': 50,
+      'Unit': 'LBR',
+      'Supplier': 'PT Kayu Nusantara'
+    }
+  };
+}
+
+function handleValidateStructure(body) {
+  const rows = body.rows || [];
+  const sheetName = body.sheetName || 'Unknown';
+
+  if (!rows.length) {
+    return { ok: false, error: 'Data kosong', valid: false };
+  }
+
+  const errors = [];
+  const warnings = [];
+
+  // Cek setiap kolom wajib
+  rows.forEach((row, idx) => {
+    const required = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
+    required.forEach(col => {
+      if (!row[col] || row[col] === '' || row[col] === null) {
+        errors.push(`Baris ${idx + 1}: ${col} kosong`);
+      }
+    });
+
+    // Validasi tipe data
+    if (isNaN(row['Stok Inventory'])) {
+      errors.push(`Baris ${idx + 1}: Stok Inventory harus angka`);
+    }
+  });
+
+  if (errors.length > 5) {
+    errors.splice(5);
+    errors.push('... dan ' + (errors.length - 5) + ' error lainnya');
+  }
+
+  return {
+    ok: errors.length === 0,
+    valid: errors.length === 0,
+    totalRows: rows.length,
+    errors: errors,
+    warnings: warnings,
+    sheetName: sheetName
+  };
+}
+
+// ---- KELOLA GUDANG (ACCOUNTS) ----
+const RESERVED_SHEETS = [SESSIONS_SHEET, CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, '_Counts'];
+
+function handleCreateAccount(body) {
+  const sheetName = safeSheetName(body.sheetName);
+  const ss = getSS();
+  const already = !!ss.getSheetByName(sheetName);
+
+  // getOrCreateSheet otomatis menulis header MASTER_HEADERS jika sheet baru dibuat
+  getOrCreateSheet(sheetName, MASTER_HEADERS);
+
+  return {
+    ok: true,
+    sheetName: sheetName,
+    created: !already,
+    alreadyExisted: already
+  };
+}
+
+function handleListAccounts(body) {
+  const ss = getSS();
+  const sheets = ss.getSheets();
+  const accounts = sheets
+    .map(sh => sh.getName())
+    .filter(name => RESERVED_SHEETS.indexOf(name) === -1)
+    .map(name => {
+      const sh = ss.getSheetByName(name);
+      return {
+        sheetName: name,
+        rowCount: Math.max(0, sh.getLastRow() - 1)
+      };
+    });
+  return { ok: true, accounts: accounts };
+}
+
+// Cegah Google Sheets mengeksekusi string sebagai formula (formula-injection)
+// jika data dari Excel/import diawali =, +, -, atau @.
+function sanitizeCell(val) {
+  if (typeof val !== 'string') return val;
+  if (/^[=+\-@]/.test(val)) {
+    return "'" + val; // prefix apostrof -> dipaksa jadi teks di Sheets
+  }
+  return val;
+}
+
+// ---- MASTER DATA ----
+function handleUpsertMaster(body) {
+  const sheetName = safeSheetName(body.sheetName);
+  const rows = body.rows || [];
+
+  if (!rows.length) return { ok: true, upserted: 0 };
+
+  // Validasi struktur dulu
+  const validation = handleValidateStructure(body);
+  if (!validation.ok && !body.forceInsert) {
+    return {
+      ok: false,
+      error: 'Data tidak valid. Perbaiki error berikut: ' + validation.errors.join('; '),
+      validation: validation
+    };
+  }
+
+  const sh = getOrCreateSheet(sheetName, MASTER_HEADERS);
+  const existing = sh.getDataRange().getValues();
+  const headers = existing.length ? existing[0] : MASTER_HEADERS;
+  const codeIdx = headers.indexOf('Material Code');
+
+  const indexByCode = {};
+  for (let i = 1; i < existing.length; i++) {
+    const code = existing[i][codeIdx];
+    if (code !== '' && code !== null) indexByCode[String(code)] = i + 1;
+  }
+
+  const toAppend = [];
+  const pendingIndexByCode = {}; // code -> index di toAppend, untuk kode baru yang belum ada di sheet
+  rows.forEach(r => {
+    const rowArr = headers.map(h => sanitizeCell(r[h] !== undefined ? r[h] : ''));
+    const code = String(r['Material Code'] || '');
+    if (code && indexByCode[code]) {
+      // Kode sudah ada di sheet -> update baris itu langsung.
+      sh.getRange(indexByCode[code], 1, 1, headers.length).setValues([rowArr]);
+    } else if (code && pendingIndexByCode.hasOwnProperty(code)) {
+      // Kode sama muncul lagi DALAM batch import ini -> timpa entri pending-nya, jangan buat baris duplikat.
+      toAppend[pendingIndexByCode[code]] = rowArr;
+    } else {
+      if (code) pendingIndexByCode[code] = toAppend.length;
+      toAppend.push(rowArr);
+    }
+  });
+
+  if (toAppend.length) {
+    sh.getRange(sh.getLastRow() + 1, 1, toAppend.length, headers.length).setValues(toAppend);
+  }
+
+  return {
+    ok: true,
+    upserted: rows.length,
+    sheetName: sheetName,
+    timestamp: new Date().toISOString()
+  };
+}
+
+function handleGetMaster(body) {
+  const sheetName = safeSheetName(body.sheetName);
+  const sh = getSS().getSheetByName(sheetName);
+  if (!sh) return { ok: true, rows: [] };
+  const allRows = sheetToObjects(sh);
+
+  // Pagination opsional: kalau body.limit tidak dikirim, perilaku lama tetap
+  // (kembalikan semua baris) supaya frontend yang belum update tidak berubah.
+  if (body.limit) {
+    const offset = Math.max(0, Number(body.offset) || 0);
+    const limit = Math.max(1, Number(body.limit));
+    return { ok: true, rows: allRows.slice(offset, offset + limit), total: allRows.length, offset, limit };
+  }
+  return { ok: true, rows: allRows, total: allRows.length };
+}
+
+// ---- LOGOUT (cabut token di server) ----
+function handleLogout(body) {
+  const token = body.token;
+  if (!token) return { ok: true }; // tidak ada token, anggap sudah logout
+
+  const sh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  const data = sh.getDataRange().getValues();
+  for (let r = 1; r < data.length; r++) {
+    if (data[r][0] === token) {
+      sh.deleteRow(r + 1);
+      break;
+    }
+  }
+  return { ok: true };
+}
+
+// ---- ADMIN: hapus sesi STO siapapun ----
+function handleAdminDeleteSession(body) {
+  const sessionId = body.sessionId;
+  if (!sessionId) return { ok: false, error: 'sessionId wajib diisi' };
+
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh) return { ok: false, error: 'Belum ada sesi tersimpan' };
+
+  const lastRow = sh.getLastRow();
+  const ids = lastRow > 1 ? sh.getRange(2, 1, lastRow - 1, 1).getValues() : [];
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i][0] === sessionId) {
+      sh.deleteRow(i + 2);
+      // Sesi di bawah baris ini bergeser naik 1 baris. Cache meta Sesi Bersama (shMeta) menyimpan
+      // NOMOR BARIS, jadi buang cache sesi yang terdampak supaya "Selesai" tidak menulis ke baris yang salah.
+      const keys = ['shmeta_' + sessionId];
+      for (let j = i + 1; j < ids.length; j++) keys.push('shmeta_' + ids[j][0]);
+      const cache = CacheService.getScriptCache();
+      for (let k = 0; k < keys.length; k += 100) cache.removeAll(keys.slice(k, k + 100));
+      return { ok: true, deleted: sessionId };
+    }
+  }
+  return { ok: false, error: 'Sesi tidak ditemukan' };
+}
+
+// ---- SESSION (progres STO, auto-save & lanjutkan) ----
+const SESSION_HEADERS = [
+  'sessionId',
+  'sheetName',
+  'status',
+  'docConfig',
+  'dataJson',
+  'operator',
+  'groupId',
+  'area',
+  'samplingType',
+  'cloudSynced',
+  'updatedAt'
+];
+
+function handleSaveSession(body, auth) {
+  const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
+  const sessionId = body.sessionId || Utilities.getUuid();
+  const sheetName = safeSheetName(body.sheetName);
+  const status = body.status || 'draft';
+  const docConfig = JSON.stringify(body.docConfig || {});
+  const dataJson = (typeof body.dataJson === 'string') ? body.dataJson : JSON.stringify(body.dataJson || []);
+  const operator = (auth && auth.username) || body.operator || '';
+  const groupId = body.groupId || '';
+  const area = body.area || '';
+  const samplingType = body.samplingType || 'manual';
+  const cloudSynced = body.cloudSynced ? 'yes' : 'no';
+  const now = new Date().toISOString();
+
+  // Batas sel Google Sheets 50.000 karakter. Tolak dengan pesan yang jelas, bukan error generik.
+  if (dataJson.length > DATAJSON_MAX_CHARS) {
+    return {
+      ok: false,
+      code: 'TOO_LARGE',
+      error: 'Data sesi terlalu besar (' + dataJson.length + ' karakter, batas ' + DATAJSON_MAX_CHARS +
+             '). Pecah sesi (mode sampel / per gudang) atau hubungi admin.'
+    };
+  }
+
+  // Cari baris sesi lewat kolom A saja (tidak memuat dataJson semua sesi).
+  const lastRow = sh.getLastRow();
+  let rowIdx = -1;
+  if (lastRow > 1) {
+    const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) {
+      if (ids[i][0] === sessionId) { rowIdx = i + 2; break; }
+    }
+  }
+
+  // Sesi final tidak boleh turun jadi draft (mis. autosave terlambat dari antrean offline).
+  // Kolom status = kolom ke-3 menurut SESSION_HEADERS. Balas ok supaya klien menandainya synced.
+  if (rowIdx > 0 && status !== 'final') {
+    const existingStatus = sh.getRange(rowIdx, 3).getValue();
+    if (existingStatus === 'final') {
+      return { ok: true, ignored: true, status: 'final', sessionId: sessionId, savedAt: now };
+    }
+  }
+
+  const rowValues = [
+    sessionId, sheetName, status, docConfig, dataJson, operator,
+    groupId, area, samplingType, cloudSynced, now
+  ];
+
+  if (rowIdx > 0) {
+    sh.getRange(rowIdx, 1, 1, rowValues.length).setValues([rowValues]);
+  } else {
+    sh.appendRow(rowValues);
+  }
+
+  return {
+    ok: true,
+    sessionId: sessionId,
+    cloudSynced: cloudSynced === 'yes',
+    savedAt: now
+  };
+}
+
+function handleLoadSession(body) {
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh) return { ok: false, error: 'Belum ada sesi tersimpan' };
+
+  const sessionId = body.sessionId;
+  const data = sh.getDataRange().getValues();
+  const headers = data[0];
+  const idxSessionId = headers.indexOf('sessionId');
+  const idxStatus = headers.indexOf('status');
+  const idxDocConfig = headers.indexOf('docConfig');
+  const idxDataJson = headers.indexOf('dataJson');
+  const idxUpdatedAt = headers.indexOf('updatedAt');
+  const idxCloudSynced = headers.indexOf('cloudSynced');
+
+  for (let i = 1; i < data.length; i++) {
+    if (data[i][idxSessionId] === sessionId) {
+      let docConfig = {};
+      let rows = [];
+      try { docConfig = JSON.parse(data[i][idxDocConfig] || '{}'); } catch (e) {}
+      try { rows = JSON.parse(data[i][idxDataJson] || '[]'); } catch (e) {}
+      return {
+        ok: true,
+        sessionId: sessionId,
+        status: data[i][idxStatus],
+        docConfig: docConfig,
+        rows: rows,
+        cloudSynced: data[i][idxCloudSynced] === 'yes',
+        updatedAt: data[i][idxUpdatedAt]
+      };
+    }
+  }
+  return { ok: false, error: 'Sesi tidak ditemukan' };
+}
+
+// ---- DASHBOARD & TREND ----
+// Toleransi standar cycle counting manufaktur. Bisa dioverride per-request lewat body.tolerancePercent.
+const DEFAULT_TOLERANCE_PERCENT = 2;
+
+// Klasifikasi 1 item sesuai standar STO/cycle count profesional manufaktur:
+//  - Match          : fisik = sistem, tidak ada selisih
+//  - Minor          : selisih% <= toleransi -> wajar, tidak wajib hitung ulang
+//  - Major          : selisih% > toleransi -> WAJIB hitung ulang sebelum sesi ditutup
+//  - Unrecorded     : sistem = 0 tapi fisik > 0 -> stok tidak tercatat, perlu investigasi
+//  - CriticalShort  : sistem > 0 tapi fisik = 0 -> kehilangan stok total, prioritas tertinggi
+function classifyVariance(fisik, sistem, tolerancePercent) {
+  const tol = tolerancePercent || DEFAULT_TOLERANCE_PERCENT;
+  const selisih = fisik - sistem;
+  if (sistem === 0 && fisik > 0) {
+    return { selisih: selisih, variancePercent: null, status: 'unrecorded', needRecount: true };
+  }
+  if (sistem > 0 && fisik === 0) {
+    return { selisih: selisih, variancePercent: -100, status: 'criticalShort', needRecount: true };
+  }
+  if (selisih === 0) {
+    return { selisih: 0, variancePercent: 0, status: 'match', needRecount: false };
+  }
+  const variancePercent = sistem !== 0 ? (Math.abs(selisih) / sistem) * 100 : 0;
+  const needRecount = variancePercent > tol;
+  const status = needRecount ? 'major' : 'minor';
+  return { selisih: selisih, variancePercent: variancePercent, status: status, needRecount: needRecount };
+}
+
+function computeSessionStats(rows, tolerancePercent) {
+  const stats = {
+    total: rows.length, pending: 0, match: 0, over: 0, short: 0,
+    minor: 0, major: 0, needRecount: 0,
+    // IRA = Inventory Record Accuracy. IRA% = (item sesuai + item dalam toleransi) / item dihitung x 100
+    ira: 100
+  };
+  let counted = 0;
+  let accurate = 0;
+  rows.forEach(r => {
+    if (r.stokFisik === null || r.stokFisik === undefined || r.stokFisik === '') {
+      stats.pending++;
+      return;
+    }
+    counted++;
+    const fisik = Number(r.stokFisik);
+    const sistem = Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']);
+    const c = classifyVariance(fisik, sistem, tolerancePercent);
+    if (fisik === sistem) stats.match++;
+    else if (fisik > sistem) stats.over++;
+    else stats.short++;
+
+    if (c.status === 'match' || c.status === 'minor') accurate++;
+    if (c.status === 'minor') stats.minor++;
+    if (c.status === 'major' || c.status === 'criticalShort' || c.status === 'unrecorded') stats.major++;
+    if (c.needRecount) stats.needRecount++;
+  });
+  stats.ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
+  return stats;
+}
+
+function handleListGroupSessions(body) {
+  const groupId = body.groupId;
+  if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
+
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh) return { ok: true, sessions: [] };
+
+  const data = sh.getDataRange().getValues();
+  const headers = data[0];
+  const idx = {};
+  headers.forEach((h, i) => { idx[h] = i; });
+
+  const sessions = [];
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    if (row[idx.groupId] !== groupId) continue;
+    let rows = [];
+    try { rows = JSON.parse(row[idx.dataJson] || '[]'); } catch (e) {}
+    sessions.push({
+      sessionId: row[idx.sessionId],
+      sheetName: row[idx.sheetName],
+      status: row[idx.status],
+      operator: row[idx.operator],
+      area: row[idx.area],
+      updatedAt: row[idx.updatedAt],
+      cloudSynced: row[idx.cloudSynced] === 'yes',
+      stats: computeSessionStats(rows, body.tolerancePercent)
+    });
+  }
+
+  sessions.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  return { ok: true, sessions: sessions };
+}
+
+function handleGetTrend(body) {
+  const groupId = body.groupId;
+  if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
+
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh) return { ok: true, trend: [] };
+
+  const data = sh.getDataRange().getValues();
+  const headers = data[0];
+  const idx = {};
+  headers.forEach((h, i) => { idx[h] = i; });
+
+  const byDate = {};
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    if (row[idx.groupId] !== groupId) continue;
+    let rows = [];
+    try { rows = JSON.parse(row[idx.dataJson] || '[]'); } catch (e) {}
+    const stats = computeSessionStats(rows);
+    const date = String(row[idx.updatedAt]).slice(0, 10);
+    if (!byDate[date]) byDate[date] = { date: date, match: 0, over: 0, short: 0 };
+    byDate[date].match += stats.match;
+    byDate[date].over += stats.over;
+    byDate[date].short += stats.short;
+  }
+
+  const trend = Object.values(byDate).sort((a, b) => a.date.localeCompare(b.date));
+  return { ok: true, trend: trend };
+}
+
+// ---- PERAWATAN MANUAL: cek ukuran data sesi yang sudah ada ----
+// Jalankan dari editor (pilih fungsi -> Run -> View > Logs). Menjawab: "adakah sesi yang mendekati
+// batas 50.000 karakter per sel?"
+function CEK_ukuranDataJson() {
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) { Logger.log('Belum ada sesi tersimpan.'); return; }
+  const data = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues();
+  const top = data
+    .map(function (r) { return { id: r[0], gudang: r[1], status: r[2], operator: r[5], len: String(r[4]).length }; })
+    .sort(function (a, b) { return b.len - a.len; })
+    .slice(0, 5);
+  Logger.log('Batas sel Google Sheets: 50000 karakter. Batas aplikasi: ' + DATAJSON_MAX_CHARS + '.\n' +
+    'Total sesi: ' + data.length + '. 5 sesi terbesar:\n' +
+    top.map(function (t) {
+      return '  ' + t.len + ' kar (' + Math.round(t.len / 500) + '% dari 50k) | ' + t.gudang + ' | ' + t.status + ' | ' + t.operator + ' | ' + t.id;
+    }).join('\n'));
+}
+
+// ============================================================
+//  SESI BERSAMA (dulu SharedSync.gs, digabung ke file ini)
+//  Banyak HP menghitung gudang yang sama, hasilnya digabung otomatis.
+//  - Tiap hitungan = 1 catatan (eid unik) di sheet _Counts. Tiap HP hanya menambah/mengubah catatannya
+//    SENDIRI, jadi dua HP tidak saling menimpa. Hitungan operator berbeda di lokasi sama dijumlahkan di aplikasi.
+//  - Penulisan memakai kunci global doPost (aksi tulis antre), aman untuk banyak HP.
+//  - Pull ringan: nomor urut (seq) terakhir disimpan di CacheService; bila tidak ada perubahan,
+//    server menjawab tanpa membaca sheet.
+//  Action: sharedStart, sharedList, sharedPull (baca) | sharedPush, sharedFinish (tulis)
+// ============================================================
+const COUNTS_SHEET = '_Counts';
+const COUNT_HEADERS = ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'isNew', 'deleted', 'operator', 'updatedAt'];
+const SH_MAX_PUSH = 100;
+const SH_CACHE_TTL = 21600;      // 6 jam
+const SH_SEQ_OVERLAP = 40;       // baca ulang 40 seq terakhir: kebal terhadap baca di tengah penulisan
+const SH_SEQ_PROP = 'sharedSeq';
+
+function handleSharedAction(action, body, auth) {
+  switch (action) {
+    case 'sharedStart': return handleSharedStart(body, auth);
+    case 'sharedList': return handleSharedList(body);
+    case 'sharedPull': return handleSharedPull(body, auth);
+    case 'sharedPush': return handleSharedPush(body, auth);
+    case 'sharedFinish': return handleSharedFinish(body, auth);
+  }
+  return null;
+}
+
+function shNextSeq(n) { // hanya dipanggil saat memegang kunci
+  const p = PropertiesService.getScriptProperties();
+  const base = Number(p.getProperty(SH_SEQ_PROP) || 0);
+  p.setProperty(SH_SEQ_PROP, String(base + n));
+  return base;
+}
+
+function shMeta(sessionId) {
+  const cache = CacheService.getScriptCache();
+  const hit = cache.get('shmeta_' + sessionId);
+  if (hit) { try { return JSON.parse(hit); } catch (e) {} }
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return null;
+  const n = sh.getLastRow() - 1;
+  const ids = sh.getRange(2, 1, n, 1).getValues();
+  for (let i = 0; i < n; i++) {
+    if (ids[i][0] === sessionId) {
+      const row = i + 2;
+      const meta = { row: row, sheetName: sh.getRange(row, 2).getValue(), status: sh.getRange(row, 3).getValue(), creator: sh.getRange(row, 6).getValue() };
+      if (meta.status !== 'shared' && meta.status !== 'final') return null; // bukan sesi bersama
+      cache.put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
+      return meta;
+    }
+  }
+  return null;
+}
+
+function shPresence(sessionId, touchUser) {
+  const cache = CacheService.getScriptCache();
+  const key = 'shpres_' + sessionId;
+  let m = {};
+  try { m = JSON.parse(cache.get(key) || '{}'); } catch (e) { m = {}; }
+  const now = Date.now();
+  if (touchUser) m[touchUser] = now;
+  Object.keys(m).forEach(function (u) { if (now - m[u] > 3600000) delete m[u]; });
+  if (touchUser) cache.put(key, JSON.stringify(m), SH_CACHE_TTL);
+  return Object.keys(m).map(function (u) { return { u: u, ago: Math.round((now - m[u]) / 1000) }; });
+}
+
+function shRow(eid, sessionId, seq, e, operator, nowIso) {
+  return [eid, sessionId, seq,
+    sanitizeCell(String(e.code || '').trim().slice(0, 100)),
+    sanitizeCell(String(e.name || '').slice(0, 200)),
+    sanitizeCell(String(e.spek || '').slice(0, 200)),
+    sanitizeCell(String(e.unit || '').slice(0, 20)),
+    sanitizeCell(String(e.supplier || '').slice(0, 100)),
+    sanitizeCell(String(e.batch || '').trim().slice(0, 100)),
+    sanitizeCell(String(e.lokasi || '').trim().slice(0, 100)),
+    Number(e.qty) || 0,
+    sanitizeCell(String(e.note || '').slice(0, 200)),
+    e.isNew ? 'yes' : '', e.del ? 'yes' : '', operator, nowIso];
+}
+
+// Satu sesi bersama aktif per gudang; bila sudah ada, operator lain otomatis bergabung ke sesi itu.
+function handleSharedStart(body, auth) {
+  const sheetName = safeSheetName(body.sheetName);
+  const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
+  const last = sh.getLastRow();
+  if (last > 1) {
+    const a = sh.getRange(2, 1, last - 1, 3).getValues();
+    const op = sh.getRange(2, 6, last - 1, 1).getValues();
+    for (let i = 0; i < a.length; i++) {
+      if (a[i][1] === sheetName && a[i][2] === 'shared') return { ok: true, sessionId: a[i][0], creator: op[i][0], existing: true };
+    }
+  }
+  const sessionId = Utilities.getUuid();
+  const now = new Date().toISOString();
+  sh.appendRow([sessionId, sheetName, 'shared', '{}', '[]', auth.username, sheetName, '', 'shared', 'yes', now]);
+  getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
+  CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username }), SH_CACHE_TTL);
+  return { ok: true, sessionId: sessionId, creator: auth.username, existing: false };
+}
+
+function handleSharedList(body) {
+  const sheetName = safeSheetName(body.sheetName);
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, sessions: [] };
+  const n = sh.getLastRow() - 1;
+  const a = sh.getRange(2, 1, n, 3).getValues();
+  const op = sh.getRange(2, 6, n, 1).getValues();
+  const up = sh.getRange(2, 11, n, 1).getValues();
+  const out = [];
+  for (let i = 0; i < n; i++) {
+    if (a[i][1] === sheetName && a[i][2] === 'shared') {
+      const pres = shPresence(a[i][0], null).filter(function (p) { return p.ago < 90; });
+      out.push({ sessionId: a[i][0], creator: op[i][0], startedAt: up[i][0], active: pres.length });
+    }
+  }
+  return { ok: true, sessions: out };
+}
+
+// Ambil catatan baru sejak seq tertentu.
+function handleSharedPull(body, auth) {
+  const sessionId = String(body.sessionId || '');
+  const since = Math.max(0, Number(body.since) || 0);
+  const meta = shMeta(sessionId);
+  if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
+  const participants = shPresence(sessionId, auth.username);
+  const cache = CacheService.getScriptCache();
+  const cs = cache.get('shseq_' + sessionId);
+  if (cs !== null && Number(cs) <= since) {
+    return { ok: true, changed: false, seq: since, status: meta.status, creator: meta.creator, participants: participants };
+  }
+  const entries = [];
+  let maxSeq = since;
+  const sh = getSS().getSheetByName(COUNTS_SHEET);
+  if (sh && sh.getLastRow() > 1) {
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 16).getValues();
+    const from = since - SH_SEQ_OVERLAP;
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (v[1] !== sessionId) continue;
+      const seq = Number(v[2]) || 0;
+      if (seq > maxSeq) maxSeq = seq;
+      if (seq <= from) continue;
+      entries.push({ eid: v[0], seq: seq, code: v[3], name: v[4], spek: v[5], unit: v[6], supplier: v[7], batch: v[8], lokasi: v[9],
+        qty: Number(v[10]) || 0, note: v[11], isNew: v[12] === 'yes', del: v[13] === 'yes', op: v[14], ts: v[15] });
+    }
+  }
+  if (cs === null) cache.put('shseq_' + sessionId, String(maxSeq), SH_CACHE_TTL);
+  return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants };
+}
+
+// Tambah/ubah catatan MILIK SENDIRI (admin boleh mengubah semua).
+function handleSharedPush(body, auth) {
+  const sessionId = String(body.sessionId || '');
+  const meta = shMeta(sessionId);
+  if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
+  if (meta.status !== 'shared') return { ok: false, code: 'SESSION_CLOSED', error: 'Sesi bersama sudah diselesaikan' };
+  const list = (body.entries || []).slice(0, SH_MAX_PUSH);
+  const cache = CacheService.getScriptCache();
+  if (!list.length) return { ok: true, seq: Number(cache.get('shseq_' + sessionId) || 0), accepted: [], rejected: [] };
+
+  const sh = getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
+  const last = sh.getLastRow();
+  const idMap = {};
+  if (last > 1) {
+    const ids = sh.getRange(2, 1, last - 1, 1).getValues();
+    for (let i = 0; i < ids.length; i++) idMap[ids[i][0]] = i + 2;
+  }
+  const accepted = [], rejected = [], appends = [], updates = [];
+  list.forEach(function (e) {
+    const eid = String(e.eid || '');
+    const qty = Number(e.qty);
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(eid) || !String(e.code || '').trim() || !isFinite(qty) || qty < 0) { rejected.push(eid); return; }
+    const rowNum = idMap[eid];
+    if (rowNum) {
+      const cur = sh.getRange(rowNum, 1, 1, 16).getValues()[0];
+      if (cur[1] !== sessionId || (cur[14] !== auth.username && auth.role !== 'admin')) { rejected.push(eid); return; }
+      updates.push({ rowNum: rowNum, e: e, eid: eid, owner: cur[14] });
+    } else {
+      appends.push({ e: e, eid: eid });
+    }
+    accepted.push(eid);
+  });
+  const total = updates.length + appends.length;
+  if (!total) return { ok: true, seq: Number(cache.get('shseq_' + sessionId) || 0), accepted: accepted, rejected: rejected };
+  const base = shNextSeq(total);
+  const now = new Date().toISOString();
+  let seq = base;
+  updates.forEach(function (u) {
+    seq++;
+    sh.getRange(u.rowNum, 1, 1, 16).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
+  });
+  if (appends.length) {
+    const rows = appends.map(function (a) { seq++; return shRow(a.eid, sessionId, seq, a.e, auth.username, now); });
+    sh.getRange(last + 1, 1, rows.length, 16).setValues(rows);
+  }
+  cache.put('shseq_' + sessionId, String(seq), SH_CACHE_TTL); // terakhir: pembaca baru melihat seq baru setelah baris tertulis
+  shPresence(sessionId, auth.username);
+  return { ok: true, seq: seq, accepted: accepted, rejected: rejected };
+}
+
+// Tutup sesi (pembuat atau admin). dataJson = hasil gabungan untuk riwayat, laporan, PDF, Excel.
+function handleSharedFinish(body, auth) {
+  const sessionId = String(body.sessionId || '');
+  const meta = shMeta(sessionId);
+  if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
+  if (meta.creator !== auth.username && auth.role !== 'admin') {
+    return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menyelesaikan sesi bersama.' };
+  }
+  if (meta.status === 'final') return { ok: true, already: true };
+  const dataJson = (typeof body.dataJson === 'string') ? body.dataJson : null;
+  if (dataJson !== null && dataJson.length > DATAJSON_MAX_CHARS) {
+    return { ok: false, code: 'TOO_LARGE', error: 'Hasil sesi terlalu besar (' + dataJson.length + ' karakter, batas ' + DATAJSON_MAX_CHARS + ').' };
+  }
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  const now = new Date().toISOString();
+  sh.getRange(meta.row, 3).setValue('final');
+  if (dataJson !== null) sh.getRange(meta.row, 5).setValue(dataJson);
+  sh.getRange(meta.row, 11).setValue(now);
+  meta.status = 'final';
+  CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
+  return { ok: true, savedAt: now };
+}
+
+// Perawatan manual (jalankan dari editor): hapus catatan sesi bersama yang sudah selesai lebih dari 30 hari.
+function SHARED_bersihkanCounts() {
+  const DAYS = 30;
+  const cs = getSS().getSheetByName(COUNTS_SHEET), ss = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!cs || !ss || cs.getLastRow() < 2 || ss.getLastRow() < 2) { Logger.log('Tidak ada yang dibersihkan.'); return; }
+  const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
+  const old = {};
+  sess.forEach(function (r) { if (r[2] === 'final' && Date.now() - new Date(r[10]).getTime() > DAYS * 86400000) old[r[0]] = true; });
+  const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
+  let removed = 0;
+  for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { cs.deleteRow(i + 2); removed++; } }
+  Logger.log('SHARED_bersihkanCounts: ' + removed + ' catatan dihapus.');
+}
