@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.50 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.51 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -438,6 +438,8 @@ body.dark .bank-card{background:linear-gradient(155deg,#0A5DB0,#073E78)}
 /* tombol & chip berbentuk pil */
 .btn{border-radius:18px;height:50px}
 .btn-sm{border-radius:14px}
+/* v4.51: panduan langkah disembunyikan saat sesi berjalan (kartu mulai disembunyikan), kecuali belum pilih gudang */
+#page-sampling:has(#sampling-start-card[style*="display: none"]) #sampling-steps:not(.keep),#page-sampling:has(#sampling-start-card[style*="display: none"]) #sampling-step1-label:not(.keep){display:none}
 .btn-primary{background:linear-gradient(135deg,#55AEFF,#2F8CF0 60%,#2279E6);box-shadow:0 10px 22px rgba(47,140,240,.38)}
 .btn-secondary{border:none;box-shadow:var(--sh);color:var(--blue)}
 .btn-back{border:none;border-radius:50px}
@@ -584,6 +586,7 @@ main{padding-bottom:118px}
       <button class="btn btn-primary" style="width:100%;margin-top:14px;padding:14px" onclick="showPage('page-sampling')">
         <svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai Hitung Stok (STO)
       </button>
+      <div style="text-align:center;font-size:11px;color:var(--tx3);margin-top:6px">Pilih gudang → pilih mode → mulai / gabung sesi</div>
 
       <div class="section-label">Menu Utama</div>
       <div class="list-card">
@@ -901,13 +904,17 @@ main{padding-bottom:118px}
       </div>
       <div class="page-title">Sampling STO</div>
 
+      <div id="sampling-steps" style="display:flex;gap:6px;margin:2px 0 12px;font-size:11px;font-weight:700"></div>
+      <div class="section-label" id="sampling-step1-label">Langkah 1 · Gudang yang dihitung</div>
       <div class="acc-bar" id="sampling-account-bar">
         <div class="acc-bar-dot" style="background:var(--green)"></div>
         <div class="acc-bar-info">
           <div class="acc-bar-name">-</div>
           <div class="acc-bar-sheet" id="sampling-acc-sheet">-</div>
         </div>
+        <button class="btn btn-secondary btn-sm" id="sampling-ganti-btn" style="width:auto;flex-shrink:0" onclick="toggleSamplingGudangPicker()">Ganti</button>
       </div>
+      <div id="sampling-gudang-picker"></div>
 
       <div id="sampling-local-banner"></div>
       <div id="sampling-resume-banner"></div>
@@ -916,7 +923,7 @@ main{padding-bottom:118px}
 
       <div id="sampling-start-card" class="list-card" style="margin-bottom:16px">
         <div style="padding:16px">
-          <div style="font-weight:700;color:var(--tx);margin-bottom:10px">Mode Sampling</div>
+          <div style="font-weight:700;color:var(--tx);margin-bottom:10px">Langkah 2 · Mode Sampling</div>
           <label style="display:flex;align-items:center;gap:8px;padding:10px 0;font-size:13px;color:var(--tx)">
             <input type="radio" name="sampling-mode" value="full" checked onchange="onSamplingModeChange()">
             Semua Item (Full Count) per gudang
@@ -1218,7 +1225,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.50';
+const APP_VERSION = '4.51';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1713,6 +1720,35 @@ function stopSamplingVisibilityRefresh() {
   samplingVisibilityTimer = null;
 }
 
+// v4.51: alur STO jelas — Langkah 1 pilih gudang (langsung di halaman STO), 2 mode, 3 mulai/gabung
+function shSamplingSteps(cur) {
+  const el = document.getElementById('sampling-steps'); if (!el) return;
+  el.classList.toggle('keep', cur === 1); const l1 = document.getElementById('sampling-step1-label'); if (l1) l1.classList.toggle('keep', cur === 1);
+  const st = (n, t) => `<div style="flex:1;text-align:center;padding:6px 4px;border-radius:10px;${n === cur ? 'background:var(--blue);color:#fff' : (n < cur ? 'background:var(--blue-lt);color:var(--blue)' : 'background:var(--blue-lt);color:var(--tx3)')}">${n < cur ? '✓ ' : n + '. '}${t}</div>`;
+  el.innerHTML = st(1, 'Gudang') + st(2, 'Mode') + st(3, 'Mulai / Gabung');
+}
+function renderSamplingGudangPicker(first) {
+  const el = document.getElementById('sampling-gudang-picker'); if (!el) return;
+  const list = appState.accounts || [];
+  if (!list.length) {
+    el.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:16px" onclick="showPage('page-accounts')">${SVG.info}<span>Belum ada gudang. Ketuk untuk menambah gudang.</span></div>`;
+    return;
+  }
+  const curId = appState.currentAccount && appState.currentAccount.id;
+  el.innerHTML = `<div style="font-size:12px;color:var(--tx2);margin:0 2px 8px">${first ? 'Pilih gudang yang akan dihitung:' : 'Ganti gudang:'}</div>` + list.map(a => `
+    <div class="list-card" style="margin-bottom:8px;${a.id === curId ? 'border-color:var(--blue)' : ''}">
+      <div class="list-row" onclick="pickGudangForSto('${a.id}')"><div class="list-row-tx"><div style="font-weight:700">${escapeHtml(a.name)}${a.id === curId ? ' ✓' : ''}</div><div style="font-size:11px;color:var(--tx3)">${escapeHtml(a.sheetName)}</div></div></div>
+    </div>`).join('');
+}
+function toggleSamplingGudangPicker() {
+  const el = document.getElementById('sampling-gudang-picker'); if (!el) return;
+  if (el.innerHTML.trim()) el.innerHTML = ''; else renderSamplingGudangPicker(false);
+}
+async function pickGudangForSto(id) {
+  if (appState.currentAccount && appState.currentAccount.id === id) { document.getElementById('sampling-gudang-picker').innerHTML = ''; return; }
+  await selectAccount(id);
+  enterSamplingPage();
+}
 function enterSamplingPage() {
   document.getElementById('sampling-resume-banner').innerHTML = '';
   document.getElementById('sampling-local-banner').innerHTML = '';
@@ -1721,12 +1757,14 @@ function enterSamplingPage() {
   if (!appState.currentAccount) {
     document.getElementById('sampling-start-card').style.display = 'none';
     document.getElementById('sampling-active-wrap').style.display = 'none';
-    document.getElementById('sampling-resume-banner').innerHTML =
-      `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:16px" onclick="showPage('page-accounts')">
-        ${SVG.info}<span>Pilih gudang terlebih dahulu untuk mulai STO</span>
-      </div>`;
+    shSamplingSteps(1);
+    const gb = document.getElementById('sampling-ganti-btn'); if (gb) gb.style.display = 'none';
+    renderSamplingGudangPicker(true);
     return;
   }
+  shSamplingSteps(2);
+  { const gb = document.getElementById('sampling-ganti-btn'); if (gb) gb.style.display = ''; }
+  { const pk = document.getElementById('sampling-gudang-picker'); if (pk) pk.innerHTML = ''; }
   // Sesi yang sudah ditandai Selesai: tutup di memori supaya operator bisa mulai sesi baru.
   if (appState.sessionId && localStorage.getItem('sto_final_sid') === appState.sessionId) resetSamplingState();
 
