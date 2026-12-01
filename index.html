@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.44 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.45 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -350,6 +350,13 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .wk-line input{width:92px;padding:8px;border:1px solid var(--bdr);border-radius:8px;font-size:16px;background:var(--bg);color:var(--tx)}
 .wk-x{width:34px;height:34px;border-radius:8px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-weight:800}
 .wk-stats{display:flex;gap:8px;margin:2px 0 10px}
+/* v4.45: Sesi Bersama */
+.sh-bar{background:var(--blue-lt);border:1.5px solid var(--blue);border-radius:16px;padding:10px 12px;margin-bottom:12px}
+.sh-top{display:flex;justify-content:space-between;align-items:center;font-size:13px;color:var(--blue);font-weight:800}
+.sh-st{font-size:12px;font-weight:700;color:var(--tx2);margin-top:3px}
+.sh-chips{display:flex;flex-wrap:wrap;gap:5px;margin-top:7px}
+.sh-chip{padding:3px 10px;border-radius:12px;background:var(--card);color:var(--tx3);font-size:11.5px;font-weight:700;opacity:.65}
+.sh-chip.on{color:var(--green);opacity:1}
 .wk-stats button,.wk-stats div{flex:1;padding:9px;border-radius:10px;border:1px solid var(--bdr);background:var(--card);font-size:12px;font-weight:800;color:var(--tx2);text-align:center}
 .wk-stats button.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
 .smp-stat{background:var(--card);border-radius:var(--r-lg);padding:16px 14px;border:1px solid var(--bdr);
@@ -905,6 +912,7 @@ main{padding-bottom:118px}
       <div id="sampling-local-banner"></div>
       <div id="sampling-resume-banner"></div>
       <div id="sampling-others-active"></div>
+      <div id="sampling-shared-banner"></div>
 
       <div id="sampling-start-card" class="list-card" style="margin-bottom:16px">
         <div style="padding:16px">
@@ -925,12 +933,17 @@ main{padding-bottom:118px}
           <button class="btn btn-primary" style="margin-top:14px;width:100%" onclick="startSampling()">
             <svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO
           </button>
+          <button class="btn btn-secondary" style="margin-top:10px;width:100%" onclick="sharedStartOrJoin()">
+            👥 Mulai / Gabung Sesi Bersama
+          </button>
+          <div style="font-size:11px;color:var(--tx3);margin:6px 2px 0">Untuk 2 HP atau lebih menghitung gudang yang sama. Hitungan semua operator digabung otomatis.</div>
         </div>
       </div>
 
       <div id="sampling-result-wrap" style="display:none"></div>
 
       <div id="sampling-active-wrap" style="display:none">
+        <div id="sh-bar" class="sh-bar" style="display:none"></div>
         <div class="smp-stats">
           <div class="smp-stat">
             <div class="smp-stat-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg></div>
@@ -1203,7 +1216,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.44';
+const APP_VERSION = '4.45';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1662,6 +1675,7 @@ function uuid() {
 
 function resetSamplingState() {
   smpStatusFilter = 'all';
+  if (typeof shStop === 'function') shStop();
   walkReset();
   appState.rows = [];
   appState.sessionId = null;
@@ -1732,6 +1746,7 @@ function refreshSamplingVisibility() {
   const myUsername = appState.auth.username || appState.config.username || '';
   const isAdmin = appState.auth.role === 'admin';
 
+  callApi('sharedList', { sheetName: appState.currentAccount.sheetName }).then(d => shRenderBanner(d && d.ok ? (d.sessions || []) : [])).catch(() => {});
   callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName })
   .then(data => {
     if (!data.ok) return; // AUTH_EXPIRED sudah ditangani callApi (layar login muncul)
@@ -2451,6 +2466,7 @@ function updateWalkToggleUi() {
   if (!b) return;
   b.classList.toggle('on', walkMode);
   b.setAttribute('aria-pressed', walkMode ? 'true' : 'false');
+  b.style.display = appState.shared ? 'none' : '';
   const fr = $id('smp-filter-row');
   if (fr) fr.style.display = walkMode ? 'none' : 'flex';
 }
@@ -2636,6 +2652,7 @@ function walkSave() {
   if (!lok) { showError('wk-status', 'Lokasi wajib diisi'); $id('wk-lok')?.focus(); return; }
   if (qtyRaw === '' || qtyRaw === undefined || isNaN(Number(qtyRaw)) || Number(qtyRaw) < 0) { showError('wk-status', 'Qty fisik wajib angka (boleh 0)'); $id('wk-qty')?.focus(); return; }
   const qty = Number(qtyRaw);
+  if (appState.shared) { shWalkSave(batch, lok, qty); return; }
   const rows = appState.rows;
   const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
   const tgt = rows.find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
@@ -2703,9 +2720,10 @@ function refreshWalkGroupFor(r) {
   if (el) el.innerHTML = walkGroupSumHtml(g);
 }
 
-function walkEditQty(i, v) { updateStokFisik(i, v); }
+function walkEditQty(i, v) { if (appState.shared) { shEditQty(i, v); return; } updateStokFisik(i, v); }
 
 function walkClearRow(i) {
+  if (appState.shared) { shClearRow(i); return; }
   const r = appState.rows[i];
   if (!r) return;
   if (r.rakAdded) {
@@ -3278,6 +3296,7 @@ function _runCloudSend(payload, resolvers) {
 }
 
 function saveSamplingSession(status, silent, localOnly) {
+  if (appState.shared) return Promise.resolve({ ok: true, shared: true }); // sesi bersama: tersinkron per catatan (lihat shared)
   if (!appState.sessionId || !appState.currentAccount || !appState.config.cloudSyncUrl) return Promise.resolve({ ok: false });
   // Sesi yang sudah diminta "Selesai" tidak boleh turun kembali jadi draft hanya karena ada edit/autosave
   // sesudahnya (mis. "Selesai" gagal terkirim saat offline lalu operator mengetik lagi).
@@ -3409,6 +3428,393 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) { flushAutosaveNow(); return; }
   if (!document.hidden) { flushPendingStoSessions(); if (typeof samplingVisibilityTimer !== 'undefined' && samplingVisibilityTimer) refreshSamplingVisibility(); }
 });
+
+// ====== v4.45: SESI BERSAMA (banyak HP menghitung satu gudang, hasil digabung otomatis) ======
+// Tiap hitungan = 1 "catatan" (kode+batch+lokasi+qty) milik satu operator. HP hanya menambah/mengubah catatan
+// MILIKNYA sendiri, jadi tidak ada yang saling menimpa. Hitungan operator berbeda di lokasi yang sama dijumlahkan.
+// Baris di layar (appState.rows) selalu DIBANGUN ULANG dari master + semua catatan -> semua HP melihat angka yang sama.
+let SH = null;
+
+function shMe() { return appState.auth.username || appState.config.username || ''; }
+function shHash(s, seed) { let h = seed >>> 0; for (let i = 0; i < s.length; i++) h = Math.imul(h ^ s.charCodeAt(i), 16777619) >>> 0; return h.toString(36); }
+// ID catatan deterministik: operator yang sama + kode/batch/lokasi yang sama = catatan yang sama (tidak dobel walau HP ganti/aplikasi dibuka ulang).
+function shEid(user, code, batch, lok) {
+  const s = [SH.sid, user, code, batch, lok].map(wkNorm).join('|');
+  return 'e' + shHash(s, 2166136261) + shHash(s, 5381) + shHash(s + '#', 33);
+}
+function shKeyOf(code, batch, lok) { return wkNorm(code) + '\u0001' + wkNorm(batch) + '\u0001' + wkNorm(lok); }
+
+function shRebuild() {
+  if (!SH) return;
+  const rows = SH.master.map(r => ({ ...r, stokFisik: '', calcNote: '' }));
+  const idx = new Map(), added = new Map(), ops = new Map(), touched = new Set();
+  const codes = new Set(rows.map(r => wkNorm(r['Material Code'])));
+  rows.forEach(r => { const k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']); if (!idx.has(k)) idx.set(k, r); });
+  const list = [...SH.entries.values()].filter(e => !e.del && Number(e.qty) >= 0)
+    .sort((a, b) => ((a.seq || 1e12) - (b.seq || 1e12)) || (a.eid < b.eid ? -1 : 1));
+  list.forEach(e => {
+    const k = shKeyOf(e.code, e.batch, e.lokasi);
+    let r = idx.get(k) || added.get(k);
+    if (!r) {
+      r = { 'Material Code': e.code, 'Material Name': e.name || '', 'Spesifikasi': e.spek || '', 'Unit': e.unit || '', 'Supplier': e.supplier || '',
+        'Batch': e.batch || '', 'Lokasi': e.lokasi || '', 'Tanggal Kedatangan': '', stokSistem: 0, stokFisik: '', calcNote: '', rakAdded: true };
+      if (!codes.has(wkNorm(e.code))) r.isNewItem = true;
+      rows.push(r); added.set(k, r);
+    }
+    r.stokFisik = (hasStokValue(r.stokFisik) ? Number(r.stokFisik) : 0) + (Number(e.qty) || 0);
+    if (!ops.has(r)) ops.set(r, []);
+    ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0 });
+    touched.add(wkNorm(e.code) + '\u0001' + wkNorm(e.batch));
+  });
+  ops.forEach((l, r) => {
+    r.calcNote = l.length > 1 ? 'Sesi bersama: ' + l.map(x => `${x.op} ${x.qty}`).join(' + ') : 'Sesi bersama: ' + (l[0].op || '');
+  });
+  rows.forEach(r => { if (touched.has(gkey(r))) r.walk = true; });
+  appState.rows = rows;
+  invalidateGroups();
+  const rec = [...SH.entries.values()].filter(e => !e.del).sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')));
+  walkRecent = [];
+  rec.forEach(e => { const k = wkNorm(e.code) + '\u0001' + wkNorm(e.batch); if (!walkRecent.includes(k)) walkRecent.push(k); });
+}
+
+function shUpdateStats() {
+  const rows = appState.rows || [];
+  const t = $id('smp-total'), f = $id('smp-filled');
+  if (t) t.textContent = rows.length;
+  if (f) f.textContent = rows.filter(r => hasStokValue(r.stokFisik)).length;
+}
+
+// ---- antrian kirim (offline-safe)
+function shQKey() { return 'sto_shq_' + SH.sid; }
+function shPersistQueue() {
+  try { const a = [...SH.queue.values()]; if (a.length) localStorage.setItem(shQKey(), JSON.stringify(a)); else localStorage.removeItem(shQKey()); } catch (e) {}
+}
+function shLoadQueue() {
+  try { JSON.parse(localStorage.getItem(shQKey()) || '[]').forEach(e => { SH.queue.set(e.eid, e); SH.entries.set(e.eid, e); }); } catch (e) {}
+}
+function shSchedulePush(ms) {
+  if (!SH) return;
+  clearTimeout(SH.pushT);
+  SH.pushT = setTimeout(shFlush, ms === undefined ? 600 : ms);
+}
+
+async function shFlush() {
+  if (!SH || SH.pushing || !SH.queue.size || SH.status !== 'shared') return;
+  if (navigator.onLine === false || !appState.auth.token) { shRenderBar(); return; }
+  SH.pushing = true;
+  const sid = SH.sid;
+  const batch = [...SH.queue.values()].slice(0, 100);
+  const payload = batch.map(e => ({ eid: e.eid, code: e.code, name: e.name, spek: e.spek, unit: e.unit, supplier: e.supplier,
+    batch: e.batch, lokasi: e.lokasi, qty: e.qty, note: e.note || '', isNew: !!e.isNew, del: !!e.del }));
+  let d;
+  try { d = await callApi('sharedPush', { sessionId: sid, entries: payload }, { timeout: 20000 }); } catch (e) { d = { ok: false, offline: true }; }
+  if (!SH || SH.sid !== sid) return;
+  SH.pushing = false;
+  if (d && d.ok) {
+    const acc = new Set(d.accepted || []), rej = new Set(d.rejected || []);
+    batch.forEach(e => { if ((acc.has(e.eid) || rej.has(e.eid)) && SH.queue.get(e.eid) === e) SH.queue.delete(e.eid); });
+    if (rej.size) showToast(`${rej.size} hitungan ditolak server`, 'error');
+    SH.lastOk = Date.now(); SH.fail = 0;
+    shPersistQueue();
+    if (SH.queue.size) shSchedulePush(100);
+  } else if (d && (d.code === 'SESSION_CLOSED' || d.code === 'NOT_FOUND')) {
+    SH.status = 'final';
+    showToast(d.code === 'NOT_FOUND' ? 'Sesi bersama tidak ditemukan di server' : `Sesi bersama sudah diselesaikan — ${SH.queue.size} hitungan Anda tidak terkirim`, 'error');
+  } else if (!(d && d.authExpired)) {
+    SH.fail = (SH.fail || 0) + 1;
+    shSchedulePush(Math.min(15000, 2000 * SH.fail));
+  }
+  shRenderBar();
+}
+
+// ---- tarik perubahan operator lain
+function shPollDelay() { const n = (SH.parts || []).filter(p => p.ago < 120).length; return n <= 3 ? 5000 : (n <= 5 ? 8000 : 10000); }
+function shSchedulePoll(ms) {
+  if (!SH) return;
+  clearTimeout(SH.pollT);
+  SH.pollT = setTimeout(shPoll, ms === undefined ? shPollDelay() : ms);
+}
+function shMerge(list) {
+  let ch = false;
+  list.forEach(e => {
+    if (SH.queue.has(e.eid)) return; // versi lokal menunggu kirim: menang
+    const cur = SH.entries.get(e.eid);
+    if (cur && Number(cur.qty) === Number(e.qty) && !!cur.del === !!e.del) { cur.seq = e.seq; cur.op = e.op; return; }
+    SH.entries.set(e.eid, { ...e, del: !!e.del }); ch = true;
+  });
+  return ch;
+}
+async function shPoll() {
+  if (!SH) return;
+  if (SH.polling) return;
+  if (document.hidden || navigator.onLine === false || !appState.auth.token || SH.status !== 'shared') { shSchedulePoll(); return; }
+  const sid = SH.sid;
+  SH.polling = true;
+  let d;
+  try { d = await callApi('sharedPull', { sessionId: sid, since: SH.since }, { timeout: 20000 }); } catch (e) { d = { ok: false }; }
+  if (!SH || SH.sid !== sid) return;
+  SH.polling = false;
+  if (d && d.ok) {
+    SH.lastSync = Date.now();
+    if (d.participants) SH.parts = d.participants;
+    if (d.creator) SH.creator = d.creator;
+    const changed = (d.entries && d.entries.length) ? shMerge(d.entries) : false;
+    if (typeof d.seq === 'number' && d.seq > SH.since) SH.since = d.seq;
+    if (changed) shApplyChange();
+    if (d.status === 'final' && SH.status === 'shared') { shOnClosedByOther(); return; }
+  }
+  shRenderBar();
+  shSchedulePoll();
+}
+function shApplyChange() {
+  shRebuild();
+  shUpdateStats();
+  const a = document.activeElement;
+  if (a && a.closest && a.closest('#wk-log')) { SH.dirty = true; scheduleIraRefresh(); return; } // jangan ganggu ketikan
+  renderWalkLog();
+  scheduleIraRefresh();
+}
+document.addEventListener('focusout', () => {
+  if (SH && SH.dirty) setTimeout(() => { if (SH && SH.dirty && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#wk-log'))) { SH.dirty = false; renderWalkLog(); } }, 150);
+});
+window.addEventListener('online', () => { if (SH) { shFlush(); shSchedulePoll(200); } });
+document.addEventListener('visibilitychange', () => { if (SH && !document.hidden) { shSchedulePoll(100); shFlush(); } });
+
+// ---- tulis hitungan milik SAYA
+function shSetMine(sel, batch, lok, qty, mode) {
+  const me = shMe(), eid = shEid(me, sel.code, batch, lok), cur = SH.entries.get(eid);
+  const live = cur && !cur.del;
+  const e = live ? { ...cur } : { eid, code: sel.code, name: sel.name || '', spek: sel.spek || '', unit: sel.unit || '', supplier: sel.supplier || '', batch: batch, lokasi: lok, note: '', op: me };
+  e.qty = mode === 'add' ? (live ? Number(cur.qty) || 0 : 0) + qty : qty;
+  e.del = mode === 'del';
+  e.isNew = !SH.master.some(r => wkNorm(r['Material Code']) === wkNorm(sel.code));
+  e.ts = new Date().toISOString();
+  e.seq = cur ? cur.seq : 0;
+  SH.entries.set(eid, e);
+  SH.queue.set(eid, e);
+  shPersistQueue(); shSchedulePush(); shRebuild(); shRenderBar();
+}
+
+function shWalkSave(batch, lok, qty) {
+  const sel = walkSel, me = shMe();
+  const k = shKeyOf(sel.code, batch, lok);
+  const others = [];
+  SH.entries.forEach(e => { if (!e.del && e.op !== me && shKeyOf(e.code, e.batch, e.lokasi) === k) others.push(`${e.op} ${e.qty}`); });
+  const had = SH.entries.get(shEid(me, sel.code, batch, lok));
+  const prev = had && !had.del ? Number(had.qty) || 0 : null;
+  shSetMine(sel, batch, lok, qty, 'add');
+  walkLok = lok;
+  try { localStorage.setItem('sto_walk_lok', lok); } catch (e) {}
+  const g = groupMap().get(wkNorm(sel.code) + '\u0001' + wkNorm(batch));
+  const code = sel.code;
+  walkSel = null;
+  renderWalkEntry(); renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
+  let msg = prev !== null ? `Ditambahkan: ${prev} + ${qty} = ${prev + qty}` : 'Tersimpan';
+  if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')} (dijumlahkan)`;
+  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
+  setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
+}
+
+// Edit qty di log = total di lokasi itu. Bagian saya = total - hitungan operator lain.
+function shEditQty(i, v) {
+  const r = appState.rows[i];
+  if (!r || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
+  const me = shMe(), k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
+  let others = 0; const who = [];
+  SH.entries.forEach(e => { if (!e.del && e.op !== me && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
+  let mine = Number(v) - others;
+  if (mine < 0) { mine = 0; showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini`, 'info'); }
+  shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', mine, 'set');
+  shUpdateStats();
+  const nr = appState.rows[i];
+  if (nr) refreshWalkGroupFor(nr);
+  scheduleIraRefresh();
+}
+
+function shClearRow(i) {
+  const r = appState.rows[i];
+  if (!r) return;
+  const cur = SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || ''));
+  if (!cur || cur.del) { showToast('Hitungan di lokasi ini milik operator lain — hanya dia yang bisa menghapusnya', 'info'); return; }
+  shSetMine({ code: cur.code, name: cur.name, spek: cur.spek, unit: cur.unit, supplier: cur.supplier }, cur.batch, cur.lokasi, Number(cur.qty) || 0, 'del');
+  shUpdateStats(); renderWalkLog(); scheduleIraRefresh();
+}
+
+// ---- tampilan
+function shRenderBar() {
+  const el = $id('sh-bar');
+  if (!el) return;
+  if (!SH) { el.innerHTML = ''; el.style.display = 'none'; return; }
+  el.style.display = 'block';
+  const act = (SH.parts || []).filter(p => p.ago < 120);
+  const q = SH.queue.size;
+  const st = SH.status === 'final' ? '🔒 Sesi sudah diselesaikan'
+    : (navigator.onLine === false ? `⚠ Offline — ${q || 'hitungan'} dikirim saat sinyal kembali`
+    : (q ? `⏳ ${q} hitungan menunggu kirim` : (SH.lastSync ? `✓ Tersinkron ${new Date(SH.lastSync).toLocaleTimeString('id-ID')}` : 'Menghubungkan…')));
+  const chips = (SH.parts || []).map(p => `<span class="sh-chip${p.ago < 120 ? ' on' : ''}">${escapeHtml(p.u)}${p.u === SH.creator ? ' ★' : ''}</span>`).join('');
+  el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}`;
+}
+
+function shRenderBanner(list) {
+  const el = $id('sampling-shared-banner');
+  if (!el) return;
+  if (!list || !list.length) { el.innerHTML = ''; return; }
+  el.innerHTML = list.map(s => `
+    <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
+      <div style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px">
+        <div style="min-width:0">
+          <div style="font-weight:800;color:var(--tx)">👥 Sesi bersama sedang berjalan</div>
+          <div style="font-size:12px;color:var(--tx2);margin-top:2px">Dibuat oleh ${escapeHtml(s.creator || '-')} · ${s.active || 0} HP aktif</div>
+        </div>
+        <button class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" onclick="sharedStartOrJoin('${escapeHtml(s.sessionId)}')">Gabung</button>
+      </div>
+    </div>`).join('');
+}
+
+// ---- mulai / gabung
+function shStop() {
+  if (SH) { clearTimeout(SH.pollT); clearTimeout(SH.pushT); }
+  SH = null;
+  if (appState.shared) {
+    appState.shared = false;
+    try { walkMode = localStorage.getItem('sto_walk_mode') === '1'; } catch (e) {}
+  }
+  const b = $id('sh-bar'); if (b) { b.innerHTML = ''; b.style.display = 'none'; }
+}
+
+async function sharedStartOrJoin(knownSid) {
+  const btn = (typeof event !== 'undefined' && event && event.target && event.target.closest) ? event.target.closest('button') : null;
+  if (!appState.currentAccount) { showToast('Pilih gudang terlebih dahulu', 'error'); showPage('page-accounts'); return; }
+  if (!appState.config.cloudSyncUrl) { showToast('Atur Cloud Sync URL di Pengaturan', 'error'); showPage('page-settings'); return; }
+  const orig = btn ? btn.innerHTML : '';
+  const busy = (t) => { if (btn) { btn.disabled = !!t; btn.innerHTML = t ? `${SVG.loader}<span>${t}</span>` : orig; } };
+  busy('Menghubungkan...');
+  try {
+    const sheetName = appState.currentAccount.sheetName;
+    let sid = knownSid, creator = '';
+    if (!sid) {
+      const d = await callApi('sharedStart', { sheetName });
+      if (d.authExpired) return;
+      if (!d.ok) throw new Error(d.error || 'Gagal memulai sesi bersama');
+      sid = d.sessionId; creator = d.creator || '';
+      if (d.existing) showToast('Sudah ada sesi bersama di gudang ini — Anda bergabung', 'info');
+    }
+    busy('Memuat data master...');
+    const m = await callApi('getMaster', { sheetName }, { timeout: 45000 });
+    if (m.authExpired) return;
+    if (!m.ok) throw new Error(m.error || 'Gagal memuat master data');
+    const items = m.rows || [];
+    if (!items.length) throw new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.');
+    shStop();
+    SH = { sid, creator, master: items.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory']) || 0, stokFisik: '' })),
+      entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
+    shLoadQueue();
+    appState.shared = true;
+    appState.sessionId = sid;
+    walkReset();
+    walkMode = true;
+    busy('Memuat hitungan tim...');
+    const d2 = await callApi('sharedPull', { sessionId: sid, since: 0 }, { timeout: 30000 });
+    if (d2.authExpired) { shStop(); appState.sessionId = null; return; }
+    if (!d2.ok) throw new Error(d2.error || 'Gagal memuat hitungan sesi');
+    if (d2.status === 'final') throw new Error('Sesi bersama ini sudah diselesaikan');
+    SH.parts = d2.participants || [];
+    SH.creator = d2.creator || SH.creator;
+    if (d2.entries && d2.entries.length) shMerge(d2.entries);
+    SH.since = d2.seq || 0;
+    SH.lastSync = Date.now();
+    shRebuild();
+    $id('sampling-start-card').style.display = 'none';
+    ['sampling-resume-banner', 'sampling-local-banner', 'sampling-others-active', 'sampling-shared-banner'].forEach(id => { const el = $id(id); if (el) el.innerHTML = ''; });
+    $id('sampling-result-wrap').style.display = 'none';
+    $id('sampling-active-wrap').style.display = 'block';
+    stopSamplingVisibilityRefresh();
+    renderSamplingList();
+    shRenderBar();
+    shSchedulePoll();
+    shSchedulePush(300);
+    showToast(`Sesi bersama: ${appState.rows.length} item · ${Math.max(1, (SH.parts || []).length)} operator`, 'success');
+  } catch (e) {
+    shStop();
+    appState.sessionId = null; appState.rows = [];
+    showToast(e.message || 'Gagal bergabung', 'error');
+  } finally {
+    busy('');
+  }
+}
+
+// ---- selesai
+function shEnrichRows() {
+  const gm = groupMap(appState.rows);
+  return (appState.rows || []).map(r => {
+    const g = gm.get(gkey(r));
+    const wg = !!(g && g.walk);
+    const own = hasStokValue(r.stokFisik);
+    if (!own && !(wg && g.counted)) return { ...r, selisih: '', variancePercent: '', status: 'pending', needRecount: false };
+    const c = wg ? classifyVariance(g.fisik, g.sistem) : classifyVariance(Number(r.stokFisik), Number(r.stokSistem));
+    const selisih = wg ? (own ? Number(r.stokFisik) : 0) - (Number(r.stokSistem) || 0) : c.selisih;
+    return { ...r, selisih, variancePercent: c.variancePercent, status: c.status, needRecount: c.needRecount };
+  });
+}
+
+async function sharedFinish(btn) {
+  if (!SH) return;
+  const me = shMe(), isAdmin = appState.auth.role === 'admin';
+  if (SH.creator && SH.creator !== me && !isAdmin) {
+    showToast(`Hanya pembuat sesi (${SH.creator}) atau admin yang bisa menyelesaikan sesi bersama`, 'error');
+    return;
+  }
+  const label = btn ? btn.innerHTML : '';
+  const setBtn = (t) => { if (btn) { btn.disabled = !!t; btn.innerHTML = t ? `${SVG.loader}<span>${t}</span>` : label; } };
+  setBtn('Menyinkronkan...');
+  try {
+    for (let n = 0; n < 5 && SH.queue.size; n++) { await shFlush(); if (SH.queue.size) await new Promise(r => setTimeout(r, 1500)); }
+    if (SH.queue.size) { showToast('Masih ada hitungan Anda yang belum terkirim. Cek sinyal lalu coba lagi.', 'error'); return; }
+    SH.polling = false; await shPoll();
+    if (!SH) return;
+    const sm = sessionSummary(appState.rows);
+    const act = (SH.parts || []).filter(p => p.ago < 120 && p.u !== me).map(p => p.u);
+    const warnLine = (n, txt) => n > 0 ? `<div style="color:#B45309;font-weight:700">${n} ${txt}</div>` : '';
+    const html = `
+      <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
+        <div class="smp-stat"><div class="smp-stat-label">Total Item</div><div class="smp-stat-value">${sm.total}</div></div>
+        <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}</div></div>
+      </div>
+      ${act.length ? `<div style="color:#B45309;font-weight:700;margin-bottom:6px">${escapeHtml(act.join(', '))} masih aktif. Hitungan mereka yang belum terkirim tidak ikut.</div>` : ''}
+      ${warnLine(sm.pending, 'item belum dihitung (tercatat "belum dihitung" di laporan)')}
+      ${warnLine(sm.needRecount, 'item perlu hitung ulang')}
+      <div style="margin-top:6px">IRA sementara: <b>${iraLabel(sm.ira, sm.counted)}</b></div>
+      <div style="margin-top:8px;color:var(--tx3);font-size:12px">Menutup sesi untuk SEMUA HP. Hasil gabungan semua operator masuk satu laporan.</div>`;
+    const choice = await confirmDialog({ title: 'Selesaikan STO bersama?', html, okText: 'Ya, Selesai', cancelText: 'Kembali Hitung',
+      extraText: sm.pending > 0 ? `Lihat ${sm.pending} yang belum dihitung` : '' });
+    if (choice === 'extra') { walkShowPending = true; renderWalkLog(); return; }
+    if (choice !== 'ok') return;
+    setBtn('Menyimpan...');
+    const dataJson = JSON.stringify(shEnrichRows());
+    const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson }, { timeout: 30000 });
+    if (d && d.ok) {
+      localStorage.setItem('sto_final_sid', SH.sid);
+      shStop();
+      renderSamplingResult();
+    } else if (d && d.code === 'TOO_LARGE') {
+      showToast('⚠️ Hasil terlalu besar untuk disimpan ke server. Hubungi admin.', 'error');
+    } else if (d && d.code === 'FORBIDDEN') {
+      showToast(d.error, 'error');
+    } else if (!(d && d.authExpired)) {
+      showToast('Belum tersimpan ke server (offline?). Hitungan aman, coba "Selesai STO" lagi.', 'error');
+    }
+  } finally {
+    setBtn('');
+  }
+}
+
+function shOnClosedByOther() {
+  const pend = SH.queue.size, who = SH.creator || 'pembuat sesi', sid = SH.sid;
+  localStorage.setItem('sto_final_sid', sid);
+  shStop();
+  showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success');
+  renderSamplingResult();
+}
 
 // ====== INDIKATOR KONEKSI PROAKTIF ======
 // Beda dari status simpan (yang cuma muncul REAKTIF setelah gagal fetch), ini
@@ -3814,6 +4220,7 @@ function sessionSummary(rows) {
 
 async function finishSampling() {
   const btn = event?.target?.closest('button'); // ambil SEBELUM await: event hilang sesudahnya
+  if (appState.shared) return sharedFinish(btn);
   if (!appState.sessionId || !(appState.rows || []).length) return;
   const sm = sessionSummary(appState.rows);
   const warnLine = (n, txt) => n > 0 ? `<div style="color:#B45309;font-weight:700">${n} ${txt}</div>` : '';
