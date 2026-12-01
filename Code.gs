@@ -27,6 +27,11 @@
  *        seq klien (snapshot atomik); cache seq hanya ditulis push (tidak mundur) dan dihapus bila push gagal;
  *        push membaca eid/sessionId/operator sekali (bukan per catatan). Header file: v3.4.
  *
+ *  v3.7  riwayat: tanggal sesi dinormalisasi (toIsoSafe) supaya tidak "Invalid Date"; trend tidak lagi memotong String(Date).
+ *  v3.6  (G1) aksi sharedAbort: pembuat/admin menutup sesi bersama yang terlupa (status 'aborted', hitungan tidak dipakai).
+ *  v3.5  (U10) sharedPull dan sharedFinish(already) mengembalikan finishedAt/savedAt dari server, supaya layar hasil
+ *        menampilkan jam yang sama di semua HP.
+ *
  *  SETUP AWAL LOGIN (WAJIB, SEKALI SAJA):
  *  1. Di fungsi ADMIN_createFirstAdmin(), ganti PASSWORD dengan password kuat milik Anda.
  *  2. Pilih fungsi itu di dropdown atas -> Run (sekali saja).
@@ -793,7 +798,7 @@ function handleLoadSession(body) {
         docConfig: docConfig,
         rows: rows,
         cloudSynced: data[i][idxCloudSynced] === 'yes',
-        updatedAt: data[i][idxUpdatedAt]
+        updatedAt: toIsoSafe(data[i][idxUpdatedAt])
       };
     }
   }
@@ -859,6 +864,14 @@ function computeSessionStats(rows, tolerancePercent) {
   return stats;
 }
 
+// v3.7: normalisasi tanggal dari sheet (Date / teks / kosong) ke ISO; '' bila tidak valid -> klien tidak lagi menampilkan "Invalid Date".
+function toIsoSafe(v) {
+  try {
+    if (v === '' || v === null || v === undefined) return '';
+    const d = (v instanceof Date) ? v : new Date(v);
+    return isNaN(d.getTime()) ? '' : d.toISOString();
+  } catch (e) { return ''; }
+}
 function handleListGroupSessions(body) {
   const groupId = body.groupId;
   if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
@@ -869,7 +882,8 @@ function handleListGroupSessions(body) {
   const data = sh.getDataRange().getValues();
   const headers = data[0];
   const idx = {};
-  headers.forEach((h, i) => { idx[h] = i; });
+  headers.forEach((h, i) => { idx[String(h).trim()] = i; });
+  const uCol = idx.updatedAt !== undefined ? idx.updatedAt : SESSION_HEADERS.indexOf('updatedAt'); // header sheet lama/berubah -> pakai posisi kolom
 
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
@@ -883,13 +897,13 @@ function handleListGroupSessions(body) {
       status: row[idx.status],
       operator: row[idx.operator],
       area: row[idx.area],
-      updatedAt: row[idx.updatedAt],
+      updatedAt: toIsoSafe(row[uCol]),
       cloudSynced: row[idx.cloudSynced] === 'yes',
       stats: computeSessionStats(rows, body.tolerancePercent)
     });
   }
 
-  sessions.sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  sessions.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
   return { ok: true, sessions: sessions };
 }
 
@@ -912,7 +926,7 @@ function handleGetTrend(body) {
     let rows = [];
     try { rows = JSON.parse(row[idx.dataJson] || '[]'); } catch (e) {}
     const stats = computeSessionStats(rows);
-    const date = String(row[idx.updatedAt]).slice(0, 10);
+    const date = toIsoSafe(row[idx.updatedAt]).slice(0, 10) || 'tanpa-tanggal';
     if (!byDate[date]) byDate[date] = { date: date, match: 0, over: 0, short: 0 };
     byDate[date].match += stats.match;
     byDate[date].over += stats.over;
@@ -965,6 +979,7 @@ function handleSharedAction(action, body, auth) {
     case 'sharedPull': return handleSharedPull(body, auth);
     case 'sharedPush': return handleSharedPush(body, auth);
     case 'sharedFinish': return handleSharedFinish(body, auth);
+    case 'sharedAbort': return handleSharedAbort(body, auth);
   }
   return null;
 }
@@ -1001,6 +1016,7 @@ function shMeta(sessionId) {
       const row = i + 2;
       const meta = { row: row, sheetName: sh.getRange(row, 2).getValue(), status: sh.getRange(row, 3).getValue(), creator: sh.getRange(row, 6).getValue() };
       if (meta.status !== 'shared' && meta.status !== 'final') return null; // bukan sesi bersama
+      if (meta.status === 'final') { try { meta.finishedAt = new Date(sh.getRange(row, 11).getValue()).toISOString(); } catch (e) {} } // v3.5: jam selesai dari server
       cache.put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
       return meta;
     }
@@ -1054,6 +1070,22 @@ function handleSharedStart(body, auth) {
   return { ok: true, sessionId: sessionId, creator: auth.username, existing: false };
 }
 
+// v3.6 (G1): pembuat/admin menutup sesi terlupa tanpa hasil. Status jadi 'aborted' -> tidak lagi tampil di banner,
+// Mulai membuat sesi baru, dan HP yang masih bergabung menerima NOT_FOUND lalu keluar.
+function handleSharedAbort(body, auth) {
+  const sessionId = String(body.sessionId || '');
+  const meta = shMeta(sessionId);
+  if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
+  if (meta.creator !== auth.username && auth.role !== 'admin') {
+    return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menutup sesi bersama.' };
+  }
+  if (meta.status !== 'shared') return { ok: false, code: 'BAD_STATE', error: 'Sesi ini sudah diselesaikan.' };
+  const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
+  sh.getRange(meta.row, 3).setValue('aborted');
+  sh.getRange(meta.row, 11).setValue(new Date().toISOString());
+  CacheService.getScriptCache().remove('shmeta_' + sessionId);
+  return { ok: true };
+}
 function handleSharedList(body) {
   const sheetName = safeSheetName(body.sheetName);
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
@@ -1066,7 +1098,7 @@ function handleSharedList(body) {
   for (let i = 0; i < n; i++) {
     if (a[i][1] === sheetName && a[i][2] === 'shared') {
       const pres = shPresence(a[i][0], null).filter(function (p) { return p.ago < 90; });
-      out.push({ sessionId: a[i][0], creator: op[i][0], startedAt: up[i][0], active: pres.length });
+      out.push({ sessionId: a[i][0], creator: op[i][0], startedAt: toIsoSafe(up[i][0]), active: pres.length });
     }
   }
   return { ok: true, sessions: out };
@@ -1082,7 +1114,7 @@ function handleSharedPull(body, auth) {
   const cache = CacheService.getScriptCache();
   const cs = cache.get('shseq_' + sessionId);
   if (cs !== null && Number(cs) <= since) {
-    return { ok: true, changed: false, seq: since, status: meta.status, creator: meta.creator, participants: participants };
+    return { ok: true, changed: false, seq: since, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt };
   }
   const entries = [];
   let maxSeq = since;
@@ -1101,7 +1133,7 @@ function handleSharedPull(body, auth) {
     }
   }
   // v3.4: cache seq HANYA ditulis oleh push (di bawah kunci). Pull tanpa kunci yang menulis di sini bisa menimpa seq baru dengan yang lama.
-  return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants };
+  return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt };
 }
 
 // Tambah/ubah catatan MILIK SENDIRI (admin boleh mengubah semua).
@@ -1173,7 +1205,7 @@ function handleSharedFinish(body, auth) {
   if (meta.creator !== auth.username && auth.role !== 'admin') {
     return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menyelesaikan sesi bersama.' };
   }
-  if (meta.status === 'final') return { ok: true, already: true };
+  if (meta.status === 'final') return { ok: true, already: true, savedAt: meta.finishedAt };
   // v3.4: snapshot harus mencakup SEMUA catatan yang sudah ada di server. Finish & push sama-sama di bawah kunci doPost,
   // jadi cek ini atomik: bila ada catatan lebih baru dari yang dilihat pembuat, tolak (STALE) -> klien tarik ulang lalu coba lagi.
   if (body.seq !== undefined && body.seq !== null) {
@@ -1190,6 +1222,7 @@ function handleSharedFinish(body, auth) {
   if (dataJson !== null) sh.getRange(meta.row, 5).setValue(dataJson);
   sh.getRange(meta.row, 11).setValue(now);
   meta.status = 'final';
+  meta.finishedAt = now;
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
   return { ok: true, savedAt: now };
 }

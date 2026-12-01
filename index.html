@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
-<title>RDI-STO v4.48 — Warehouse Stock Taking</title>
+<title>RDI-STO v4.50 — Warehouse Stock Taking</title>
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -1218,7 +1218,7 @@ main{padding-bottom:118px}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.48';
+const APP_VERSION = '4.50';
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -1778,7 +1778,7 @@ function refreshSamplingVisibility() {
           <div style="padding:14px 16px">
             <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Ada sesi STO Anda belum selesai</div>
             <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">
-              Progress: ${myDraft.stats.match + myDraft.stats.over + myDraft.stats.short}/${myDraft.stats.total} item · Terakhir: ${new Date(myDraft.updatedAt).toLocaleString('id-ID')}
+              Progress: ${myDraft.stats.match + myDraft.stats.over + myDraft.stats.short}/${myDraft.stats.total} item · Terakhir: ${fmtTs(myDraft.updatedAt)}
             </div>
             <div style="display:flex;gap:8px;align-items:stretch">
               <button class="btn btn-primary" style="flex:1;width:auto" onclick="resumeSampling('${myDraft.sessionId}')">Lanjutkan Sesi Ini</button>
@@ -1804,7 +1804,7 @@ function refreshSamplingVisibility() {
           ${others.map(s => {
             const done = s.stats.match + s.stats.over + s.stats.short;
             const pct = s.stats.total ? Math.round((done / s.stats.total) * 100) : 0;
-            const mins = Math.max(0, Math.round((Date.now() - new Date(s.updatedAt).getTime()) / 60000));
+            const mins = Math.max(0, Math.round((Date.now() - new Date(s.updatedAt).getTime()) / 60000) || 0);
             const agoTx = mins < 1 ? 'baru saja' : (mins < 60 ? `${mins} menit lalu` : `${Math.round(mins / 60)} jam lalu`);
             return `<div style="padding:8px 0;border-top:1px solid var(--divider);display:flex;align-items:center;justify-content:space-between;gap:8px">
               <div style="min-width:0">
@@ -1954,7 +1954,7 @@ function renderHistoryList() {
   const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
   const filtered = historySessions.filter(s => {
     if (!q) return true;
-    const hay = `${new Date(s.updatedAt).toLocaleString('id-ID')} ${s.operator || ''} ${s.status}`.toLowerCase();
+    const hay = `${fmtTs(s.updatedAt)} ${s.operator || ''} ${s.status}`.toLowerCase();
     return hay.includes(q);
   });
   if (!filtered.length) {
@@ -1965,7 +1965,7 @@ function renderHistoryList() {
     <div class="list-card" style="margin-bottom:10px">
       <div style="padding:12px 16px">
         <div style="display:flex;justify-content:space-between;gap:8px">
-          <div style="font-weight:700;font-size:13px;color:var(--tx)">${new Date(s.updatedAt).toLocaleString('id-ID')}</div>
+          <div style="font-weight:700;font-size:13px;color:var(--tx)">${fmtTs(s.updatedAt)}</div>
           <span style="font-size:11px;font-weight:700;color:${s.status === 'draft' ? '#B45309' : 'var(--green)'}">${s.status === 'draft' ? 'Belum Selesai' : 'Selesai'}</span>
         </div>
         <div style="font-size:11px;color:var(--tx3);margin-top:2px">Operator: ${escapeHtml(s.operator || '-')} · IRA: ${s.stats.ira}% · Perlu Ulang: ${s.stats.needRecount}</div>
@@ -1997,7 +1997,7 @@ function closeSessionDetail() { document.getElementById('modal-session-detail').
 async function openSessionDetail(sessionId) {
   const meta = historySessions.find(x => x.sessionId === sessionId) || {};
   const body = document.getElementById('sd-body');
-  document.getElementById('sd-title').textContent = meta.updatedAt ? new Date(meta.updatedAt).toLocaleString('id-ID') : 'Rincian Sesi';
+  document.getElementById('sd-title').textContent = meta.updatedAt ? fmtTs(meta.updatedAt) : 'Rincian Sesi';
   body.innerHTML = `<div style="text-align:center;padding:20px;color:var(--tx3)">${SVG.loader} Memuat sesi...</div>`;
   document.getElementById('modal-session-detail').classList.add('open');
   const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
@@ -2106,7 +2106,7 @@ async function showLocalResumeBanner() {
         <div style="padding:14px 16px">
           <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Sesi di HP ini belum selesai</div>
           <div style="font-size:12px;color:var(--tx3);margin-bottom:${cand.synced ? '10' : '4'}px">
-            Progress: ${filled}/${rows.length} item · Terakhir: ${new Date(cand.updatedAt || Date.now()).toLocaleString('id-ID')}
+            Progress: ${filled}/${rows.length} item · Terakhir: ${fmtTs(cand.updatedAt || Date.now())}
           </div>
           ${cand.synced ? '' : `<div style="font-size:11.5px;font-weight:700;color:#B45309;margin-bottom:10px">Belum tersinkron ke server</div>`}
           <button class="btn btn-primary" onclick="resumeSampling('${escapeHtml(cand.sessionId)}')">Lanjutkan Sesi Ini</button>
@@ -3543,12 +3543,18 @@ function shUpdateStats() {
 }
 
 // ---- antrian kirim (offline-safe)
-function shQKey() { return 'sto_shq_' + SH.sid; }
+function shQKey() { return 'sto_shq_' + SH.sid + '_' + shMe(); } // v4.48 (G2): antrian per akun
 function shPersistQueue() {
   try { const a = [...SH.queue.values()]; if (a.length) localStorage.setItem(shQKey(), JSON.stringify(a)); else localStorage.removeItem(shQKey()); } catch (e) {}
 }
 function shLoadQueue() {
   try { JSON.parse(localStorage.getItem(shQKey()) || '[]').forEach(e => { SH.queue.set(e.eid, e); SH.entries.set(e.eid, e); }); } catch (e) {}
+  // migrasi kunci lama (tanpa akun): ambil hanya entri milik akun ini, lalu hapus kunci lama
+  try {
+    const old = 'sto_shq_' + SH.sid;
+    JSON.parse(localStorage.getItem(old) || '[]').forEach(e => { if (e.op === shMe() && !SH.queue.has(e.eid)) { SH.queue.set(e.eid, e); SH.entries.set(e.eid, e); } });
+    localStorage.removeItem(old);
+  } catch (e) {}
 }
 function shSchedulePush(ms) {
   if (!SH) return;
@@ -3626,7 +3632,7 @@ async function shPoll() {
     if (typeof d.seq === 'number' && d.seq > SH.since) SH.since = d.seq;
     if (changed) shApplyChange();
     if (d.status === 'final' && SH.status === 'shared') { shOnClosedByOther(); return; }
-  }
+  } else if (d && d.code === 'NOT_FOUND') { shOnAborted(); return; }
   shRenderBar();
   shSchedulePoll();
 }
@@ -3793,7 +3799,7 @@ function shRenderBar() {
 // v4.48 (U11): beri tahu bila ada hitungan lokal yang belum terkirim untuk sesi ini
 function shBannerPendingNote(sid) {
   let n = 0;
-  try { n = JSON.parse(localStorage.getItem('sto_shq_' + sid) || '[]').length; } catch (e) {}
+  try { n = JSON.parse(localStorage.getItem('sto_shq_' + sid + '_' + shMe()) || '[]').length; } catch (e) {}
   return n ? `<div style="padding:0 16px 12px;font-size:12px;color:#B45309;font-weight:700">⏳ Anda sudah pernah bergabung — ${n} hitungan di HP ini belum terkirim dan akan dikirim setelah Anda Gabung (pastikan ada sinyal).</div>` : '';
 }
 function shRenderBanner(list) {
@@ -3805,11 +3811,12 @@ function shRenderBanner(list) {
       <div style="padding:14px 16px;display:flex;align-items:center;justify-content:space-between;gap:10px">
         <div style="min-width:0">
           <div style="font-weight:800;color:var(--tx)">👥 Sesi bersama sedang berjalan</div>
-          <div style="font-size:12px;color:var(--tx2);margin-top:2px">Dibuat oleh ${escapeHtml(s.creator || '-')} · ${s.active || 0} HP aktif</div>
+          <div style="font-size:12px;color:var(--tx2);margin-top:2px">Dibuat oleh ${escapeHtml(s.creator || '-')} · ${s.active || 0} HP aktif · <span style="${shIsStale(s.startedAt) ? 'color:#B45309;font-weight:700' : ''}">dimulai ${shAgo(s.startedAt)}${shIsStale(s.startedAt) ? ' ⚠' : ''}</span></div>
         </div>
         <button class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" onclick="sharedStartOrJoin('${escapeHtml(s.sessionId)}')">Gabung</button>
       </div>
       ${shBannerPendingNote(s.sessionId)}
+      ${(s.creator === shMe() || appState.auth.role === 'admin') ? `<div style="padding:0 16px 12px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px" onclick="shAbortSession('${escapeHtml(s.sessionId)}')">Tutup sesi (tanpa hasil)</button></div>` : ''}
     </div>`).join('');
 }
 
@@ -3825,6 +3832,34 @@ function shStop() {
   shUpdateFinishBtn();
 }
 
+// v4.48: umur sesi untuk banner/dialog (G1/G3)
+// v4.50: format tanggal aman — tidak pernah menampilkan "Invalid Date"
+function fmtTs(v) { const d = new Date(v); return (v === '' || v == null || isNaN(d.getTime())) ? 'Tanggal tidak tersedia' : d.toLocaleString('id-ID'); }
+function shAgo(ts) {
+  const m = Math.round((Date.now() - new Date(ts).getTime()) / 60000);
+  if (isNaN(m)) return '-';
+  if (m < 1) return 'baru saja';
+  if (m < 60) return m + ' menit lalu';
+  if (m < 1440) return Math.round(m / 60) + ' jam lalu';
+  return Math.round(m / 1440) + ' hari lalu';
+}
+function shIsStale(ts) { const t = new Date(ts).getTime(); return !isNaN(t) && Date.now() - t > 12 * 3600 * 1000; }
+async function shAbortSession(sid) {
+  const ok = await confirmDialog({ title: 'Tutup sesi bersama?', html: 'Sesi ditutup <b>tanpa hasil</b>: hitungan semua operator di sesi ini <b>tidak dipakai</b>, dan HP yang masih bergabung akan keluar. Gunakan hanya untuk sesi yang terlupa atau salah.', okText: 'Tutup sesi', cancelText: 'Batal' });
+  if (ok !== 'ok') return;
+  try {
+    const d = await callApi('sharedAbort', { sessionId: sid });
+    if (d.authExpired) return;
+    if (!d.ok) { showToast(d.error || 'Gagal menutup sesi', 'error'); return; }
+    showToast('Sesi bersama ditutup', 'success');
+  } catch (e) { showToast('Gagal menutup sesi. Cek sinyal.', 'error'); return; }
+  refreshSamplingVisibility();
+}
+function shOnAborted() {
+  shStop(); resetSamplingState();
+  showToast('Sesi bersama ditutup oleh pembuat/admin — hitungan sesi ini tidak dipakai', 'error');
+  enterSamplingPage();
+}
 async function sharedStartOrJoin(knownSid) {
   const btn = (typeof event !== 'undefined' && event && event.target && event.target.closest) ? event.target.closest('button') : null;
   if (!appState.currentAccount) { showToast('Pilih gudang terlebih dahulu', 'error'); showPage('page-accounts'); return; }
@@ -3836,11 +3871,23 @@ async function sharedStartOrJoin(knownSid) {
     const sheetName = appState.currentAccount.sheetName;
     let sid = knownSid, creator = '';
     if (!sid) {
-      const d = await callApi('sharedStart', { sheetName });
-      if (d.authExpired) return;
-      if (!d.ok) throw new Error(d.error || 'Gagal memulai sesi bersama');
-      sid = d.sessionId; creator = d.creator || '';
-      if (d.existing) showToast('Sudah ada sesi bersama di gudang ini — Anda bergabung', 'info');
+      // v4.48 (G3): bila sudah ada sesi di gudang ini, konfirmasi dulu (jangan gabung diam-diam)
+      const l = await callApi('sharedList', { sheetName });
+      if (l && l.authExpired) return;
+      const ex = (l && l.ok && l.sessions && l.sessions[0]) || null;
+      if (ex) {
+        busy('');
+        const okJ = await confirmDialog({ title: 'Sudah ada sesi bersama', html: `Sesi dibuat oleh <b>${escapeHtml(ex.creator || '-')}</b>, ${ex.active || 0} HP aktif, dimulai <b>${shAgo(ex.startedAt)}</b>.${shIsStale(ex.startedAt) ? '<div style="color:#B45309;font-weight:700;margin-top:6px">Sesi ini sudah lama berjalan — pastikan memang masih dipakai.</div>' : ''}<div style="margin-top:6px">Hitungan Anda akan digabung ke sesi itu.</div>`, okText: 'Gabung', cancelText: 'Batal' });
+        if (okJ !== 'ok') return;
+        busy('Menghubungkan...');
+        sid = ex.sessionId; creator = ex.creator || '';
+      } else {
+        const d = await callApi('sharedStart', { sheetName });
+        if (d.authExpired) return;
+        if (!d.ok) throw new Error(d.error || 'Gagal memulai sesi bersama');
+        sid = d.sessionId; creator = d.creator || '';
+        if (d.existing) showToast('Sudah ada sesi bersama di gudang ini — Anda bergabung', 'info');
+      }
     }
     busy('Memuat data master...');
     const m = await callApi('getMaster', { sheetName }, { timeout: 45000 });
@@ -3915,6 +3962,18 @@ async function sharedFinish(btn) {
     if (SH.queue.size) { showToast('Masih ada hitungan Anda yang belum terkirim. Cek sinyal lalu coba lagi.', 'error'); return; }
     SH.polling = false; await shPoll();
     if (!SH) return;
+    try { // v4.48 (G5): hasil memakai master terbaru, bukan snapshot saat Gabung
+      const mm = await callApi('getMaster', { sheetName: appState.currentAccount.sheetName }, { timeout: 30000 });
+      if (mm && mm.ok && (mm.rows || []).length) {
+        const sig = (a, k) => a.length + ':' + a.reduce((t, x) => t + (Number(k(x)) || 0), 0);
+        const changed = sig(mm.rows, x => x['Stok Inventory']) !== sig(SH.master, x => x.stokSistem);
+        if (changed) {
+          SH.master = mm.rows.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory']) || 0, stokFisik: '' }));
+          shRebuild();
+          showToast('Master stok diperbarui sejak Anda bergabung — hasil memakai master terbaru', 'info');
+        }
+      }
+    } catch (e) {}
     const sm = sessionSummary(appState.rows);
     const act = (SH.parts || []).filter(p => p.ago < 120 && p.u !== me).map(p => p.u);
     const warnLine = (n, txt) => n > 0 ? `<div style="color:#B45309;font-weight:700">${n} ${txt}</div>` : '';
