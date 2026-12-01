@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  RDI-STO — Backend Google Apps Script v3.3 (file utuh: Code.gs)
+ *  RDI-STO — Backend Google Apps Script v3.4 (file utuh: Code.gs)
  *  ============================================================
  *  Riwayat:
  *  v2.1  Klasifikasi selisih standar cycle counting (match/minor/major/unrecorded/criticalShort),
@@ -23,6 +23,9 @@
  *        sharedFinish diteruskan ke handleSharedAction().
  *        - adminDeleteSession membuang cache meta Sesi Bersama sesi di bawah baris yang dihapus
  *          (nomor baris bergeser), supaya "Selesai" tidak menulis ke baris yang salah.
+ *  v3.4  AUDIT GABUNG (Sesi Bersama): sharedFinish menolak {code:'STALE'} bila ada catatan lebih baru dari
+ *        seq klien (snapshot atomik); cache seq hanya ditulis push (tidak mundur) dan dihapus bila push gagal;
+ *        push membaca eid/sessionId/operator sekali (bukan per catatan). Header file: v3.4.
  *
  *  SETUP AWAL LOGIN (WAJIB, SEKALI SAJA):
  *  1. Di fungsi ADMIN_createFirstAdmin(), ganti PASSWORD dengan password kuat milik Anda.
@@ -973,6 +976,18 @@ function shNextSeq(n) { // hanya dipanggil saat memegang kunci
   return base;
 }
 
+// v3.4: seq tertinggi sesi ini di _Counts (dipakai sharedFinish; dipanggil saat memegang kunci doPost)
+function shSessionMaxSeq(sessionId) {
+  const sh = getSS().getSheetByName(COUNTS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const n = sh.getLastRow() - 1;
+  const sid = sh.getRange(2, 2, n, 1).getValues();
+  const sq = sh.getRange(2, 3, n, 1).getValues();
+  let m = 0;
+  for (let i = 0; i < n; i++) if (sid[i][0] === sessionId) { const v = Number(sq[i][0]) || 0; if (v > m) m = v; }
+  return m;
+}
+
 function shMeta(sessionId) {
   const cache = CacheService.getScriptCache();
   const hit = cache.get('shmeta_' + sessionId);
@@ -1085,7 +1100,7 @@ function handleSharedPull(body, auth) {
         qty: Number(v[10]) || 0, note: v[11], isNew: v[12] === 'yes', del: v[13] === 'yes', op: v[14], ts: v[15] });
     }
   }
-  if (cs === null) cache.put('shseq_' + sessionId, String(maxSeq), SH_CACHE_TTL);
+  // v3.4: cache seq HANYA ditulis oleh push (di bawah kunci). Pull tanpa kunci yang menulis di sini bisa menimpa seq baru dengan yang lama.
   return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants };
 }
 
@@ -1097,44 +1112,55 @@ function handleSharedPush(body, auth) {
   if (meta.status !== 'shared') return { ok: false, code: 'SESSION_CLOSED', error: 'Sesi bersama sudah diselesaikan' };
   const list = (body.entries || []).slice(0, SH_MAX_PUSH);
   const cache = CacheService.getScriptCache();
-  if (!list.length) return { ok: true, seq: Number(cache.get('shseq_' + sessionId) || 0), accepted: [], rejected: [] };
+  const seqKey = 'shseq_' + sessionId;
+  if (!list.length) return { ok: true, seq: Number(cache.get(seqKey) || 0), accepted: [], rejected: [] };
 
   const sh = getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
   const last = sh.getLastRow();
   const idMap = {};
-  if (last > 1) {
-    const ids = sh.getRange(2, 1, last - 1, 1).getValues();
-    for (let i = 0; i < ids.length; i++) idMap[ids[i][0]] = i + 2;
+  if (last > 1) { // v3.4: baca eid, sessionId, operator sekali (bukan 1 baca per catatan)
+    const n = last - 1;
+    const ids = sh.getRange(2, 1, n, 1).getValues();
+    const sids = sh.getRange(2, 2, n, 1).getValues();
+    const owners = sh.getRange(2, 15, n, 1).getValues();
+    for (let i = 0; i < n; i++) idMap[ids[i][0]] = { row: i + 2, sid: sids[i][0], owner: owners[i][0] };
   }
-  const accepted = [], rejected = [], appends = [], updates = [];
+  const accepted = [], rejected = [], appends = [], updates = [], seen = {};
   list.forEach(function (e) {
     const eid = String(e.eid || '');
     const qty = Number(e.qty);
     if (!/^[A-Za-z0-9_-]{8,64}$/.test(eid) || !String(e.code || '').trim() || !isFinite(qty) || qty < 0) { rejected.push(eid); return; }
-    const rowNum = idMap[eid];
-    if (rowNum) {
-      const cur = sh.getRange(rowNum, 1, 1, 16).getValues()[0];
-      if (cur[1] !== sessionId || (cur[14] !== auth.username && auth.role !== 'admin')) { rejected.push(eid); return; }
-      updates.push({ rowNum: rowNum, e: e, eid: eid, owner: cur[14] });
+    if (seen[eid]) { accepted.push(eid); return; }
+    seen[eid] = true;
+    const hit = idMap[eid];
+    if (hit) {
+      if (hit.sid !== sessionId || (hit.owner !== auth.username && auth.role !== 'admin')) { rejected.push(eid); return; }
+      updates.push({ rowNum: hit.row, e: e, eid: eid, owner: hit.owner });
     } else {
       appends.push({ e: e, eid: eid });
     }
     accepted.push(eid);
   });
   const total = updates.length + appends.length;
-  if (!total) return { ok: true, seq: Number(cache.get('shseq_' + sessionId) || 0), accepted: accepted, rejected: rejected };
-  const base = shNextSeq(total);
-  const now = new Date().toISOString();
-  let seq = base;
-  updates.forEach(function (u) {
-    seq++;
-    sh.getRange(u.rowNum, 1, 1, 16).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
-  });
-  if (appends.length) {
-    const rows = appends.map(function (a) { seq++; return shRow(a.eid, sessionId, seq, a.e, auth.username, now); });
-    sh.getRange(last + 1, 1, rows.length, 16).setValues(rows);
+  if (!total) return { ok: true, seq: Number(cache.get(seqKey) || 0), accepted: accepted, rejected: rejected };
+  let seq;
+  try {
+    const base = shNextSeq(total);
+    const now = new Date().toISOString();
+    seq = base;
+    updates.forEach(function (u) {
+      seq++;
+      sh.getRange(u.rowNum, 1, 1, 16).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
+    });
+    if (appends.length) {
+      const rows = appends.map(function (a) { seq++; return shRow(a.eid, sessionId, seq, a.e, auth.username, now); });
+      sh.getRange(last + 1, 1, rows.length, 16).setValues(rows);
+    }
+  } catch (err) {
+    cache.remove(seqKey); // v3.4: tulis gagal di tengah -> paksa pull berikutnya membaca sheet, jangan jawab "tidak berubah"
+    throw err;
   }
-  cache.put('shseq_' + sessionId, String(seq), SH_CACHE_TTL); // terakhir: pembaca baru melihat seq baru setelah baris tertulis
+  cache.put(seqKey, String(seq), SH_CACHE_TTL); // terakhir: pembaca baru melihat seq baru setelah baris tertulis
   shPresence(sessionId, auth.username);
   return { ok: true, seq: seq, accepted: accepted, rejected: rejected };
 }
@@ -1148,6 +1174,12 @@ function handleSharedFinish(body, auth) {
     return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menyelesaikan sesi bersama.' };
   }
   if (meta.status === 'final') return { ok: true, already: true };
+  // v3.4: snapshot harus mencakup SEMUA catatan yang sudah ada di server. Finish & push sama-sama di bawah kunci doPost,
+  // jadi cek ini atomik: bila ada catatan lebih baru dari yang dilihat pembuat, tolak (STALE) -> klien tarik ulang lalu coba lagi.
+  if (body.seq !== undefined && body.seq !== null) {
+    const maxSeq = shSessionMaxSeq(sessionId);
+    if (Number(body.seq) < maxSeq) return { ok: false, code: 'STALE', error: 'Ada hitungan baru masuk. Muat ulang lalu selesaikan lagi.', seq: maxSeq };
+  }
   const dataJson = (typeof body.dataJson === 'string') ? body.dataJson : null;
   if (dataJson !== null && dataJson.length > DATAJSON_MAX_CHARS) {
     return { ok: false, code: 'TOO_LARGE', error: 'Hasil sesi terlalu besar (' + dataJson.length + ' karakter, batas ' + DATAJSON_MAX_CHARS + ').' };
