@@ -4,6 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0">
 <title>RDI-STO v4.51 — Warehouse Stock Taking</title>
+<meta name="description" content="Aplikasi Stock Take Opname Gudang RDI-STO — dukungan offline & sinkronisasi Google Sheets.">
 <meta name="theme-color" content="#52AAFF">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
@@ -12,7 +13,7 @@
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; font-src 'self' data:; object-src 'none'; base-uri 'self';">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
-<link rel="apple-touch-icon" href="icon.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
 <script src="xlsx.min.js"></script>
 <script src="jspdf.min.js"></script>
 <style>
@@ -50,7 +51,8 @@ body.dark .hdr-brand-ic,body.dark .hdr-bell{background:rgba(255,255,255,.1)}
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;min-width:0}
 html,body{overflow-x:hidden}
-body{font-family:var(--f);background:linear-gradient(180deg,var(--bg-grad-1) 0%,var(--bg-grad-2) 100%);color:var(--tx);min-height:100vh;font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;transition:background .25s}
+body{font-family:var(--f);background:linear-gradient(180deg,var(--bg-grad-1) 0%,var(--bg-grad-2) 100%);color:var(--tx);min-height:100vh;font-size:15px;line-height:1.5;-webkit-font-smoothing:antialiased;transition:background .25s;padding-top:var(--offline-offset,0px)}
+body.modal-open{overflow:hidden}
 button{cursor:pointer;font-family:var(--f)}
 img,svg{max-width:100%}
 .ic{width:16px;height:16px;stroke:currentColor;stroke-width:2;fill:none;
@@ -65,7 +67,7 @@ img,svg{max-width:100%}
 
 .app-wrap{max-width:480px;margin:0 auto;min-height:100vh;display:flex;flex-direction:column;position:relative;background:linear-gradient(180deg,var(--wrap-grad-1) 0%,var(--bg) 220px)}
 @media (min-width:521px){
-  body{padding:28px 0}
+  body{padding:28px 0;padding-top:calc(28px + var(--offline-offset,0px))}
   .app-wrap{min-height:calc(100vh - 56px);border-radius:28px;box-shadow:0 24px 60px rgba(6,47,92,.16),0 2px 8px rgba(6,47,92,.08);overflow:hidden}
 }
 
@@ -253,7 +255,7 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 /* ===== UPLOAD ZONE ===== */
 .upload-zone{border-radius:var(--r-lg);background:var(--blue-lt);border:1.5px dashed #A9CDF2;
   padding:30px 20px;text-align:center;cursor:pointer;transition:border-color .15s,background .15s}
-.upload-zone:active{background:#DCEBFB;border-color:var(--blue)}
+.upload-zone:active{background:var(--blue-lt);border-color:var(--blue)}
 .upload-zone-ic{width:54px;height:54px;border-radius:16px;background:linear-gradient(150deg,var(--blue-brt),var(--blue));
   display:flex;align-items:center;justify-content:center;margin:0 auto 14px;color:#fff;
   box-shadow:0 8px 20px rgba(10,93,176,.3)}
@@ -287,8 +289,8 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 /* ===== SAMPLING STATS ===== */
 .smp-stats{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:16px}
 .smp-stat.ira-good .smp-stat-value{color:var(--green)}
-.smp-stat.ira-warn .smp-stat-value{color:#B45309}
-.smp-stat.ira-bad .smp-stat-value{color:#DC2626}
+.smp-stat.ira-warn .smp-stat-value{color:var(--warn)}
+.smp-stat.ira-bad .smp-stat-value{color:var(--err)}
 .smp-idx-badge{width:22px;height:22px;border-radius:7px;background:var(--divider);color:var(--tx3);
   font-size:10px;font-weight:800;display:flex;align-items:center;justify-content:center;flex-shrink:0}
 .smp-info-chip{background:var(--bg);border:1px solid var(--bdr);border-radius:9px;padding:7px 8px}
@@ -297,10 +299,11 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .status-pill{display:inline-flex;align-items:center;padding:3px 10px;border-radius:20px;font-size:10.5px;font-weight:800;flex-shrink:0}
 .smp-divider{border-top:1px dashed var(--divider);margin:7px 0}
 .smp-fisik-label{font-size:9.5px;font-weight:800;color:var(--tx3);text-transform:uppercase;letter-spacing:.03em;margin-bottom:4px;display:block}
-  font-size:10px;font-weight:800;padding:3px 7px;border-radius:20px;margin-top:6px}
+.recount-badge{display:inline-flex;align-items:center;gap:5px;background:var(--err-lt);color:var(--err);
+  font-size:10.5px;font-weight:800;padding:4px 9px;border-radius:20px;margin-top:6px}
 .calc-btn{width:52px;height:52px;flex-shrink:0;border-radius:12px;border:1px solid var(--bdr);
   background:var(--blue-lt);color:var(--blue);display:flex;align-items:center;justify-content:center}
-.calc-btn:active{background:#DCEBFB}
+.calc-btn:active{background:var(--blue-lt);opacity:.82}
 .smp-info-chip.editable{background:var(--card);border:1.5px dashed var(--blue);padding:0}
 .smp-info-chip.editable input{width:100%;border:none;background:transparent;font-size:16px;font-weight:700;color:var(--tx);padding:7px 8px;box-sizing:border-box}
 .smp-info-chip.editable input:focus{outline:none;background:var(--blue-lt)}
@@ -496,6 +499,12 @@ main{padding-bottom:118px}
 .ripple{position:absolute;border-radius:50%;background:rgba(47,140,240,.28);transform:scale(0);animation:ripple .6s ease-out forwards;pointer-events:none}
 .btn-primary .ripple{background:rgba(255,255,255,.4)}
 @keyframes ripple{to{transform:scale(1);opacity:0}}
+@media (min-width:521px){
+  .bottom-nav{bottom:40px}
+  .toast{bottom:126px}
+  .modal-overlay.open{align-items:center;padding:24px 16px}
+  .modal-content{border-radius:24px;max-height:86vh}
+}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
 }
@@ -781,6 +790,11 @@ main{padding-bottom:118px}
           <div class="list-row-tx"><div class="t">Validasi struktur data</div></div>
           <span class="list-row-chip on">Aktif</span>
         </div>
+        <div class="list-row" id="settings-pwa-install-row" onclick="triggerPwaInstall()" style="display:none">
+          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
+          <div class="list-row-tx"><div class="t">Install Aplikasi (PWA)</div><div class="s" id="settings-pwa-install-desc">Pasang ke layar utama untuk akses cepat & offline</div></div>
+          <span class="list-row-chip on" id="settings-pwa-install-chip">Pasang</span>
+        </div>
       </div>
     </div>
 
@@ -891,7 +905,7 @@ main{padding-bottom:118px}
         <div class="acc-bar-info"><div class="acc-bar-name" id="history-acc-name">Belum pilih gudang</div></div>
       </div>
       <input type="text" id="history-search" placeholder="Cari tanggal/operator/status..." oninput="debouncedRenderHistory()"
-        style="width:100%;margin:10px 0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px">
+        style="width:100%;margin:10px 0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;background:var(--surface2);color:var(--tx)">
       <div id="history-list"></div>
     </div>
 
@@ -935,7 +949,7 @@ main{padding-bottom:118px}
           <div id="sampling-random-config" style="display:none;margin:6px 0 4px">
             <label style="font-size:11px;color:var(--tx3);font-weight:700;text-transform:uppercase">Jumlah Sample (%)</label>
             <input type="number" id="sampling-random-percent" value="20" min="1" max="100"
-              style="width:100%;padding:10px;border:1px solid var(--bdr);border-radius:10px;margin-top:6px;font-size:16px">
+              style="width:100%;padding:10px;border:1px solid var(--bdr);border-radius:10px;margin-top:6px;font-size:16px;background:var(--surface2);color:var(--tx)">
           </div>
           <button class="btn btn-primary" style="margin-top:14px;width:100%" onclick="startSampling()">
             <svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO
@@ -963,7 +977,7 @@ main{padding-bottom:118px}
             <div class="smp-stat-value" id="smp-filled">0</div>
           </div>
           <div class="smp-stat" id="smp-ira-card">
-            <div class="smp-stat-ic" style="background:#FEF3C7;color:#B45309"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19L12 3.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.7" r="0.6" fill="currentColor" stroke="none"/></svg></div>
+            <div class="smp-stat-ic" style="background:var(--warn-lt);color:var(--warn)"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19L12 3.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.7" r="0.6" fill="currentColor" stroke="none"/></svg></div>
             <div class="smp-stat-label">IRA / Perlu Ulang</div>
             <div class="smp-stat-value" id="smp-ira" style="font-size:16px">100% / 0</div>
           </div>
@@ -975,10 +989,10 @@ main{padding-bottom:118px}
           <span class="wk-sw"><i></i></span>
         </button>
         <div id="smp-filter-row" style="display:flex;gap:8px;margin-bottom:10px">
-          <input type="text" id="smp-search" placeholder="Cari kode/nama/spesifikasi..." oninput="onSamplingSearchInput()"
-            style="flex:1;min-width:0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px">
+          <input type="text" id="smp-search" placeholder="Cari kode/nama/spek/batch/lokasi..." oninput="onSamplingSearchInput()"
+            style="flex:1;min-width:0;padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;background:var(--surface2);color:var(--tx)">
           <select id="smp-filter-lokasi" onchange="onLokasiChange()"
-            style="padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;max-width:130px">
+            style="padding:9px 10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;max-width:130px;background:var(--surface2);color:var(--tx)">
             <option value="">Semua Lokasi</option>
           </select>
         </div>
@@ -1032,8 +1046,8 @@ main{padding-bottom:118px}
 </div>
 
 <!-- MODAL: Menu Cepat -->
-<div id="modal-settings" class="modal-overlay">
-  <div class="modal-content">
+<div id="modal-settings" class="modal-overlay" onclick="if(event.target===this)toggleSettingsMenu()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-label="Menu Cepat">
     <div class="modal-header">
       <h2>Menu Cepat</h2>
       <button class="modal-close" onclick="toggleSettingsMenu()">
@@ -1060,14 +1074,42 @@ main{padding-bottom:118px}
             <span class="switch-slider"></span>
           </label>
         </div>
+        <div class="list-row" id="menu-pwa-install-row" onclick="triggerPwaInstall();toggleSettingsMenu()" style="display:none">
+          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
+          <div class="list-row-tx"><div class="t">Install Aplikasi</div><div class="s">Tambahkan ke layar utama HP/Desktop</div></div>
+          <span class="list-row-chip on">Pasang</span>
+        </div>
       </div>
     </div>
   </div>
 </div>
 
+<!-- MODAL: Panduan Install iOS Safari -->
+<div id="modal-ios-install" class="modal-overlay" onclick="if(event.target===this)closeIosInstallModal()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-label="Pasang di iPhone atau iPad">
+    <div class="modal-header">
+      <h2>Pasang RDI-STO di iOS</h2>
+      <button class="modal-close" onclick="closeIosInstallModal()" aria-label="Tutup">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13.5px;color:var(--tx2);line-height:1.65;margin-bottom:14px">
+        Untuk memasang aplikasi di iPhone/iPad agar bisa dibuka layar penuh dan offline:
+        <ol style="padding-left:18px;margin-top:8px">
+          <li>Ketuk tombol <b>Share</b> (ikon kotak dengan panah ke atas) pada bilah Safari.</li>
+          <li>Gulir ke bawah lalu pilih <b>Add to Home Screen</b> (Tambahkan ke Layar Utama).</li>
+          <li>Ketuk <b>Add</b> di pojok kanan atas.</li>
+        </ol>
+      </div>
+      <button type="button" class="btn btn-primary" onclick="closeIosInstallModal()">Mengerti</button>
+    </div>
+  </div>
+</div>
+
 <!-- MODAL: NEW ACCOUNT -->
-<div id="modal-new-account" class="modal-overlay">
-  <div class="modal-content">
+<div id="modal-new-account" class="modal-overlay" onclick="if(event.target===this)closeNewAccountModal()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-label="Tambah Gudang">
     <div class="modal-header">
       <h2>Tambah Gudang</h2>
       <button class="modal-close" onclick="closeNewAccountModal()">
@@ -1089,8 +1131,8 @@ main{padding-bottom:118px}
 </div>
 
 <!-- MODAL: TAMBAH ITEM BARU (kode belum ada sama sekali di master) -->
-<div id="modal-new-item" class="modal-overlay">
-  <div class="modal-content">
+<div id="modal-new-item" class="modal-overlay" onclick="if(event.target===this)closeNewItemModal()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-label="Tambah Item Baru">
     <div class="modal-header">
       <h2>Tambah Item Baru</h2>
       <button class="modal-close" onclick="closeNewItemModal()">
@@ -1143,8 +1185,8 @@ main{padding-bottom:118px}
   </div>
 </div>
 
-<div id="modal-calc" class="modal-overlay">
-  <div class="modal-content">
+<div id="modal-calc" class="modal-overlay" onclick="if(event.target===this)closeCalcModal()">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="calc-item-name">
     <div class="modal-header">
       <h2 id="calc-item-name">Kalkulator Stok</h2>
       <button class="modal-close" onclick="closeCalcModal()">
@@ -1168,7 +1210,7 @@ main{padding-bottom:118px}
       </div>
 
       <!-- Hasil + Kalkulator Standar (angka manual +−×÷) -->
-      <div id="calc-display" style="background:var(--tx);color:#fff;border-radius:var(--r-md);padding:12px 14px;
+      <div id="calc-display" style="background:#0F1E33;color:#fff;border-radius:var(--r-md);padding:12px 14px;
         text-align:right;font-size:24px;font-weight:700;margin-bottom:10px;overflow-x:auto;white-space:nowrap;font-family:var(--fm)">0</div>
       <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:7px;margin-bottom:10px">
         <button type="button" class="btn btn-secondary" onclick="calcClear()">C</button>
@@ -1380,9 +1422,9 @@ const CLOUD_URL = 'https://script.google.com/macros/s/AKfycbxPuFBhzUa_JZFK5yYNPw
 // ====== APP STATE ======
 const appState = {
   config: {
-    cloudSyncUrl: CLOUD_URL,
+    cloudSyncUrl: localStorage.getItem('sto_cloud_sync_url') || CLOUD_URL,
     company: localStorage.getItem('sto_company') || '',
-    username: localStorage.getItem('sto_username') || '',
+    username: localStorage.getItem('sto_username') || localStorage.getItem('sto_auth_username') || '',
     tolerancePercent: Number(localStorage.getItem('sto_tolerance_percent')) || 2,
     blindCount: localStorage.getItem('sto_blind_count') === '1',
   },
@@ -1396,6 +1438,15 @@ const appState = {
   rows: [],
   sessionId: localStorage.getItem('sto_session_id') || null,
 };
+
+function syncBodyModalLock() {
+  document.body.classList.toggle('modal-open', !!document.querySelector('.modal-overlay.open'));
+}
+function resetModalScroll(modalId) {
+  const m = document.getElementById(modalId);
+  const c = m ? m.querySelector('.modal-content') : null;
+  if (c) c.scrollTop = 0;
+}
 
 // ====== PAGE NAVIGATION ======
 function showPage(pageId) {
@@ -1413,7 +1464,12 @@ function showPage(pageId) {
 }
 
 function toggleSettingsMenu() {
-  document.getElementById('modal-settings').classList.toggle('open');
+  const m = document.getElementById('modal-settings');
+  if (!m) return;
+  const opening = !m.classList.contains('open');
+  m.classList.toggle('open');
+  if (opening) resetModalScroll('modal-settings');
+  syncBodyModalLock();
 }
 
 // ====== HOME SUMMARY CARD ======
@@ -1487,10 +1543,13 @@ function openNewAccountModal() {
   document.getElementById('new-acc-sheet').value = '';
   document.getElementById('new-acc-status').innerHTML = '';
   document.getElementById('modal-new-account').classList.add('open');
+  resetModalScroll('modal-new-account');
+  syncBodyModalLock();
 }
 
 function closeNewAccountModal() {
   document.getElementById('modal-new-account').classList.remove('open');
+  syncBodyModalLock();
 }
 
 function slugifySheetName(name) {
@@ -1695,9 +1754,15 @@ function uuid() {
 
 function resetSamplingState() {
   smpStatusFilter = 'all';
+  smpRenderLimit = SMP_PAGE;
+  if (typeof expandedGroups !== 'undefined' && expandedGroups) expandedGroups.clear();
+  if (typeof _lokasiSig !== 'undefined') _lokasiSig = '';
+  const searchEl = document.getElementById('smp-search'); if (searchEl) searchEl.value = '';
+  const lokEl = document.getElementById('smp-filter-lokasi'); if (lokEl) lokEl.value = '';
   if (typeof shStop === 'function') shStop();
   walkReset();
   appState.rows = [];
+  if (typeof invalidateGroups === 'function') invalidateGroups();
   appState.sessionId = null;
   localStorage.removeItem('sto_session_id');
   document.getElementById('sampling-active-wrap').style.display = 'none';
@@ -1820,7 +1885,7 @@ function refreshSamplingVisibility() {
             </div>
             <div style="display:flex;gap:8px;align-items:stretch">
               <button class="btn btn-primary" style="flex:1;width:auto" onclick="resumeSampling('${myDraft.sessionId}')">Lanjutkan Sesi Ini</button>
-              ${isAdmin ? `<button onclick="adminDeleteSession('${myDraft.sessionId}','${escapeHtml(myUsername)}')" title="Hapus sesi (Admin)" style="flex-shrink:0;width:48px;border-radius:12px;border:1px solid var(--bdr);background:#FEF2F2;color:#DC2626;display:flex;align-items:center;justify-content:center"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>` : ''}
+              ${isAdmin ? `<button onclick="adminDeleteSession('${myDraft.sessionId}','${escapeHtml(myUsername)}')" title="Hapus sesi (Admin)" style="flex-shrink:0;width:48px;border-radius:12px;border:1px solid var(--bdr);background:var(--err-lt);color:var(--err);display:flex;align-items:center;justify-content:center"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>` : ''}
             </div>
           </div>
         </div>`;
@@ -1849,7 +1914,7 @@ function refreshSamplingVisibility() {
                 <div style="font-size:13px;font-weight:700;color:var(--tx)">${escapeHtml(s.operator || 'Operator')}</div>
                 <div style="font-size:11.5px;color:var(--tx2)">${done}/${s.stats.total} item (${pct}%) · update ${agoTx}</div>
               </div>
-              ${isAdmin ? `<button onclick="adminDeleteSession('${s.sessionId}','${escapeHtml(s.operator || '')}')" title="Hapus sesi ini (Admin)" style="flex-shrink:0;width:32px;height:32px;border-radius:9px;border:1px solid var(--bdr);background:#FEF2F2;color:#DC2626;display:flex;align-items:center;justify-content:center">
+              ${isAdmin ? `<button onclick="adminDeleteSession('${s.sessionId}','${escapeHtml(s.operator || '')}')" title="Hapus sesi ini (Admin)" style="flex-shrink:0;width:32px;height:32px;border-radius:9px;border:1px solid var(--bdr);background:var(--err-lt);color:var(--err);display:flex;align-items:center;justify-content:center">
                 <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
               </button>` : ''}
             </div>`;
@@ -2025,19 +2090,24 @@ function continueHistorySession(sessionId) {
 
 async function exportHistorySession(sessionId, kind) {
   showToast(kind === 'pdf' ? 'Menyiapkan PDF...' : 'Menyiapkan Excel...', 'success');
+  const meta = historySessions.find(x => x.sessionId === sessionId) || {};
   const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
   if (!res.ok) { if (!res.authExpired) showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
+  const exportMeta = { operator: meta.operator || '', date: res.updatedAt || meta.updatedAt || '' };
   // Data riwayat dikirim sebagai argumen: appState.rows (sesi aktif) tidak disentuh sama sekali.
-  if (kind === 'pdf') exportPdf(res.rows || []); else exportExcel(res.rows || []);
+  if (kind === 'pdf') exportPdf(res.rows || [], exportMeta); else exportExcel(res.rows || [], exportMeta);
 }
 let _detailRows = [];
-function closeSessionDetail() { document.getElementById('modal-session-detail').classList.remove('open'); }
+let _detailMeta = null;
+function closeSessionDetail() { document.getElementById('modal-session-detail').classList.remove('open'); syncBodyModalLock(); }
 async function openSessionDetail(sessionId) {
   const meta = historySessions.find(x => x.sessionId === sessionId) || {};
   const body = document.getElementById('sd-body');
   document.getElementById('sd-title').textContent = meta.updatedAt ? fmtTs(meta.updatedAt) : 'Rincian Sesi';
   body.innerHTML = `<div style="text-align:center;padding:20px;color:var(--tx3)">${SVG.loader} Memuat sesi...</div>`;
   document.getElementById('modal-session-detail').classList.add('open');
+  resetModalScroll('modal-session-detail');
+  syncBodyModalLock();
   const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
   if (!res.ok) {
     if (res.authExpired) { closeSessionDetail(); return; }
@@ -2045,6 +2115,7 @@ async function openSessionDetail(sessionId) {
     return;
   }
   _detailRows = res.rows || [];
+  _detailMeta = { operator: meta.operator || '', date: res.updatedAt || meta.updatedAt || '' };
   const sm = sessionSummary(_detailRows);
   const diffKeys = new Set(sm.diffs.map(d => d.r));
   const rest = _detailRows.filter(r => !diffKeys.has(r) && !sm.walkRows.has(r));
@@ -2069,8 +2140,8 @@ async function openSessionDetail(sessionId) {
     </div>
     <div style="font-size:11px;color:var(--tx3);margin:6px 0">Status dihitung dengan toleransi saat ini (${appState.config.tolerancePercent}%). Item dengan selisih ditampilkan lebih dulu.</div>
     <div style="display:flex;gap:8px;margin:8px 0">
-      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportPdf(_detailRows)">Export PDF</button>
-      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportExcel(_detailRows)">Export Excel</button>
+      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportPdf(_detailRows, _detailMeta)">Export PDF</button>
+      <button class="btn btn-secondary btn-sm" style="flex:1" onclick="exportExcel(_detailRows, _detailMeta)">Export Excel</button>
     </div>
     <div>${rowsHtml.slice(0, LIM).join('')}${rowsHtml.length > LIM ? `<div style="font-size:11.5px;color:var(--tx3);padding-top:8px">dan ${rowsHtml.length - LIM} item lain — lengkapnya ada di export.</div>` : ''}</div>`;
 }
@@ -2193,13 +2264,13 @@ function classifyVariance(fisik, sistem) {
   return { selisih, variancePercent, status: needRecount ? 'major' : 'minor', needRecount };
 }
 
-const STATUS_BG = { match: 'var(--green-lt)', minor: 'var(--blue-lt)', major: '#FFF1E8', unrecorded: '#FEF3C7', criticalShort: '#FEF2F2' };
+const STATUS_BG = { match: 'var(--green-lt)', minor: 'var(--blue-lt)', major: 'var(--warn-lt)', unrecorded: 'var(--warn-lt)', criticalShort: 'var(--err-lt)' };
 const VARIANCE_META = {
   match:         { label: 'Sesuai',                color: 'var(--green)' },
   minor:         { label: 'Dalam Toleransi',        color: 'var(--blue)' },
-  major:         { label: 'Perlu Hitung Ulang',      color: '#C2410C' },
-  unrecorded:    { label: 'Stok Tak Tercatat',       color: '#B45309' },
-  criticalShort: { label: 'Stok Hilang Total',       color: '#DC2626' }
+  major:         { label: 'Perlu Hitung Ulang',      color: 'var(--warn)' },
+  unrecorded:    { label: 'Stok Tak Tercatat',       color: 'var(--warn)' },
+  criticalShort: { label: 'Stok Hilang Total',       color: 'var(--err)' }
 };
 
 // v4.39: belum ada item terhitung -> tampil "–", bukan IRA 100% yang menyesatkan
@@ -2311,6 +2382,38 @@ function loadMoreSampling() { smpRenderLimit += SMP_PAGE; renderSamplingList(); 
 
 let expandedGroups = new Set(); // kode material yg lagi di-expand (semua item, bukan cuma yg multi lokasi)
 
+function materialGroupKey(r, fallbackIdx) {
+  const c = String((r && r['Material Code']) || '').trim().toLowerCase();
+  return c || `__nokode_${fallbackIdx}`;
+}
+
+function getSamplingFilters() {
+  const search = (document.getElementById('smp-search')?.value || '').trim().toLowerCase();
+  const lokasi = document.getElementById('smp-filter-lokasi')?.value || '';
+  const toks = search ? search.split(/\s+/).filter(Boolean) : [];
+  return { search, lokasi, toks };
+}
+
+function rowMatchesSamplingFilter(r, f) {
+  if (!rowInLokasi(r, f.lokasi)) return false;
+  if (f.toks.length) {
+    const hay = `${r['Material Code'] || ''} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''} ${r['Batch'] || ''} ${r['Lokasi'] || ''} ${r['Supplier'] || ''}`.toLowerCase();
+    if (!f.toks.every(t => hay.includes(t))) return false;
+  }
+  return true;
+}
+
+function buildSamplingGroups(rows, f) {
+  const indexed = rows.map((r, i) => ({ r, i })).filter(({ r }) => rowMatchesSamplingFilter(r, f));
+  const groups = new Map();
+  indexed.forEach(entry => {
+    const gKey = materialGroupKey(entry.r, entry.i);
+    if (!groups.has(gKey)) groups.set(gKey, []);
+    groups.get(gKey).push(entry);
+  });
+  return { indexed, groups: [...groups.values()] };
+}
+
 function renderSamplingList() {
   const el = document.getElementById('sampling-list');
   const rows = appState.rows || [];
@@ -2325,35 +2428,18 @@ function renderSamplingList() {
     iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
   }
   populateLokasiFilter(rows);
-  const search = (document.getElementById('smp-search')?.value || '').trim().toLowerCase();
-  const lokasiFilter = document.getElementById('smp-filter-lokasi')?.value || '';
-  const indexed = rows.map((r, i) => ({ r, i })).filter(({ r }) => {
-    if (!rowInLokasi(r, lokasiFilter)) return false;
-    if (search) {
-      const hay = `${r['Material Code'] || ''} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''}`.toLowerCase();
-      if (!hay.includes(search)) return false;
-    }
-    return true;
-  });
+  const f = getSamplingFilters();
+  const { indexed, groups: baseGroups } = buildSamplingGroups(rows, f);
   const infoEl = document.getElementById('smp-filter-info');
-  if (infoEl) infoEl.dataset.shown = search ? `${indexed.length} item cocok` : '';
+  if (infoEl) infoEl.dataset.shown = f.search ? `${baseGroups.length} item (${indexed.length} baris) cocok` : '';
   updateWalkToggleUi();
-  refreshScopedUi(rows);
+  refreshScopedUi(rows, f, { indexed, baseGroups });
 
   // v4.43 Mode Jalan: form catat temuan + log hasil per kode+batch.
   if (walkMode) { renderWalkView(el); return; }
   el.dataset.walk = '';
 
-  // Kelompokkan berdasarkan Material Code. SEMUA item (1 lokasi maupun banyak)
-  // tampil sbg satu baris ringkas bernomor urut, konsisten -> tap utk buka input.
-  const groups = new Map(); // code -> [{r,i}, ...]
-  indexed.forEach(entry => {
-    const code = entry.r['Material Code'] || `__nokode_${entry.i}`;
-    if (!groups.has(code)) groups.set(code, []);
-    groups.get(code).push(entry);
-  });
-
-  let allGroups = [...groups.values()];
+  let allGroups = baseGroups;
   if (smpStatusFilter === 'pending') {
     allGroups = allGroups.filter(g => g.some(({ r }) => !hasStokValue(r.stokFisik)));
   } else if (smpStatusFilter === 'recount') {
@@ -2397,14 +2483,14 @@ function decimalHint(r) {
 function statusPillHtml(c) {
   if (appState.config.blindCount) {
     return c.needRecount
-      ? `<span class="status-pill" style="background:#FFF1E8;color:#C2410C">Perlu Hitung Ulang</span>`
+      ? `<span class="status-pill" style="background:var(--warn-lt);color:var(--warn)">Perlu Hitung Ulang</span>`
       : `<span class="status-pill" style="background:var(--blue-lt);color:var(--blue)">Tercatat</span>`;
   }
   const meta = VARIANCE_META[c.status];
   const pctTx = c.variancePercent === null ? '' : ` (${c.selisih > 0 ? '+' + c.selisih : c.selisih}${c.status !== 'match' && c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})`;
   return `<span class="status-pill" style="background:${STATUS_BG[c.status]};color:${meta.color}">${meta.label}${pctTx}</span>`;
 }
-function statusColor(c) { return appState.config.blindCount ? (c.needRecount ? '#C2410C' : 'var(--blue)') : VARIANCE_META[c.status].color; }
+function statusColor(c) { return appState.config.blindCount ? (c.needRecount ? 'var(--warn)' : 'var(--blue)') : VARIANCE_META[c.status].color; }
 
 function quickHintHtml(i) {
   const r = appState.rows[i];
@@ -2455,28 +2541,29 @@ function focusNextQuickInput(fromIdx) {
   showToast('Semua item di daftar ini sudah terisi', 'success');
 }
 
-// v4.41: chip & progres mengikuti filter Lokasi (hitung per rak), IRA tetap global.
-function scopedCounts(rows) {
-  const lok = document.getElementById('smp-filter-lokasi')?.value || '';
-  let total = 0, pending = 0, recount = 0;
-  rows.forEach(r => {
-    if (!rowInLokasi(r, lok)) return;
-    total++;
-    if (!hasStokValue(r.stokFisik)) { pending++; return; }
-    if (classifyRow(r).needRecount) recount++;
+// v4.41: chip & progres mengikuti filter aktif (lokasi + pencarian) per grup material agar konsisten dengan daftar kartu.
+function scopedCounts(rows, f, prebuilt) {
+  f = f || getSamplingFilters();
+  const data = prebuilt || buildSamplingGroups(rows, f);
+  let total = data.baseGroups.length, pending = 0, recount = 0, rowTotal = data.indexed.length, rowFilled = 0;
+  data.indexed.forEach(({ r }) => { if (hasStokValue(r.stokFisik)) rowFilled++; });
+  data.baseGroups.forEach(g => {
+    if (g.some(({ r }) => !hasStokValue(r.stokFisik))) pending++;
+    if (g.some(({ r }) => hasStokValue(r.stokFisik) && classifyRow(r).needRecount)) recount++;
   });
-  return { lok, total, pending, recount };
+  return { lok: f.lokasi, search: f.search, total, pending, recount, rowTotal, rowFilled };
 }
-function refreshScopedUi(rows) {
-  const sc = scopedCounts(rows);
+function refreshScopedUi(rows, f, prebuilt) {
+  const sc = scopedCounts(rows, f, prebuilt);
   const chipsEl = document.getElementById('smp-status-chips');
   if (chipsEl) chipsEl.style.display = walkMode ? 'none' : '';
   if (!walkMode) renderStatusChips(sc.total, sc.pending, sc.recount);
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) {
-    const shown = infoEl.dataset.shown || '';
+    const shown = sc.search ? `${sc.total} item (${sc.rowTotal} baris) cocok` : '';
+    infoEl.dataset.shown = shown;
     infoEl.style.display = walkMode ? 'none' : '';
-    infoEl.textContent = sc.lok ? `📍 ${rakLabel(sc.lok)}: ${sc.total - sc.pending}/${sc.total} terisi${sc.recount ? ' · ' + sc.recount + ' perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
+    infoEl.textContent = sc.lok ? `📍 ${rakLabel(sc.lok)}: ${sc.rowFilled}/${sc.rowTotal} baris terisi${sc.recount ? ' · ' + sc.recount + ' grup perlu hitung ulang' : ''}${shown ? ' · ' + shown : ''}` : shown;
   }
 }
 function renderStatusChips(total, pending, recount) {
@@ -2537,7 +2624,12 @@ function onLokasiChange() {
   renderSamplingList();
 }
 
-function wkId(key) { return 'g' + String(key).replace(/[^a-zA-Z0-9_-]/g, '_'); }
+function wkId(key) {
+  const s = String(key || '');
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 16777619); }
+  return 'g_' + (s.replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 28) || 'item') + '_' + (h >>> 0).toString(36);
+}
 function wkNorm(v) { return String(v === undefined || v === null ? '' : v).trim().toLowerCase(); }
 
 function walkCodeIndex() {
@@ -2609,7 +2701,8 @@ function renderWalkEntry() {
     <div id="wk-shhint"></div>
     <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
     <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
-    <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
+    <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" oninput="walkQtyHint()" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
+    <div class="wk-hint" id="wk-qhint" style="color:var(--warn)"></div>
     <div id="wk-status" style="margin-top:8px"></div>
     <button type="button" class="btn btn-primary" style="width:100%;margin-top:10px" onclick="walkSave()">
       <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Simpan &amp; item berikutnya
@@ -2617,6 +2710,19 @@ function renderWalkEntry() {
   </div>`;
   if (_walkBatches.length === 1) walkSetBatch(0, true);
   walkBatchHint();
+}
+
+function walkQtyHint() {
+  const h = $id('wk-qhint'), inp = $id('wk-qty');
+  if (!h || !inp || !walkSel) return;
+  const raw = String(inp.value ?? '').trim();
+  if (!raw) { h.innerHTML = ''; return; }
+  const v = Number(raw);
+  if (isFinite(v) && v >= 0 && !Number.isInteger(v) && isDiscreteUnit(walkSel.unit)) {
+    h.innerHTML = `${SVG.warn} Satuan ${escapeHtml(String(walkSel.unit).toUpperCase())} biasanya bilangan bulat — cek lagi angkanya`;
+  } else {
+    h.innerHTML = '';
+  }
 }
 
 function walkSearch() {
@@ -2865,7 +2971,8 @@ function renderWalkLog() {
         if (!own) {
           return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
         }
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}</div>
+        const dh = decimalHint(r);
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
           <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="Qty ${lk}">
           ${xBtn === '' ? '' : `<button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
@@ -2883,26 +2990,45 @@ function renderWalkLog() {
   box.innerHTML = html;
 }
 
-function groupDomId(code) {
-  return String(code || '').replace(/[^a-zA-Z0-9_-]/g, '_');
+function groupDomId(key) {
+  const s = String(key || '').trim().toLowerCase();
+  let h = 2166136261;
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  const safe = s.replace(/[^a-z0-9_-]/g, '_').slice(0, 32) || 'item';
+  return `${safe}_${(h >>> 0).toString(36)}`;
+}
+
+function groupLocBadgeHtml(rowsList) {
+  const anyEdited = rowsList.some(r => editedNoteHtml(r));
+  if (anyEdited) return `<span class="status-pill" style="background:var(--blue-lt);color:var(--blue)">✎ Lokasi/Batch diubah</span>`;
+  if (rowsList.length > 1) {
+    const multiLoc = new Set(rowsList.map(r => r['Lokasi'])).size > 1;
+    return `<span class="status-pill" style="background:var(--card);color:var(--blue)">🔀 ${rowsList.length} ${multiLoc ? 'lokasi/batch' : 'batch'}</span>`;
+  }
+  return `<span class="status-pill" style="background:var(--card);color:var(--blue)">📍 ${escapeHtml(rowsList[0]['Lokasi'] || '-')}</span>`;
 }
 
 function renderGroupRow(group, num) {
   const code = group[0].r['Material Code'];
+  const gKey = materialGroupKey(group[0].r, group[0].i);
+  const domId = groupDomId(gKey);
   const isMulti = group.length > 1;
   const filled = group.filter(({ r }) => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
   const anyRecount = group.some(({ r }) => {
     if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return false;
     return classifyRow(r).needRecount;
   });
-  const isOpen = expandedGroups.has(code);
+  const isOpen = expandedGroups.has(gKey);
 
   // Border + BACKGROUND tint: beda TEGAS antara belum diisi / sebagian / lengkap / ada masalah,
   // biar kelihatan dari warna sekilas tanpa perlu baca teks badge-nya.
   let borderColor = 'var(--bdr)', bgColor = 'var(--card)', headBadge;
   if (anyRecount) {
     borderColor = 'var(--warn)'; bgColor = 'var(--warn-lt)';
-    headBadge = `<span class="status-pill" style="background:#FEF3C7;color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
+    headBadge = `<span class="status-pill" style="background:var(--warn-lt);color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
   } else if (filled === 0) {
     borderColor = 'var(--bdr)'; bgColor = 'var(--card)';
     headBadge = `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>`;
@@ -2916,25 +3042,22 @@ function renderGroupRow(group, num) {
     headBadge = `<span class="status-pill" style="background:var(--card);color:var(--blue)">${filled}/${group.length} terisi</span>`;
   }
 
-  const anyEdited = group.some(({ r }) => editedNoteHtml(r));
-  const locBadge = anyEdited ? `<span class="status-pill" style="background:#EFF6FF;color:var(--blue)">✎ Lokasi/Batch diubah</span>` : (isMulti
-    ? `<span class="status-pill" style="background:var(--card);color:var(--blue)">🔀 ${group.length} ${new Set(group.map(({ r }) => r['Lokasi'])).size > 1 ? 'lokasi/batch' : 'batch'}</span>`
-    : `<span class="status-pill" style="background:var(--card);color:var(--blue)">📍 ${escapeHtml(group[0].r['Lokasi'] || '-')}</span>`);
+  const locBadge = groupLocBadgeHtml(group.map(({ r }) => r));
 
   return `
-    <div class="smp-group-card" id="smp-groupcard-${groupDomId(code)}" style="border-left:4px solid ${borderColor};background:${bgColor}">
+    <div class="smp-group-card" id="smp-groupcard-${domId}" style="border-left:4px solid ${borderColor};background:${bgColor}">
       <div class="smp-group-head" onclick="toggleItemGroup(${group[0].i})">
         <div class="smp-idx-badge" style="flex-shrink:0">${num}</div>
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:7px;flex-wrap:wrap">
             <span style="font-weight:800;font-size:15px;color:var(--tx)">${escapeHtml(code || '-')}</span>
-            ${locBadge}
+            <span id="smp-locbadge-${domId}">${locBadge}</span>
           </div>
           <div style="font-size:13px;font-weight:700;color:var(--tx);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(group[0].r['Material Name'] || '-')}</div>
           <div style="font-size:12px;font-weight:600;color:var(--tx2);margin-top:1px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(group[0].r['Spesifikasi'] || '-')}${!isMulti && group[0].r['Batch'] ? ' · Batch ' + escapeHtml(group[0].r['Batch']) : ''}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
-          <span id="smp-ghead-${groupDomId(code)}">${headBadge}</span>
+          <span id="smp-ghead-${domId}">${headBadge}</span>
           <svg class="ic" style="width:16px;height:16px;transform:rotate(${isOpen ? '180' : '0'}deg);transition:transform .15s;flex-shrink:0" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
         </div>
       </div>
@@ -2977,7 +3100,7 @@ function addNewBatchForGroup(anchorIdx) {
     stokFisik: '',
     calcNote: 'Batch baru ditemukan saat STO (belum ada di data master)'
   });
-  expandedGroups.add(src['Material Code']);
+  expandedGroups.add(materialGroupKey(src, anchorIdx));
   // Batch baru Lokasi-nya masih kosong -> kalau filter Lokasi sedang aktif, baris ini
   // akan tersaring (hilang dari tampilan) walau sukses ditambahkan. Reset filter itu
   // supaya operator LANGSUNG lihat & bisa isi baris barunya, tidak bingung "kok hilang".
@@ -2998,10 +3121,13 @@ function openNewItemModal() {
   });
   document.getElementById('newitem-status').innerHTML = '';
   document.getElementById('modal-new-item').classList.add('open');
+  resetModalScroll('modal-new-item');
+  syncBodyModalLock();
 }
 
 function closeNewItemModal() {
   document.getElementById('modal-new-item').classList.remove('open');
+  syncBodyModalLock();
 }
 
 function saveNewItem() {
@@ -3031,7 +3157,7 @@ function saveNewItem() {
     if (!lokasi) { showError('newitem-status', 'Lokasi wajib diisi di sesi bersama'); return; }
     shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, Number(fisikRaw), 'add');
     try { walkTouch(code, batch); } catch (e) {}
-    expandedGroups.add(code);
+    expandedGroups.add(code.toLowerCase());
     closeNewItemModal();
     renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
     showToast('Item baru tercatat di sesi bersama', 'success');
@@ -3052,7 +3178,7 @@ function saveNewItem() {
     isNewItem: true
   });
 
-  expandedGroups.add(code);
+  expandedGroups.add(code.toLowerCase());
   const filterEl = document.getElementById('smp-filter-lokasi');
   if (filterEl && filterEl.value) filterEl.value = '';
   closeNewItemModal();
@@ -3061,9 +3187,10 @@ function saveNewItem() {
 }
 
 function toggleItemGroup(anchorIdx) {
-  const code = appState.rows[anchorIdx]?.['Material Code'];
-  if (!code) return;
-  if (expandedGroups.has(code)) expandedGroups.delete(code); else expandedGroups.add(code);
+  const r = appState.rows[anchorIdx];
+  if (!r) return;
+  const gKey = materialGroupKey(r, anchorIdx);
+  if (expandedGroups.has(gKey)) expandedGroups.delete(gKey); else expandedGroups.add(gKey);
   renderSamplingList();
 }
 
@@ -3085,7 +3212,7 @@ function renderItemDetailPanel(i) {
     <div style="margin:0 8px 8px;border:1px solid var(--bdr);border-left:4px solid ${borderColor};border-radius:var(--r-lg);background:var(--card);box-shadow:0 1px 3px rgba(0,0,0,.06)" id="smp-card-${i}">
       <div style="padding:10px 12px">
         <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
-          <span class="status-pill" style="background:var(--blue-lt);color:var(--blue)">📍 ${escapeHtml(r['Lokasi'] || '-')}</span>
+          <span class="status-pill" id="smp-locpill-${i}" style="background:var(--blue-lt);color:var(--blue)">📍 ${escapeHtml(r['Lokasi'] || '-')}</span>
           <span id="smp-delta-${i}">${statusPill}</span>
         </div>
 
@@ -3111,7 +3238,7 @@ function renderItemDetailPanel(i) {
         <div style="display:flex;align-items:center;gap:8px">
           <input type="number" id="smp-input-${i}" min="0" placeholder="${r['Unit'] ? 'Jumlah ' + r['Unit'] + '...' : 'Input hasil hitung...'}" value="${hasValue ? r.stokFisik : ''}"
             oninput="updateStokFisik(${i}, this.value)"
-            style="flex:1;min-width:0;padding:10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;font-weight:700">
+            style="flex:1;min-width:0;padding:10px;border:1px solid var(--bdr);border-radius:10px;font-size:16px;font-weight:700;background:var(--surface2);color:var(--tx)">
           <button type="button" class="calc-btn" onclick="openCalcModal(${i})" title="Buka kalkulator (termasuk hitung per kemasan)">
             <svg class="ic" style="width:22px;height:22px" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15v3"/></svg>
           </button>
@@ -3130,9 +3257,9 @@ function renderItemDetailPanel(i) {
             <div style="flex:1">Tgl Datang: <b style="color:var(--tx2)">${formatDateOnly(r['Tanggal Kedatangan'])}</b></div>
             <div style="flex:1">Supplier: <b style="color:var(--tx2)">${escapeHtml(r['Supplier'] || '-')}</b></div>
           </div>
-          <input type="text" id="smp-calcnote-${i}" value="${r.calcNote || ''}" placeholder="Cara hitung, mis: 2 kemasan x 250"
+          <input type="text" id="smp-calcnote-${i}" value="${escapeHtml(r.calcNote || '')}" placeholder="Cara hitung, mis: 2 kemasan x 250"
             oninput="updateItemField(${i},'calcNote',this.value)"
-            style="width:100%;margin-top:7px;padding:8px 9px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;color:var(--tx2)">
+            style="width:100%;margin-top:7px;padding:8px 9px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;color:var(--tx2);background:var(--surface2)">
         </div>
 
         <span id="smp-recount-${i}" style="display:block;margin-top:7px">${recountBadge}</span>
@@ -3147,7 +3274,7 @@ function refreshItemBadge(idx) {
   if (walkMode) refreshWalkGroupFor(r);
   const deltaEl = document.getElementById(`smp-delta-${idx}`);
   const recountEl = document.getElementById(`smp-recount-${idx}`);
-  const cardEl = null; // (id smp-card-* tidak ada lagi di layout grup)
+  const cardEl = document.getElementById(`smp-card-${idx}`);
   if (!hasValue) {
     if (deltaEl) deltaEl.innerHTML = `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>`;
     if (recountEl) recountEl.innerHTML = '';
@@ -3160,10 +3287,13 @@ function refreshItemBadge(idx) {
   }
 
   // Sinkronkan badge & border di HEADER grup (yg mungkin masih terlihat sekalipun
-  // sedang collapsed) dgn status gabungan semua baris pada Material Code yg sama.
-  const code = r['Material Code'];
-  if (code) {
-    const siblings = appState.rows.filter(row => row['Material Code'] === code);
+  // sedang collapsed) dgn status gabungan baris yg tampil di grup yg sama.
+  const gKey = materialGroupKey(r, idx);
+  const f = getSamplingFilters();
+  const siblings = (appState.rows || []).filter((row, rowIdx) =>
+    materialGroupKey(row, rowIdx) === gKey && rowMatchesSamplingFilter(row, f)
+  );
+  if (siblings.length) {
     const filled = siblings.filter(row => row.stokFisik !== '' && row.stokFisik !== undefined && row.stokFisik !== null).length;
     const anyRecount = siblings.some(row => {
       if (row.stokFisik === '' || row.stokFisik === undefined || row.stokFisik === null) return false;
@@ -3173,7 +3303,7 @@ function refreshItemBadge(idx) {
     let borderColor, bgColor, headBadge;
     if (anyRecount) {
       borderColor = 'var(--warn)'; bgColor = 'var(--warn-lt)';
-      headBadge = `<span class="status-pill" style="background:#FEF3C7;color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
+      headBadge = `<span class="status-pill" style="background:var(--warn-lt);color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
     } else if (filled === 0) {
       borderColor = 'var(--bdr)'; bgColor = 'var(--card)';
       headBadge = `<span class="status-pill" style="background:var(--bg);color:var(--tx3);border:1.5px dashed var(--bdr)">⏳ Belum Diisi</span>`;
@@ -3186,11 +3316,14 @@ function refreshItemBadge(idx) {
       borderColor = 'var(--blue)'; bgColor = 'var(--blue-lt)';
       headBadge = `<span class="status-pill" style="background:var(--card);color:var(--blue)">${filled}/${siblings.length} terisi</span>`;
     }
-    const gheadEl = document.getElementById(`smp-ghead-${groupDomId(code)}`);
-    const gcardEl = document.getElementById(`smp-groupcard-${groupDomId(code)}`);
+    const domId = groupDomId(gKey);
+    const gheadEl = document.getElementById(`smp-ghead-${domId}`);
+    const gcardEl = document.getElementById(`smp-groupcard-${domId}`);
+    const locBadgeEl = document.getElementById(`smp-locbadge-${domId}`);
     if (gheadEl) gheadEl.innerHTML = headBadge;
     if (gcardEl) gcardEl.style.background = bgColor;
     if (gcardEl) gcardEl.style.borderLeftColor = borderColor;
+    if (locBadgeEl) locBadgeEl.innerHTML = groupLocBadgeHtml(siblings);
   }
 
   const hintEl = document.getElementById(`smp-qhint-${idx}`);
@@ -3203,6 +3336,7 @@ function refreshItemBadge(idx) {
 const scheduleIraRefresh = debounce(() => {
   const rows = appState.rows || [];
   const { ira, needRecount, counted } = computeIRA(rows);
+  populateLokasiFilter(rows);
   refreshScopedUi(rows);
   const fe = document.getElementById('smp-filled'); if (fe) fe.textContent = counted;
   const te = document.getElementById('smp-total'); if (te) te.textContent = evalUnits(rows).length;
@@ -3222,6 +3356,7 @@ function toggleDetail(idx) {
 
 function updateItemField(idx, field, value) {
   const r = appState.rows[idx];
+  if (!r) return;
   invalidateGroups();
   // #16: ingat nilai ASLI (dari master) saat Lokasi/Batch pertama kali diubah, dan tandai barisnya.
   if (field === 'Lokasi' || field === 'Batch') {
@@ -3230,6 +3365,11 @@ function updateItemField(idx, field, value) {
     r[field] = value;
     const el = document.getElementById('smp-edited-' + idx);
     if (el) el.innerHTML = editedNoteHtml(r);
+    if (field === 'Lokasi') {
+      const lp = document.getElementById('smp-locpill-' + idx);
+      if (lp) lp.textContent = `📍 ${String(value || '').trim() || '-'}`;
+    }
+    refreshItemBadge(idx);
   } else {
     r[field] = value;
   }
@@ -3239,7 +3379,7 @@ function editedNoteHtml(r) {
   const parts = [];
   if (r.lokasiAsal && r.lokasiAsal !== (r['Lokasi'] || '')) parts.push(`Lokasi diubah dari “${escapeHtml(r.lokasiAsal)}”`);
   if (r.batchAsal && r.batchAsal !== (r['Batch'] || '')) parts.push(`Batch diubah dari “${escapeHtml(r.batchAsal)}”`);
-  return parts.length ? `<div class="recount-badge" style="background:#EFF6FF;color:var(--blue);margin-top:6px">✎ ${parts.join(' · ')}</div>` : '';
+  return parts.length ? `<div class="recount-badge" style="background:var(--blue-lt);color:var(--blue);margin-top:6px">✎ ${parts.join(' · ')}</div>` : '';
 }
 
 function saveItemNow(idx) {
@@ -3260,12 +3400,26 @@ function saveItemNow(idx) {
 function hasStokValue(v) { return v !== '' && v !== undefined && v !== null; }
 
 function updateStokFisik(idx, value) {
-  if (value !== '' && Number(value) < 0) {
-    value = '0';
-    setStokInputs(idx, '0');
-    showToast('Stok fisik tidak boleh negatif', 'error');
+  const r = appState.rows[idx];
+  if (!r) return;
+  const trimmed = String(value ?? '').trim();
+  if (trimmed === '') {
+    r.stokFisik = '';
+  } else {
+    const num = Number(trimmed);
+    if (!isFinite(num)) {
+      const prev = hasStokValue(r.stokFisik) ? String(r.stokFisik) : '';
+      setStokInputs(idx, prev);
+      return;
+    }
+    if (num < 0) {
+      const prev = hasStokValue(r.stokFisik) ? String(r.stokFisik) : '';
+      setStokInputs(idx, prev);
+      showToast('Stok fisik tidak boleh negatif', 'error');
+      return;
+    }
+    r.stokFisik = num;
   }
-  appState.rows[idx].stokFisik = value === '' ? '' : Number(value);
   invalidateGroups();
   refreshItemBadge(idx);
 
@@ -3417,7 +3571,7 @@ function saveSamplingSession(status, silent, localOnly) {
     groupId: appState.currentAccount.sheetName,
     status: status,
     dataJson: JSON.stringify(enrichedRows),
-    operator: localStorage.getItem('sto_username') || '',
+    operator: localStorage.getItem('sto_username') || appState.config.username || appState.auth.username || '',
     samplingType: document.querySelector('input[name="sampling-mode"]:checked')?.value || 'manual'
   };
 
@@ -3996,6 +4150,7 @@ async function sharedFinish(btn) {
   const setBtn = (t) => { if (btn) { btn.disabled = !!t; btn.innerHTML = t ? `${SVG.loader}<span>${t}</span>` : label; } };
   setBtn('Menyinkronkan...');
   try {
+    document.querySelectorAll('#wk-log input[data-cd]').forEach(inp => walkEditQtyFire(inp));
     for (let n = 0; n < 5 && SH.queue.size; n++) { await shFlush(); if (SH.queue.size) await new Promise(r => setTimeout(r, 1500)); }
     if (SH.queue.size) { showToast('Masih ada hitungan Anda yang belum terkirim. Cek sinyal lalu coba lagi.', 'error'); return; }
     SH.polling = false; await shPoll();
@@ -4068,10 +4223,15 @@ function shOnClosedByOther() {
 // input apa pun — supaya dari awal tahu progresnya akan tertunda sync.
 function updateConnectionBanner() {
   const el = document.getElementById('offline-banner');
-  if (el) el.style.display = navigator.onLine ? 'none' : 'block';
+  if (!el) return;
+  const offline = !navigator.onLine;
+  el.style.display = offline ? 'block' : 'none';
+  document.body.classList.toggle('is-offline', offline);
+  document.body.style.setProperty('--offline-offset', offline ? `${el.offsetHeight || 32}px` : '0px');
 }
 window.addEventListener('online', updateConnectionBanner);
 window.addEventListener('offline', updateConnectionBanner);
+window.addEventListener('resize', () => { if (!navigator.onLine) updateConnectionBanner(); });
 updateConnectionBanner();
 setInterval(flushPendingStoSessions, 30000);
 
@@ -4133,6 +4293,8 @@ function openCalcModal(idx, focusSection) {
   calcExpr = hasValue ? String(r.stokFisik) : '0';
   document.getElementById('calc-display').textContent = calcExpr;
   document.getElementById('modal-calc').classList.add('open');
+  resetModalScroll('modal-calc');
+  syncBodyModalLock();
 
   // Tombol "📦 Per Kemasan" / "📍 Multi Lokasi" di kartu langsung lompat & fokus ke
   // bagian itu, tidak perlu scroll+cari lagi di dalam modal.
@@ -4146,6 +4308,7 @@ function openCalcModal(idx, focusSection) {
 
 function closeCalcModal() {
   document.getElementById('modal-calc').classList.remove('open');
+  syncBodyModalLock();
 }
 
 // Admin bisa hapus sesi SIAPAPUN (termasuk yg sedang aktif dikerjakan operator lain).
@@ -4269,12 +4432,12 @@ function renderMultiLocRows() {
           style="flex:1.4;min-width:0;padding:11px 10px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;background:var(--card)">
         <input type="number" value="${row.qty}" placeholder="Qty" oninput="updateMultiLocRow(${i},'qty',this.value)"
           style="width:72px;padding:11px 8px;border:1px solid var(--bdr);border-radius:9px;font-size:16px;background:var(--card);font-weight:700">
-        <button type="button" onclick="toggleMultiLocCalc(${i})" title="Kalkulator" style="width:36px;height:36px;flex-shrink:0;border-radius:9px;border:1px solid var(--bdr);background:${row.calcOpen ? 'var(--blue-lt)' : '#fff'};color:var(--blue);font-size:16px;display:flex;align-items:center;justify-content:center">🧮</button>
-        <button type="button" onclick="removeMultiLocRow(${i})" style="width:36px;height:36px;flex-shrink:0;border-radius:9px;border:1px solid var(--bdr);background:#FEF2F2;color:#DC2626;font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center">×</button>
+        <button type="button" onclick="toggleMultiLocCalc(${i})" title="Kalkulator" style="width:36px;height:36px;flex-shrink:0;border-radius:9px;border:1px solid var(--bdr);background:${row.calcOpen ? 'var(--blue-lt)' : 'var(--card)'};color:var(--blue);font-size:16px;display:flex;align-items:center;justify-content:center">🧮</button>
+        <button type="button" onclick="removeMultiLocRow(${i})" style="width:36px;height:36px;flex-shrink:0;border-radius:9px;border:1px solid var(--bdr);background:var(--err-lt);color:var(--err);font-size:18px;font-weight:700;display:flex;align-items:center;justify-content:center">×</button>
       </div>
       ${row.calcOpen ? `
       <div style="margin-top:6px;padding:10px;background:var(--blue-lt);border-radius:10px">
-        <div style="background:var(--tx);color:#fff;border-radius:8px;padding:9px 10px;text-align:right;font-size:18px;font-weight:700;margin-bottom:7px;font-family:var(--fm);overflow-x:auto;white-space:nowrap">${row.mcExpr}</div>
+        <div style="background:#0F1E33;color:#fff;border-radius:8px;padding:9px 10px;text-align:right;font-size:18px;font-weight:700;margin-bottom:7px;font-family:var(--fm);overflow-x:auto;white-space:nowrap">${row.mcExpr}</div>
         <div style="display:grid;grid-template-columns:repeat(4,1fr);gap:5px;margin-bottom:7px">
           <button type="button" class="btn btn-secondary btn-sm" onclick="mcClear(${i})">C</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="mcBackspace(${i})">⌫</button>
@@ -4431,6 +4594,7 @@ let _confirmResolve = null;
 function _confirmClose(v) {
   const m = document.getElementById('modal-confirm');
   if (m) m.classList.remove('open');
+  syncBodyModalLock();
   const r = _confirmResolve; _confirmResolve = null;
   if (r) r(v);
 }
@@ -4446,6 +4610,8 @@ function confirmDialog(o) {
     if (o.extraText) { ex.style.display = 'flex'; ex.textContent = o.extraText; ex.onclick = () => _confirmClose('extra'); }
     else ex.style.display = 'none';
     document.getElementById('modal-confirm').classList.add('open');
+    resetModalScroll('modal-confirm');
+    syncBodyModalLock();
     setTimeout(() => ca.focus(), 50);
   });
 }
@@ -4679,7 +4845,7 @@ function testCloudConnection() {
   callApi('getTemplate', {}, { timeout: 15000 }).then(data => {
     if (data.ok) showSuccess('cloud-test-result', 'Koneksi cloud berhasil! Backend v' + (data.version || '2.0'));
     else if (data.authExpired) showError('cloud-test-result', 'Sesi login habis, silakan login ulang');
-    else showError('cloud-test-result', (data.offline ? 'Gagal terhubung: ' : 'Error: ') + escapeHtml(data.error || ''));
+    else showError('cloud-test-result', (data.offline ? 'Gagal terhubung: ' : 'Error: ') + (data.error || ''));
   });
 }
 
@@ -4688,7 +4854,7 @@ let toastTimer = null;
 function showToast(msg, type = 'info') {
   const t = document.getElementById('toast');
   const icon = type === 'success' ? SVG.check : type === 'error' ? SVG.error : SVG.info;
-  t.innerHTML = `${icon}<span>${msg}</span>`;
+  t.innerHTML = `${icon}<span>${escapeHtml(msg)}</span>`;
   t.className = `toast toast-${type} show`;
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
@@ -4706,13 +4872,13 @@ function scheduleStatusClear(elementId, ms) {
 
 function showSuccess(elementId, msg, autoHideMs = 4000) {
   const el = document.getElementById(elementId);
-  if (el) el.innerHTML = `<div class="settings-status success">${SVG.check}<span>${msg}</span></div>`;
+  if (el) el.innerHTML = `<div class="settings-status success">${SVG.check}<span>${escapeHtml(msg)}</span></div>`;
   scheduleStatusClear(elementId, autoHideMs);
 }
 
 function showError(elementId, msg, autoHideMs = 5000) {
   const el = document.getElementById(elementId);
-  if (el) el.innerHTML = `<div class="settings-status error">${SVG.error}<span>${msg}</span></div>`;
+  if (el) el.innerHTML = `<div class="settings-status error">${SVG.error}<span>${escapeHtml(msg)}</span></div>`;
   scheduleStatusClear(elementId, autoHideMs);
 }
 
@@ -4841,9 +5007,10 @@ function handleExcelUpload(event) {
           if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
         });
         const stok = row['Stok Inventory'];
-        if (stok === '' || stok === undefined || stok === null || isNaN(Number(stok))) why.push('Stok Inventory bukan angka');
-        else if (Number(stok) < 0) why.push('Stok Inventory negatif');
-        else if (Number(stok) === 0) zeroRows.push(n);
+        const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
+        if (stokStr === '' || isNaN(Number(stokStr))) why.push('Stok Inventory bukan angka');
+        else if (Number(stokStr) < 0) why.push('Stok Inventory negatif');
+        else if (Number(stokStr) === 0) zeroRows.push(n);
         if (why.length) problems.push({ n, why: why.join(', ') });
       });
 
@@ -4864,7 +5031,7 @@ function handleExcelUpload(event) {
           ${problems.length > 10 ? `<li><span>dan ${problems.length - 10} baris lain</span></li>` : ''}</ul>
           <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Perbaiki file di Excel lalu pilih file lagi (file yang sama boleh).</div></div>`;
       } else {
-        if (zeroRows.length) html += `<div class="settings-status" style="background:#FEF3C7;color:#B45309;margin-bottom:8px">${SVG.warn}<span>${zeroRows.length} baris bernilai stok 0 (baris ${zeroRows.slice(0, 5).join(', ')}${zeroRows.length > 5 ? ', …' : ''}). Server bisa menolaknya.</span></div>`;
+        if (zeroRows.length) html += `<div class="settings-status" style="background:var(--warn-lt);color:var(--warn);margin-bottom:8px">${SVG.warn}<span>${zeroRows.length} baris bernilai stok 0 (baris ${zeroRows.slice(0, 5).join(', ')}${zeroRows.length > 5 ? ', …' : ''}). Server bisa menolaknya.</span></div>`;
         html += `<div class="settings-status success">${SVG.check}<span>${data.length} baris valid, siap diupload</span></div>
           <div style="font-size:11.5px;color:var(--tx3);margin-top:8px">Upload bersifat <b>gabung</b>: baris dengan Kode + Batch + Lokasi yang sama diperbarui, baris baru ditambahkan. Baris lain di gudang ini tidak dihapus.</div>`;
       }
@@ -4964,7 +5131,7 @@ function buildStoExportRows(rows) {
   });
 }
 
-function exportPdf(rowsArg) {
+function exportPdf(rowsArg, exportMeta) {
   if (!appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
@@ -4984,6 +5151,9 @@ function exportPdf(rowsArg) {
   const pageH = doc.internal.pageSize.getHeight();
   const marginX = 14;
   const usableW = pageW - marginX * 2;
+  const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
+  const metaDateObj = (exportMeta && exportMeta.date) ? new Date(exportMeta.date) : new Date();
+  const metaDateStr = isNaN(metaDateObj.getTime()) ? new Date().toLocaleDateString('id-ID') : metaDateObj.toLocaleDateString('id-ID');
 
   // ---- Susun & klasifikasikan data (field name yang benar sesuai struktur appState.rows) ----
   const statusMeta = {
@@ -5003,7 +5173,7 @@ function exportPdf(rowsArg) {
   const matchCount = U.filter(r => r.status === 'match').length;
   const minorCount = U.filter(r => r.status === 'minor').length;
   const majorCount = U.filter(r => r.needRecount).length;
-  const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : 100;
+  const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : null;
 
   // ---- HEADER ----
   let y = 16;
@@ -5031,10 +5201,10 @@ function exportPdf(rowsArg) {
   doc.setTextColor(15, 30, 51);
   const infoLeft = [
     ['Gudang', `${acc.name || '-'} (${acc.sheetName || '-'})`],
-    ['Operator', appState.config.username || '-']
+    ['Operator', metaOp]
   ];
   const infoRight = [
-    ['Tanggal STO', new Date().toLocaleDateString('id-ID')],
+    ['Tanggal STO', metaDateStr],
     ['Toleransi Selisih', `${appState.config.tolerancePercent || 2}%`]
   ];
   let ly = y, ry = y;
@@ -5057,7 +5227,7 @@ function exportPdf(rowsArg) {
     { label: 'Sesuai', value: matchCount, color: [14, 159, 110] },
     { label: 'Toleransi', value: minorCount, color: [10, 93, 176] },
     { label: 'Perlu Ulang', value: majorCount, color: [220, 38, 38] },
-    { label: 'IRA*', value: ira + '%', color: ira >= 98 ? [14, 159, 110] : (ira >= 90 ? [180, 83, 9] : [220, 38, 38]) }
+    { label: 'IRA*', value: ira === null ? '-' : ira + '%', color: ira === null ? [152, 165, 184] : (ira >= 98 ? [14, 159, 110] : (ira >= 90 ? [180, 83, 9] : [220, 38, 38])) }
   ];
   const boxW = usableW / kpis.length;
   kpis.forEach((k, i) => {
@@ -5276,7 +5446,7 @@ function exportPdf(rowsArg) {
   showToast('PDF berhasil diexport', 'success');
 }
 
-function exportExcel(rowsArg) {
+function exportExcel(rowsArg, exportMeta) {
   if (!appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
@@ -5295,6 +5465,9 @@ function exportExcel(rowsArg) {
   }
 
   const acc = appState.currentAccount;
+  const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
+  const metaDateObj = (exportMeta && exportMeta.date) ? new Date(exportMeta.date) : new Date();
+  const metaDateStr = isNaN(metaDateObj.getTime()) ? new Date().toLocaleDateString('id-ID') : metaDateObj.toLocaleDateString('id-ID');
   const statusLabel = {
     match: 'Sesuai',
     minor: 'Toleransi',
@@ -5311,14 +5484,14 @@ function exportExcel(rowsArg) {
   const matchCount = U.filter(r => r.status === 'match').length;
   const minorCount = U.filter(r => r.status === 'minor').length;
   const majorCount = U.filter(r => r.needRecount).length;
-  const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : 100;
+  const ira = filled > 0 ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : null;
 
   const aoa = [
     [appState.config.company || APP_NAME],
     ['Laporan Stock Take Opname (STO)'],
     [],
-    ['Gudang', `${acc.name || '-'} (${acc.sheetName || '-'})`, '', 'Tanggal STO', new Date().toLocaleDateString('id-ID')],
-    ['Operator', appState.config.username || '-', '', 'Toleransi Selisih', `${appState.config.tolerancePercent || 2}%`],
+    ['Gudang', `${acc.name || '-'} (${acc.sheetName || '-'})`, '', 'Tanggal STO', metaDateStr],
+    ['Operator', metaOp, '', 'Toleransi Selisih', `${appState.config.tolerancePercent || 2}%`],
     [],
     ['No', 'Kode Material', 'Nama Material', 'Spesifikasi', 'Tgl Kedatangan', 'Lokasi', 'Batch', 'Supplier', 'Unit', 'Stok Sistem', 'Stok Fisik', 'Selisih', 'Selisih %', 'Cara Hitung', 'Status']
   ];
@@ -5338,7 +5511,7 @@ function exportExcel(rowsArg) {
   aoa.push(['Sesuai', matchCount]);
   aoa.push(['Toleransi', minorCount]);
   aoa.push(['Perlu Ulang', majorCount]);
-  aoa.push(['IRA (%)', ira]);
+  aoa.push(['IRA (%)', ira === null ? '-' : ira]);
 
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [
@@ -5474,7 +5647,7 @@ async function doLogin() {
     document.getElementById('login-password').value = '';
     document.getElementById('login-overlay').style.display = 'none';
     showToast(`Selamat datang, ${res.username}`, 'success');
-    if (lanjutSesi) loadConfig(); else initAppAfterLogin();
+    if (lanjutSesi) { loadConfig(); refreshHomeSummary(); } else initAppAfterLogin();
     flushPendingStoSessions(); // kirim sesi yang tertahan selama sesi habis
   } finally {
     _loginBusy = false;
@@ -5527,6 +5700,10 @@ async function doLogout() {
 
 // ====== INITIALIZATION ======
 function loadConfig() {
+  if (!appState.config.username && appState.auth.username) {
+    appState.config.username = appState.auth.username;
+    localStorage.setItem('sto_username', appState.auth.username);
+  }
   document.getElementById('cloud-sync-url').value = appState.config.cloudSyncUrl;
   document.getElementById('config-company').value = appState.config.company;
   document.getElementById('config-username').value = appState.config.username;
@@ -5537,10 +5714,50 @@ function loadConfig() {
   document.getElementById('account-admin-row').style.display = appState.auth.role === 'admin' ? 'flex' : 'none';
 }
 
+function autoPullAccountsSilent() {
+  if (!appState.config.cloudSyncUrl || !appState.auth.token || navigator.onLine === false) return;
+  callApi('listAccounts', {}, { timeout: 15000 }).then(data => {
+    if (!data || !data.ok || !Array.isArray(data.accounts)) return;
+    let added = 0;
+    data.accounts.forEach(remote => {
+      if (!remote || !remote.sheetName) return;
+      const exists = appState.accounts.some(a => a.sheetName.toLowerCase() === remote.sheetName.toLowerCase());
+      if (!exists) {
+        appState.accounts.push({
+          id: 'acc_' + Date.now() + '_' + added,
+          name: remote.sheetName,
+          sheetName: remote.sheetName,
+          createdAt: new Date().toISOString(),
+          cloudSynced: true
+        });
+        added++;
+      }
+    });
+    if (added > 0) {
+      persistAccounts();
+      renderAccountsList();
+      refreshHomeSummary();
+      updateAccountBars();
+    }
+  }).catch(() => {});
+}
+
 function initAppAfterLogin() {
   loadConfig();
   showPage('page-home');
+  autoPullAccountsSilent();
 }
+
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Escape') return;
+  if (document.getElementById('modal-confirm')?.classList.contains('open')) { _confirmClose(false); return; }
+  if (document.getElementById('modal-calc')?.classList.contains('open')) { closeCalcModal(); return; }
+  if (document.getElementById('modal-session-detail')?.classList.contains('open')) { closeSessionDetail(); return; }
+  if (document.getElementById('modal-ios-install')?.classList.contains('open')) { closeIosInstallModal(); return; }
+  if (document.getElementById('modal-new-item')?.classList.contains('open')) { closeNewItemModal(); return; }
+  if (document.getElementById('modal-new-account')?.classList.contains('open')) { closeNewAccountModal(); return; }
+  if (document.getElementById('modal-settings')?.classList.contains('open')) { toggleSettingsMenu(); return; }
+});
 
 if (!appState.auth.token) {
   document.getElementById('login-overlay').style.display = 'flex';
@@ -5550,10 +5767,91 @@ if (!appState.auth.token) {
   initAppAfterLogin();
 }
 
-// Registrasi Service Worker - wajib untuk PWA installable penuh (bukan cuma Add to Home Screen)
+// ====== PWA INSTALL PROMPT & SERVICE WORKER ======
+let _pwaDeferredPrompt = null;
+const _pwaIsStandalone = () =>
+  (window.matchMedia && window.matchMedia('(display-mode: standalone)').matches) ||
+  window.navigator.standalone === true;
+const _pwaIsIOS = () => /iphone|ipad|ipod/i.test(window.navigator.userAgent || '');
+
+function updatePwaInstallUi() {
+  const installed = _pwaIsStandalone();
+  const canPrompt = !!_pwaDeferredPrompt;
+  const ios = _pwaIsIOS();
+  const menuRow = document.getElementById('menu-pwa-install-row');
+  const setRow = document.getElementById('settings-pwa-install-row');
+  const setDesc = document.getElementById('settings-pwa-install-desc');
+  const setChip = document.getElementById('settings-pwa-install-chip');
+
+  const showInstall = !installed && (canPrompt || ios);
+  if (menuRow) menuRow.style.display = showInstall ? 'flex' : 'none';
+  if (setRow) {
+    if (showInstall) {
+      setRow.style.display = 'flex';
+      setRow.style.cursor = 'pointer';
+      if (setDesc) setDesc.textContent = ios ? 'Panduan pasang ke Layar Utama Safari' : 'Pasang ke layar utama untuk akses cepat & offline';
+      if (setChip) { setChip.textContent = 'Pasang'; setChip.className = 'list-row-chip on'; }
+    } else {
+      setRow.style.display = 'none';
+    }
+  }
+}
+
+function closeIosInstallModal() {
+  document.getElementById('modal-ios-install')?.classList.remove('open');
+  syncBodyModalLock();
+}
+
+async function triggerPwaInstall() {
+  if (_pwaIsStandalone()) return;
+  if (_pwaDeferredPrompt) {
+    const promptEv = _pwaDeferredPrompt;
+    _pwaDeferredPrompt = null;
+    try {
+      await promptEv.prompt();
+      const choice = await promptEv.userChoice;
+      if (choice && choice.outcome === 'accepted') {
+        showToast('Aplikasi RDI-STO berhasil dipasang', 'success');
+      }
+    } catch (e) {}
+    updatePwaInstallUi();
+    return;
+  }
+  if (_pwaIsIOS()) {
+    const m = document.getElementById('modal-ios-install');
+    if (m) {
+      m.classList.add('open');
+      resetModalScroll('modal-ios-install');
+      syncBodyModalLock();
+    }
+  }
+}
+
+window.addEventListener('beforeinstallprompt', (e) => {
+  e.preventDefault();
+  _pwaDeferredPrompt = e;
+  updatePwaInstallUi();
+});
+window.addEventListener('appinstalled', () => {
+  _pwaDeferredPrompt = null;
+  updatePwaInstallUi();
+});
+updatePwaInstallUi();
+
+// Registrasi Service Worker - wajib untuk PWA installable penuh & cache offline
 if ('serviceWorker' in navigator) {
   window.addEventListener('load', () => {
-    navigator.serviceWorker.register('sw.js').catch((err) => {
+    navigator.serviceWorker.register('/sw.js').then((reg) => {
+      reg.addEventListener('updatefound', () => {
+        const nw = reg.installing;
+        if (!nw) return;
+        nw.addEventListener('statechange', () => {
+          if (nw.state === 'installed' && navigator.serviceWorker.controller) {
+            nw.postMessage({ type: 'SKIP_WAITING' });
+          }
+        });
+      });
+    }).catch((err) => {
       console.warn('SW registration failed:', err);
     });
   });

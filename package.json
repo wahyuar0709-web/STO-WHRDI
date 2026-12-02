@@ -1,0 +1,16 @@
+{
+  "name": "rdi-sto",
+  "version": "4.51.0",
+  "private": true,
+  "description": "RDI-STO — Warehouse Stock Taking PWA",
+  "main": "server.js",
+  "scripts": {
+    "dev": "node server.js",
+    "start": "node server.js",
+    "build": "node -e \"console.log('Static site ready')\"",
+    "lint": "node --check server.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  }
+}

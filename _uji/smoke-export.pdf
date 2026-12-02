@@ -1,5 +1,5 @@
 %PDF-1.3
-%ºß¬à
+%ï¿½ß¬ï¿½
 3 0 obj
 <</Type /Page
 /Parent 1 0 R
@@ -509,7 +509,7 @@ BT
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 530.0789763779526993 Td
-(• Selisih \(Qty\) = selisih jumlah apa adanya \(Fisik - Sistem\). Selisih \(%\) = selisih itu diubah ke persentase terhadap stok sistem, rumus: |Fisik - Sistem| / Sistem x) Tj
+(ï¿½ Selisih \(Qty\) = selisih jumlah apa adanya \(Fisik - Sistem\). Selisih \(%\) = selisih itu diubah ke persentase terhadap stok sistem, rumus: |Fisik - Sistem| / Sistem x) Tj
 T* (100%.) Tj
 ET
 BT
@@ -517,7 +517,7 @@ BT
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 511.9372440944881077 Td
-(• Kenapa perlu Selisih \(%\)? Karena selisih Qty saja bisa menyesatkan: selisih 5 pcs itu BESAR untuk stok 10 pcs \(50%\), tapi KECIL untuk stok 10.000 pcs \(0.05%\).) Tj
+(ï¿½ Kenapa perlu Selisih \(%\)? Karena selisih Qty saja bisa menyesatkan: selisih 5 pcs itu BESAR untuk stok 10 pcs \(50%\), tapi KECIL untuk stok 10.000 pcs \(0.05%\).) Tj
 T* (Persentase inilah yang dipakai untuk memutuskan apakah selisih itu wajar atau harus dihitung ulang.) Tj
 ET
 BT
@@ -525,28 +525,28 @@ BT
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 493.7955118110235162 Td
-(• Toleransi = Selisih \(%\) masih dalam batas wajar \(<= 2%\), dianggap wajar \(rounding/human error kecil\), TIDAK wajib dihitung ulang.) Tj
+(ï¿½ Toleransi = Selisih \(%\) masih dalam batas wajar \(<= 2%\), dianggap wajar \(rounding/human error kecil\), TIDAK wajib dihitung ulang.) Tj
 ET
 BT
 /F1 6.8 Tf
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 484.7246456692912489 Td
-(• ULANG! = Selisih \(%\) melebihi batas toleransi \(> 2%\), WAJIB dihitung ulang sebelum sesi STO ditutup.) Tj
+(ï¿½ ULANG! = Selisih \(%\) melebihi batas toleransi \(> 2%\), WAJIB dihitung ulang sebelum sesi STO ditutup.) Tj
 ET
 BT
 /F1 6.8 Tf
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 475.6537795275589815 Td
-(• Tak Tercatat / Hilang! = stok fisik ditemukan tapi tidak ada di sistem, atau sebaliknya stok sistem ada tapi fisik nol — perlu investigasi lebih lanjut.) Tj
+(ï¿½ Tak Tercatat / Hilang! = stok fisik ditemukan tapi tidak ada di sistem, atau sebaliknya stok sistem ada tapi fisik nol ï¿½ perlu investigasi lebih lanjut.) Tj
 ET
 BT
 /F1 6.8 Tf
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 466.5829133858267141 Td
-(• Cara Hitung = catatan metode penghitungan fisik per item, contoh: "2 kemasan x 250 = 500" \(2 kemasan, tiap kemasan isi 250\), agar hasil hitungan bisa) Tj
+(ï¿½ Cara Hitung = catatan metode penghitungan fisik per item, contoh: "2 kemasan x 250 = 500" \(2 kemasan, tiap kemasan isi 250\), agar hasil hitungan bisa) Tj
 T* (ditelusuri/diverifikasi ulang.) Tj
 ET
 BT
@@ -554,7 +554,7 @@ BT
 7.8199999999999994 TL
 0.353 0.392 0.471 rg
 51.0236220472441033 448.4411811023621226 Td
-(• IRA \(Inventory Record Accuracy / Akurasi Catatan Stok\) = KPI standar industri manufaktur untuk mengukur akurasi data stok. Rumus: \(Item Sesuai + Item dalam) Tj
+(ï¿½ IRA \(Inventory Record Accuracy / Akurasi Catatan Stok\) = KPI standar industri manufaktur untuk mengukur akurasi data stok. Rumus: \(Item Sesuai + Item dalam) Tj
 T* (Toleransi\) / Item yang Sudah Dihitung x 100%. Target umum industri: >= 98%.) Tj
 ET
 BT
@@ -616,7 +616,7 @@ BT
 8.0499999999999989 TL
 0.596 0.647 0.722 rg
 251.3699999999999477 22.6771653543306684 Td
-(Halaman 1 dari 1 — RDI-STO) Tj
+(Halaman 1 dari 1 ï¿½ RDI-STO) Tj
 ET
 endstream
 endobj
