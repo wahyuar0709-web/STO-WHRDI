@@ -348,10 +348,16 @@ main{flex:1;padding:16px 16px 108px;position:relative;z-index:1}
 .wk-chip{padding:7px 11px;border-radius:16px;border:1.5px solid var(--bdr);background:var(--bg);color:var(--tx2);font-size:12.5px;font-weight:800;overflow-wrap:anywhere}
 .wk-chip.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue)}
 .wk-hint{font-size:11.5px;font-weight:700;min-height:15px;margin-top:5px}
-.wk-line{display:flex;align-items:center;gap:8px;padding:6px 0;border-top:1px solid var(--divider)}
+.wk-qrow{display:flex;align-items:center;gap:8px}
+.wk-qrow .wk-in{flex:1;min-width:0}
+.wk-qrow .calc-btn{width:48px;height:48px}
+.wk-line{display:flex;align-items:center;gap:6px;padding:6px 0;border-top:1px solid var(--divider)}
 .wk-line .wk-lk{flex:1;min-width:0;font-size:12.5px;font-weight:700;color:var(--tx2);overflow-wrap:anywhere}
-.wk-line input{width:92px;padding:8px;border:1px solid var(--bdr);border-radius:8px;font-size:16px;background:var(--bg);color:var(--tx)}
-.wk-x{width:34px;height:34px;border-radius:8px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-weight:800}
+.wk-line input{width:84px;padding:8px;border:1px solid var(--bdr);border-radius:8px;font-size:16px;background:var(--bg);color:var(--tx)}
+.wk-calc{width:34px;height:34px;flex-shrink:0;border-radius:8px;border:1px solid var(--bdr);background:var(--blue-lt);color:var(--blue);display:flex;align-items:center;justify-content:center;padding:0}
+.wk-calc:active{opacity:.82}
+.wk-calc .ic{width:18px!important;height:18px!important}
+.wk-x{width:34px;height:34px;flex-shrink:0;border-radius:8px;border:1px solid var(--bdr);background:var(--bg);color:var(--tx2);font-weight:800}
 .wk-stats{display:flex;gap:8px;margin:2px 0 10px}
 /* v4.45: Sesi Bersama */
 .sh-bar{background:var(--blue-lt);border:1.5px solid var(--blue);border-radius:16px;padding:10px 12px;margin-bottom:12px;position:sticky;top:0;z-index:5;box-shadow:0 2px 8px rgba(0,0,0,.12)}
@@ -931,6 +937,7 @@ main{padding-bottom:118px}
       <div id="sampling-gudang-picker"></div>
 
       <div id="sampling-local-banner"></div>
+      <div id="sampling-local-shared-banner"></div>
       <div id="sampling-resume-banner"></div>
       <div id="sampling-others-active"></div>
       <div id="sampling-shared-banner"></div>
@@ -1246,7 +1253,7 @@ main{padding-bottom:118px}
 
       <!-- Item yg sama ditemukan lagi di LOKASI LAIN (batch sudah dibedakan dari data awal upload,
            jadi di sini cukup lokasi + qty, tidak perlu batch lagi) -->
-      <button type="button" onclick="toggleMultiLoc()" style="background:var(--bg);border:1px solid var(--bdr);color:var(--blue);font-size:13px;font-weight:800;padding:12px 14px;cursor:pointer;width:100%;text-align:left;border-radius:var(--r-md);margin-top:4px">
+      <button type="button" id="calc-multiloc-toggle" onclick="toggleMultiLoc()" style="background:var(--bg);border:1px solid var(--bdr);color:var(--blue);font-size:13px;font-weight:800;padding:12px 14px;cursor:pointer;width:100%;text-align:left;border-radius:var(--r-md);margin-top:4px">
         📍 Item ini ada di lokasi lain? ▾
       </button>
 
@@ -1715,10 +1722,9 @@ function renderAccountsList() {
 // ====== SAMPLING STO ======
 let samplingSaveTimer = null;
 let _savePending = false;       // true = ada ketikan yang belum sempat di-autosave (timer 1,5 dtk masih jalan)
-// Batas sel Google Sheets = 50.000 karakter. dataJson disimpan utuh dalam 1 sel, jadi di atas batas
-// ini server pasti gagal menyimpan. Beri margin supaya tidak mepet.
-const DATAJSON_MAX_CHARS = 48000;
-const DATAJSON_WARN_CHARS = 40000;
+// Server memecah dataJson ke hingga 5 kolom Google Sheets (5 x 48.000 = 240.000 karakter) agar bebas batas 50k per sel.
+const DATAJSON_MAX_CHARS = 240000;
+const DATAJSON_WARN_CHARS = 200000;
 let _sizeWarnedFor = '';        // sessionId yang sudah diberi peringatan ukuran (supaya toast tidak berulang)
 
 // Jadwalkan autosave (debounce 1,5 dtk). `after` dijalankan setelah simpan dipicu.
@@ -1771,6 +1777,7 @@ function resetSamplingState() {
   document.getElementById('sampling-start-card').style.display = 'block';
   document.getElementById('sampling-resume-banner').innerHTML = '';
   document.getElementById('sampling-local-banner').innerHTML = '';
+  const lsb = document.getElementById('sampling-local-shared-banner'); if (lsb) { lsb.innerHTML = ''; delete lsb.dataset.sid; }
 }
 
 function onSamplingModeChange() {
@@ -1862,16 +1869,22 @@ function refreshSamplingVisibility() {
   const myUsername = appState.auth.username || appState.config.username || '';
   const isAdmin = appState.auth.role === 'admin';
 
-  callApi('sharedList', { sheetName: appState.currentAccount.sheetName }).then(d => shRenderBanner(d && d.ok ? (d.sessions || []) : [])).catch(() => {});
-  callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName })
+  callApi('sharedList', { sheetName: appState.currentAccount.sheetName }).then(d => {
+    const list = (d && d.ok) ? (d.sessions || []) : [];
+    shRenderBanner(list);
+    const lsb = $id('sampling-local-shared-banner');
+    if (lsb && lsb.dataset.sid && list.some(s => s.sessionId === lsb.dataset.sid)) lsb.innerHTML = '';
+  }).catch(() => {});
+  callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName, activeOnly: true })
   .then(data => {
     if (!data.ok) return; // AUTH_EXPIRED sudah ditangani callApi (layar login muncul)
     const sessions = data.sessions || [];
     const drafts = sessions.filter(s => s.status === 'draft');
+    const myLow = myUsername.toLowerCase();
 
     // Punya sesi sendiri yang belum selesai -> tawarkan lanjutkan.
-    // Dicocokkan by operator, supaya TIDAK menawarkan "lanjutkan" untuk sesi draft milik orang lain.
-    const myDraft = drafts.find(s => s.operator === myUsername);
+    // Dicocokkan by operator (case-insensitive), supaya TIDAK menawarkan "lanjutkan" untuk sesi draft milik orang lain.
+    const myDraft = drafts.find(s => String(s.operator || '').toLowerCase() === myLow);
     const banner = document.getElementById('sampling-resume-banner');
     const localBn = document.getElementById('sampling-local-banner');
     if (myDraft && localBn && localBn.dataset.sid === myDraft.sessionId) localBn.innerHTML = ''; // satu banner saja untuk sesi yang sama
@@ -1896,7 +1909,7 @@ function refreshSamplingVisibility() {
     // Sesi draft milik OPERATOR LAIN di gudang yang sama -> tampilkan sebagai info,
     // supaya tidak terjadi dobel-hitung/tabrakan kerja tanpa sepengetahuan tim.
     // Admin dapat tombol hapus di sini juga -> bisa kontrol/batalkan sesi siapapun.
-    const others = drafts.filter(s => s.operator !== myUsername);
+    const others = drafts.filter(s => String(s.operator || '').toLowerCase() !== myLow);
     const othersEl = document.getElementById('sampling-others-active');
     if (!others.length) { othersEl.innerHTML = ''; return; }
 
@@ -1945,17 +1958,40 @@ async function startSampling() {
   btn.disabled = true;
   btn.innerHTML = `${SVG.loader}<span>Mengecek sesi aktif...</span>`;
 
-  // Cegah tabrakan: kalau operator LAIN masih punya sesi draft aktif di gudang yang
-  // sama, peringatkan tegas dulu sebelum mulai — supaya tidak dobel-hitung atau
-  // saling timpa data (last-write-wins di server).
+  // Cegah tabrakan: cek Sesi Bersama aktif atau sesi draft operator lain di gudang yang sama.
   try {
-    const chk = await callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName });
-    if (chk.authExpired) {
+    const [chk, shChk] = await Promise.all([
+      callApi('listGroupSessions', { groupId: appState.currentAccount.sheetName, activeOnly: true }),
+      callApi('sharedList', { sheetName: appState.currentAccount.sheetName })
+    ]);
+    if (chk.authExpired || (shChk && shChk.authExpired)) {
       btn.disabled = false;
       btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
       return;
     }
-    const myDraftSrv = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator === myUsername) : null;
+    const activeShared = (shChk && shChk.ok && shChk.sessions && shChk.sessions[0]) || (chk.ok ? (chk.sessions || []).find(s => s.status === 'shared') : null);
+    if (activeShared) {
+      const joinChoice = await confirmDialog({
+        title: 'Ada Sesi Bersama aktif',
+        html: `<b>${escapeHtml(activeShared.creator || 'Operator lain')}</b> sedang menjalankan Sesi Bersama di gudang ini${activeShared.active ? ` (${activeShared.active} HP aktif)` : ''}.<br><br>Sebaiknya gabung ke Sesi Bersama agar hitungan tim tergabung otomatis dan tidak dobel hitung.`,
+        okText: 'Gabung Sesi Bersama',
+        extraText: 'Tetap Mulai Sesi Tunggal',
+        cancelText: 'Batal'
+      });
+      if (joinChoice === 'ok') {
+        btn.disabled = false;
+        btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
+        sharedStartOrJoin(activeShared.sessionId);
+        return;
+      }
+      if (joinChoice !== 'extra') {
+        btn.disabled = false;
+        btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg>Mulai STO`;
+        return;
+      }
+    }
+    const myLow = myUsername.toLowerCase();
+    const myDraftSrv = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && String(s.operator || '').toLowerCase() === myLow) : null;
     if (myDraftSrv) {
       const d = myDraftSrv.stats.match + myDraftSrv.stats.over + myDraftSrv.stats.short;
       const lanjutLama = await confirmDialog({ title: 'Ada sesi belum selesai', html: `Anda masih punya sesi STO yang belum selesai (${d}/${myDraftSrv.stats.total} item). Lanjutkan sesi itu?`, okText: 'Lanjutkan Sesi Lama', cancelText: 'Pilihan Lain' });
@@ -1972,7 +2008,7 @@ async function startSampling() {
         return;
       }
     }
-    const otherDraft = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && s.operator !== myUsername) : null;
+    const otherDraft = chk.ok ? (chk.sessions || []).find(s => s.status === 'draft' && String(s.operator || '').toLowerCase() !== myLow) : null;
     if (otherDraft) {
       const done = otherDraft.stats.match + otherDraft.stats.over + otherDraft.stats.short;
       const pct = otherDraft.stats.total ? Math.round((done / otherDraft.stats.total) * 100) : 0;
@@ -2194,6 +2230,8 @@ async function showLocalResumeBanner() {
   const el = document.getElementById('sampling-local-banner');
   if (!el) return;
   el.innerHTML = ''; delete el.dataset.sid;
+  const lsb = $id('sampling-local-shared-banner');
+  if (lsb) { lsb.innerHTML = ''; delete lsb.dataset.sid; }
   const acc = appState.currentAccount;
   if (!acc) return;
   try {
@@ -2201,26 +2239,50 @@ async function showLocalResumeBanner() {
     const finalSid = localStorage.getItem('sto_final_sid');
     const curSid = localStorage.getItem('sto_session_id');
     const cand = all
-      .filter(r => r.payload && r.payload.status !== 'final' && r.sessionId !== finalSid && r.payload.dataJson &&
+      .filter(r => !r.isSharedSnapshot && r.payload && r.payload.status !== 'final' && r.sessionId !== finalSid && r.payload.dataJson &&
         r.payload.sheetName === acc.sheetName && (r.sessionId === curSid || !r.synced))
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
-    if (!cand) return;
     if (appState.sessionId && (appState.rows || []).length) return; // sementara sudah ada sesi aktif di layar
     if (appState.currentAccount !== acc) return;
-    let rows; try { rows = JSON.parse(cand.payload.dataJson); } catch (e) { return; }
-    const filled = rows.filter(r => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
-    el.dataset.sid = cand.sessionId;
-    el.innerHTML = `
-      <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
-        <div style="padding:14px 16px">
-          <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Sesi di HP ini belum selesai</div>
-          <div style="font-size:12px;color:var(--tx3);margin-bottom:${cand.synced ? '10' : '4'}px">
-            Progress: ${filled}/${rows.length} item · Terakhir: ${fmtTs(cand.updatedAt || Date.now())}
+    if (cand) {
+      let rows; try { rows = JSON.parse(cand.payload.dataJson); } catch (e) { rows = null; }
+      if (rows) {
+        const filled = rows.filter(r => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
+        el.dataset.sid = cand.sessionId;
+        el.innerHTML = `
+          <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
+            <div style="padding:14px 16px">
+              <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Sesi di HP ini belum selesai</div>
+              <div style="font-size:12px;color:var(--tx3);margin-bottom:${cand.synced ? '10' : '4'}px">
+                Progress: ${filled}/${rows.length} item · Terakhir: ${fmtTs(cand.updatedAt || Date.now())}
+              </div>
+              ${cand.synced ? '' : `<div style="font-size:11.5px;font-weight:700;color:#B45309;margin-bottom:10px">Belum tersinkron ke server</div>`}
+              <button class="btn btn-primary" onclick="resumeSampling('${escapeHtml(cand.sessionId)}')">Lanjutkan Sesi Ini</button>
+            </div>
+          </div>`;
+      }
+    }
+    const myLow = shMe().toLowerCase();
+    const shCand = all
+      .filter(r => r.isSharedSnapshot && r.status === 'shared' && r.sheetName === acc.sheetName && r.sid && r.sid !== finalSid &&
+        String(r.user || '').toLowerCase() === myLow && Array.isArray(r.master) && r.master.length)
+      .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
+    if (shCand && lsb) {
+      let qCount = 0;
+      try { qCount = JSON.parse(localStorage.getItem('sto_shq_' + shCand.sid + '_' + shMe()) || '[]').length; } catch (e) {}
+      lsb.dataset.sid = shCand.sid;
+      lsb.innerHTML = `
+        <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
+          <div style="padding:14px 16px">
+            <div style="font-weight:800;color:var(--tx);margin-bottom:4px">👥 Sesi Bersama tersimpan di HP ini</div>
+            <div style="font-size:12px;color:var(--tx3);margin-bottom:${qCount ? '4' : '10'}px">
+              Pembuat: ${escapeHtml(shCand.creator || '-')} · ${shCand.master.length} item master · Terakhir: ${fmtTs(shCand.updatedAt || Date.now())}
+            </div>
+            ${qCount ? `<div style="font-size:11.5px;font-weight:700;color:#B45309;margin-bottom:10px">${qCount} hitungan menunggu kirim ke server</div>` : ''}
+            <button class="btn btn-primary" onclick="resumeSharedOffline('${escapeHtml(shCand.sid)}')">Lanjutkan Sesi Bersama</button>
           </div>
-          ${cand.synced ? '' : `<div style="font-size:11.5px;font-weight:700;color:#B45309;margin-bottom:10px">Belum tersinkron ke server</div>`}
-          <button class="btn btn-primary" onclick="resumeSampling('${escapeHtml(cand.sessionId)}')">Lanjutkan Sesi Ini</button>
-        </div>
-      </div>`;
+        </div>`;
+    }
   } catch (e) { /* IndexedDB tak tersedia: tidak ada banner lokal */ }
 }
 
@@ -2597,7 +2659,7 @@ let _walkBatches = [];
 let _walkPend = [];
 let _walkIdxCache = null, _walkIdxRef = null, _walkIdxLen = -1;
 
-function walkReset() { walkSel = null; walkShowPending = false; walkRecent = []; _walkSug = []; }
+function walkReset() { walkSel = null; walkShowPending = false; walkRecent = []; _walkSug = []; walkCalcNoteDraft = ''; }
 
 function updateWalkToggleUi() {
   const b = $id('smp-walk-toggle');
@@ -2615,6 +2677,7 @@ function toggleWalkMode() {
   smpRenderLimit = SMP_PAGE;
   smpStatusFilter = 'all';
   walkSel = null;
+  walkCalcNoteDraft = '';
   renderSamplingList();
   showToast(walkMode ? 'Mode Jalan aktif — cari item yang ditemukan, lalu isi batch, lokasi, qty' : 'Mode Jalan dimatikan', 'info');
 }
@@ -2701,7 +2764,10 @@ function renderWalkEntry() {
     <div id="wk-shhint"></div>
     <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
     <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
-    <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" oninput="walkQtyHint()" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
+    <div class="wk-qrow">
+      <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" oninput="onWalkQtyInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
+      <button type="button" class="calc-btn" onclick="openWalkEntryCalc()" title="Kalkulator (hitung per kemasan)" aria-label="Buka kalkulator">${SVG_CALC}</button>
+    </div>
     <div class="wk-hint" id="wk-qhint" style="color:var(--warn)"></div>
     <div id="wk-status" style="margin-top:8px"></div>
     <button type="button" class="btn btn-primary" style="width:100%;margin-top:10px" onclick="walkSave()">
@@ -2710,6 +2776,11 @@ function renderWalkEntry() {
   </div>`;
   if (_walkBatches.length === 1) walkSetBatch(0, true);
   walkBatchHint();
+}
+
+function onWalkQtyInput() {
+  walkCalcNoteDraft = '';
+  walkQtyHint();
 }
 
 function walkQtyHint() {
@@ -2748,6 +2819,7 @@ function walkPick(n) {
   const it = _walkSug[n];
   if (!it) return;
   walkSel = it;
+  walkCalcNoteDraft = '';
   renderWalkEntry();
   focusWalkNext();
 }
@@ -2758,6 +2830,7 @@ function walkPickGroup(n) {
   if (!g) return;
   const r = g.rows[0];
   walkSel = { code: r['Material Code'], name: r['Material Name'] || '', spek: r['Spesifikasi'] || '', unit: r['Unit'] || '', supplier: r['Supplier'] || '' };
+  walkCalcNoteDraft = '';
   renderWalkEntry();
   const b = $id('wk-batch');
   if (b) { b.value = String(r['Batch'] || '').trim(); walkBatchHint(); }
@@ -2772,6 +2845,7 @@ function focusWalkNext() {
 
 function walkClear() {
   walkSel = null;
+  walkCalcNoteDraft = '';
   renderWalkEntry();
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
 }
@@ -2820,11 +2894,12 @@ function walkSave() {
     if (hasStokValue(tgt.stokFisik)) {
       const prev = Number(tgt.stokFisik) || 0;
       tgt.stokFisik = prev + qty;
-      tgt.calcNote = (tgt.calcNote ? tgt.calcNote + ' ; ' : '') + `+${qty} (tambahan, Mode Jalan)`;
+      const notePart = walkCalcNoteDraft ? walkCalcNoteDraft : `+${qty} (tambahan, Mode Jalan)`;
+      tgt.calcNote = (tgt.calcNote ? tgt.calcNote + ' ; ' : '') + notePart;
       msg = `Ditambahkan ke hitungan lokasi ini: ${prev} + ${qty} = ${tgt.stokFisik}`;
     } else {
       tgt.stokFisik = qty;
-      tgt.calcNote = tgt.calcNote || 'Mode Jalan';
+      tgt.calcNote = walkCalcNoteDraft || tgt.calcNote || 'Mode Jalan';
       msg = 'Tersimpan';
     }
   } else {
@@ -2840,7 +2915,7 @@ function walkSave() {
       'Tanggal Kedatangan': '',
       stokSistem: 0,
       stokFisik: qty,
-      calcNote: 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master',
+      calcNote: walkCalcNoteDraft || 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master',
       rakAdded: true
     });
     msg = 'Tersimpan (lokasi/batch baru)';
@@ -2852,6 +2927,7 @@ function walkSave() {
   const g = groupMap().get(key);
   const code = walkSel.code;
   walkSel = null;
+  walkCalcNoteDraft = '';
   renderWalkEntry();
   renderWalkLog();
   scheduleAutosave();
@@ -2966,14 +3042,22 @@ function renderWalkLog() {
         const tag = r.rakAdded ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
         // v4.48 (U6): sesi bersama — rincian per operator; ✕ hanya bila ada hitungan saya
         const shMine = (appState.shared && SH) ? SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '')) : null;
+        let shOthersSum = 0;
+        if (appState.shared && SH) {
+          const meKey = shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+          const kLoc = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+          SH.entries.forEach(e => { if (!e.del && e.eid !== meKey && shKeyOf(e.code, e.batch, e.lokasi) === kLoc) shOthersSum += Number(e.qty) || 0; });
+        }
         const shNote = (appState.shared && SH && r.calcNote) ? `<div style="font-size:11px;color:var(--tx3);font-weight:600">${escapeHtml(r.calcNote)}</div>` : '';
+        const shRoleHint = (appState.shared && SH && r.calcNote && r.calcNote.includes('+')) ? `<div style="font-size:10.5px;color:var(--blue);font-weight:700">Total gabungan tim di lokasi ini</div>` : '';
         const xBtn = (appState.shared && SH && !(shMine && !shMine.del)) ? '' : null; // '' = sembunyikan ✕
         if (!own) {
           return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
         }
         const dh = decimalHint(r);
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="Qty ${lk}">
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
+          <button type="button" class="wk-calc" onclick="openWalkLogCalc(this)" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
           ${xBtn === '' ? '' : `<button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
       const perRow = !g.walk ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
@@ -3155,7 +3239,7 @@ function saveNewItem() {
   // v4.47: sesi bersama — layar dibangun ulang dari master + catatan, jadi item baru HARUS jadi catatan (dikirim ke server).
   if (appState.shared && SH) {
     if (!lokasi) { showError('newitem-status', 'Lokasi wajib diisi di sesi bersama'); return; }
-    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, Number(fisikRaw), 'add');
+    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, Number(fisikRaw), 'add', 'Item baru');
     try { walkTouch(code, batch); } catch (e) {}
     expandedGroups.add(code.toLowerCase());
     closeNewItemModal();
@@ -3669,9 +3753,9 @@ async function flushPendingStoSessions() {
   }
 }
 window.addEventListener('online', flushPendingStoSessions);
-window.addEventListener('pagehide', flushAutosaveNow);
+window.addEventListener('pagehide', () => { flushAutosaveNow(); if (typeof shSaveLocalSnap === 'function') shSaveLocalSnap(); });
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden) { flushAutosaveNow(); return; }
+  if (document.hidden) { flushAutosaveNow(); if (typeof shSaveLocalSnap === 'function') shSaveLocalSnap(); return; }
   if (!document.hidden) { flushPendingStoSessions(); if (typeof samplingVisibilityTimer !== 'undefined' && samplingVisibilityTimer) refreshSamplingVisibility(); }
 });
 
@@ -3713,11 +3797,13 @@ function shRebuild() {
     }
     r.stokFisik = (hasStokValue(r.stokFisik) ? Number(r.stokFisik) : 0) + (Number(e.qty) || 0);
     if (!ops.has(r)) ops.set(r, []);
-    ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0 });
+    ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0, note: e.note || '' });
     touched.add(wkNorm(e.code) + '\u0001' + wkNorm(e.batch));
   });
   ops.forEach((l, r) => {
-    r.calcNote = l.length > 1 ? 'Sesi bersama: ' + l.map(x => `${x.op} ${x.qty}`).join(' + ') : 'Sesi bersama: ' + (l[0].op || '');
+    const base = l.length > 1 ? 'Sesi bersama: ' + l.map(x => `${x.op} ${x.qty}`).join(' + ') : 'Sesi bersama: ' + (l[0].op || '');
+    const notes = [...new Set(l.map(x => String(x.note || '').trim()).filter(Boolean))];
+    r.calcNote = notes.length ? `${base} (${notes.join(' ; ')})` : base;
   });
   rows.forEach(r => { if (touched.has(gkey(r))) r.walk = true; });
   appState.rows = rows;
@@ -3729,9 +3815,15 @@ function shRebuild() {
 
 function shUpdateStats() {
   const rows = appState.rows || [];
-  const t = $id('smp-total'), f = $id('smp-filled');
-  if (t) t.textContent = rows.length;
-  if (f) f.textContent = rows.filter(r => hasStokValue(r.stokFisik)).length;
+  const { ira, needRecount, counted } = computeIRA(rows);
+  const t = $id('smp-total'), f = $id('smp-filled'), iraEl = $id('smp-ira'), iraCard = $id('smp-ira-card');
+  if (t) t.textContent = evalUnits(rows).length;
+  if (f) f.textContent = counted;
+  if (iraEl) iraEl.textContent = `${iraLabel(ira, counted)} / ${needRecount}`;
+  if (iraCard) {
+    iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
+    iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
+  }
 }
 
 // ---- antrian kirim (offline-safe)
@@ -3800,7 +3892,7 @@ function shMerge(list) {
   list.forEach(e => {
     if (SH.queue.has(e.eid)) return; // versi lokal menunggu kirim: menang
     const cur = SH.entries.get(e.eid);
-    if (cur && Number(cur.qty) === Number(e.qty) && !!cur.del === !!e.del) { cur.seq = e.seq; cur.op = e.op; return; }
+    if (cur && Number(cur.qty) === Number(e.qty) && !!cur.del === !!e.del && String(cur.note || '') === String(e.note || '')) { cur.seq = e.seq; cur.op = e.op; return; }
     SH.entries.set(e.eid, { ...e, del: !!e.del }); ch = true;
   });
   return ch;
@@ -3822,7 +3914,7 @@ async function shPoll() {
     if (d.finishedAt) SH.finTs = d.finishedAt;
     const changed = (d.entries && d.entries.length) ? shMerge(d.entries) : false;
     if (typeof d.seq === 'number' && d.seq > SH.since) SH.since = d.seq;
-    if (changed) shApplyChange();
+    if (changed) { shApplyChange(); shScheduleSnapSave(); }
     if (d.status === 'final' && SH.status === 'shared') { shOnClosedByOther(); return; }
   } else if (d && d.code === 'NOT_FOUND') { shOnAborted(); return; }
   shRenderBar();
@@ -3833,29 +3925,38 @@ function shApplyChange() {
   shUpdateStats();
   shEntryHint();
   const a = document.activeElement;
-  if (a && a.closest && a.closest('#wk-log')) { SH.dirty = true; scheduleIraRefresh(); return; } // jangan ganggu ketikan
+  if (a && a.closest && a.closest('#wk-log')) { SH.dirty = true; shRenderBar(); scheduleIraRefresh(); return; } // jangan ganggu ketikan
+  SH.dirty = false;
   renderWalkLog();
   scheduleIraRefresh();
 }
 document.addEventListener('focusout', () => {
-  if (SH && SH.dirty) setTimeout(() => { if (SH && SH.dirty && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#wk-log'))) { SH.dirty = false; renderWalkLog(); } }, 150);
+  if (SH && SH.dirty) setTimeout(() => { if (SH && SH.dirty && !(document.activeElement && document.activeElement.closest && document.activeElement.closest('#wk-log'))) { SH.dirty = false; renderWalkLog(); shRenderBar(); } }, 150);
 });
 window.addEventListener('online', () => { if (SH) { shFlush(); shSchedulePoll(200); } });
 document.addEventListener('visibilitychange', () => { if (SH && !document.hidden) { shSchedulePoll(100); shFlush(); } });
 
 // ---- tulis hitungan milik SAYA
-function shSetMine(sel, batch, lok, qty, mode) {
+function shSetMine(sel, batch, lok, qty, mode, note) {
   const me = shMe(), eid = shEid(me, sel.code, batch, lok), cur = SH.entries.get(eid);
   const live = cur && !cur.del;
   const e = live ? { ...cur } : { eid, code: sel.code, name: sel.name || '', spek: sel.spek || '', unit: sel.unit || '', supplier: sel.supplier || '', batch: batch, lokasi: lok, note: '', op: me };
   e.qty = mode === 'add' ? (live ? Number(cur.qty) || 0 : 0) + qty : qty;
   e.del = mode === 'del';
+  if (e.del) {
+    e.note = '';
+  } else if (typeof note === 'string') {
+    const cleanNote = note.trim();
+    if (cleanNote) {
+      e.note = (mode === 'add' && live && cur.note && cur.note !== cleanNote) ? (cur.note + ' ; ' + cleanNote).slice(0, 200) : cleanNote.slice(0, 200);
+    }
+  }
   e.isNew = !SH.master.some(r => wkNorm(r['Material Code']) === wkNorm(sel.code));
   e.ts = new Date().toISOString();
   e.seq = cur ? cur.seq : 0;
   SH.entries.set(eid, e);
   SH.queue.set(eid, e);
-  shPersistQueue(); shSchedulePush(); shRebuild(); shRenderBar();
+  shPersistQueue(); shScheduleSnapSave(); shSchedulePush(); shRebuild(); shRenderBar();
 }
 
 // v4.47: hitungan operator LAIN untuk kode+batch (semua lokasi) dan di lokasi yang sama. Fungsi murni (dites di luar browser).
@@ -3912,12 +4013,13 @@ function shWalkSave(batch, lok, qty) {
   SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) others.push(`${e.op} ${e.qty}`); });
   const had = SH.entries.get(shEid(me, sel.code, batch, lok));
   const prev = had && !had.del ? Number(had.qty) || 0 : null;
-  shSetMine(sel, batch, lok, qty, 'add');
+  shSetMine(sel, batch, lok, qty, 'add', walkCalcNoteDraft || undefined);
   walkLok = lok;
   try { localStorage.setItem('sto_walk_lok', lok); } catch (e) {}
   const g = groupMap().get(wkNorm(sel.code) + '\u0001' + wkNorm(batch));
   const code = sel.code;
   walkSel = null;
+  walkCalcNoteDraft = '';
   renderWalkEntry(); renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
   let msg = prev !== null ? `Ditambahkan: ${prev} + ${qty} = ${prev + qty}` : 'Tersimpan';
   if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')} (dijumlahkan)`;
@@ -3926,15 +4028,26 @@ function shWalkSave(batch, lok, qty) {
 }
 
 // Edit qty di log = total di lokasi itu. Bagian saya = total - hitungan operator lain.
-function shEditQty(i, v, el) {
+function shEditQty(i, v, el, note) {
   const r = appState.rows[i];
   if (!r || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
   const me = shMe(), k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
   let others = 0; const who = [], myEid0 = shEid(me, r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
   SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
+  if (el && el.dataset && el.dataset.others !== undefined && el.dataset.others !== '') {
+    const renderedOthers = Number(el.dataset.others);
+    if (!isNaN(renderedOthers) && renderedOthers !== others) {
+      showToast(`Hitungan tim di lokasi ini baru berubah (${renderedOthers} → ${others}). Total gabungan disesuaikan.`, 'info');
+    }
+    el.dataset.others = String(others);
+  }
   let mine = Number(v) - others;
-  if (mine < 0) { mine = 0; if (el) el.value = others; showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini — total tidak bisa di bawah itu`, 'info'); }
-  shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', mine, 'set');
+  if (mine < 0) {
+    mine = 0;
+    if (el) { el.value = others; el._last = String(others); }
+    showToast(`Sudah ${others} dihitung oleh ${who.join(', ')} di lokasi ini — total tidak bisa di bawah itu`, 'info');
+  }
+  shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', mine, 'set', note);
   shUpdateStats();
   const ji = el ? shRowIdxFromEl(el) : -1;
   const nr = appState.rows[ji >= 0 ? ji : i];
@@ -3965,7 +4078,7 @@ function shUpdateFinishBtn() {
   ['smp-export-pdf', 'smp-export-xls'].forEach(id => { const x = $id(id); if (x) x.style.display = live ? 'none' : ''; });
   const eh = $id('smp-export-hint'); if (eh) eh.style.display = live ? 'block' : 'none';
   if (!b) return;
-  const can = !SH || !SH.creator || SH.creator === shMe() || appState.auth.role === 'admin';
+  const can = !SH || !SH.creator || String(SH.creator).toLowerCase() === shMe().toLowerCase() || appState.auth.role === 'admin';
   b.disabled = !can;
   if (h) {
     if (SH && !can) { h.style.display = 'block'; h.textContent = 'Hanya ' + SH.creator + ' (pembuat sesi) atau admin yang bisa menyelesaikan. Layar ini pindah otomatis ke hasil saat sesi ditutup.'; }
@@ -3981,10 +4094,12 @@ function shRenderBar() {
   el.style.display = 'block';
   const act = (SH.parts || []).filter(p => p.ago < 120);
   const q = SH.queue.size;
+  const dirtyHint = SH.dirty ? ' · pembaruan tim siap (ketuk luar kolom)' : '';
   const st = SH.status === 'final' ? '🔒 Sesi sudah diselesaikan'
     : (navigator.onLine === false ? `⚠ Offline — ${q || 'hitungan'} dikirim saat sinyal kembali`
-    : (q ? `⏳ ${q} hitungan menunggu kirim` : (SH.lastSync ? `✓ Tersinkron ${new Date(SH.lastSync).toLocaleTimeString('id-ID')}` : 'Menghubungkan…')));
-  const chips = (SH.parts || []).map(p => `<span class="sh-chip${p.ago < 120 ? ' on' : ''}">${escapeHtml(p.u)}${p.u === SH.creator ? ' ★' : ''}</span>`).join('');
+    : (q ? `⏳ ${q} hitungan menunggu kirim` : (SH.lastSync ? `✓ Tersinkron ${new Date(SH.lastSync).toLocaleTimeString('id-ID')}` : 'Menghubungkan…'))) + dirtyHint;
+  const crLow = String(SH.creator || '').toLowerCase();
+  const chips = (SH.parts || []).map(p => `<span class="sh-chip${p.ago < 120 ? ' on' : ''}">${escapeHtml(p.u)}${String(p.u || '').toLowerCase() === crLow ? ' ★' : ''}</span>`).join('');
   el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}`;
 }
 
@@ -4008,12 +4123,92 @@ function shRenderBanner(list) {
         <button class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" onclick="sharedStartOrJoin('${escapeHtml(s.sessionId)}')">Gabung</button>
       </div>
       ${shBannerPendingNote(s.sessionId)}
-      ${(s.creator === shMe() || appState.auth.role === 'admin') ? `<div style="padding:0 16px 12px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px" onclick="shAbortSession('${escapeHtml(s.sessionId)}')">Tutup sesi (tanpa hasil)</button></div>` : ''}
+      ${(String(s.creator || '').toLowerCase() === shMe().toLowerCase() || appState.auth.role === 'admin') ? `<div style="padding:0 16px 12px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px" onclick="shAbortSession('${escapeHtml(s.sessionId)}')">Tutup sesi (tanpa hasil)</button></div>` : ''}
     </div>`).join('');
 }
 
-// ---- mulai / gabung
+// ---- mulai / gabung & snapshot offline Sesi Bersama
+let _shSnapTimer = null;
+function shSnapKey(sid) { return 'sh_snap_' + sid + '_' + shMe().toLowerCase(); }
+function shSaveLocalSnap() {
+  if (!SH || !SH.sid || SH.status !== 'shared' || !appState.currentAccount || !shMe() || !Array.isArray(SH.master) || !SH.master.length) return;
+  StoLocalDB.put({
+    sessionId: shSnapKey(SH.sid),
+    isSharedSnapshot: true,
+    sid: SH.sid,
+    creator: SH.creator || '',
+    user: shMe(),
+    sheetName: appState.currentAccount.sheetName,
+    status: SH.status,
+    since: SH.since || 0,
+    master: SH.master,
+    entries: [...SH.entries.entries()],
+    updatedAt: Date.now(),
+    synced: true
+  }).catch(() => {});
+}
+function shScheduleSnapSave() {
+  clearTimeout(_shSnapTimer);
+  _shSnapTimer = setTimeout(shSaveLocalSnap, 400);
+}
+function shMarkLocalSnapStatus(sid, status) {
+  if (!sid || !shMe()) return;
+  clearTimeout(_shSnapTimer);
+  StoLocalDB.get(shSnapKey(sid)).then(rec => {
+    if (!rec) return;
+    rec.status = status;
+    rec.updatedAt = Date.now();
+    rec.synced = true;
+    return StoLocalDB.put(rec);
+  }).catch(() => {});
+}
+
+async function resumeSharedOffline(sid, silent) {
+  if (!appState.currentAccount || !shMe()) return false;
+  const rec = await StoLocalDB.get(shSnapKey(sid)).catch(() => null);
+  if (!rec || !rec.isSharedSnapshot || rec.status !== 'shared' || rec.sheetName !== appState.currentAccount.sheetName || !Array.isArray(rec.master) || !rec.master.length) {
+    if (!silent) showToast('Snapshot sesi bersama tidak ditemukan di HP ini', 'error');
+    return false;
+  }
+  shStop();
+  SH = {
+    sid: rec.sid,
+    creator: rec.creator || '',
+    master: rec.master.map(it => ({ ...it, stokFisik: '' })),
+    entries: new Map(rec.entries || []),
+    queue: new Map(),
+    since: rec.since || 0,
+    status: 'shared',
+    parts: [],
+    pollT: null,
+    pushT: null,
+    lastSync: rec.updatedAt || 0,
+    lastOk: 0,
+    fail: 0
+  };
+  shLoadQueue();
+  appState.shared = true;
+  appState.sessionId = sid;
+  walkReset();
+  walkMode = true;
+  shRebuild();
+  $id('sampling-start-card').style.display = 'none';
+  ['sampling-resume-banner', 'sampling-local-banner', 'sampling-local-shared-banner', 'sampling-others-active', 'sampling-shared-banner'].forEach(id => { const el = $id(id); if (el) el.innerHTML = ''; });
+  $id('sampling-result-wrap').style.display = 'none';
+  $id('sampling-active-wrap').style.display = 'block';
+  stopSamplingVisibilityRefresh();
+  renderSamplingList();
+  shRenderBar();
+  shSchedulePoll(300);
+  shSchedulePush(300);
+  showToast(navigator.onLine === false
+    ? `Melanjutkan Sesi Bersama (offline): ${appState.rows.length} item`
+    : `Melanjutkan Sesi Bersama dari memori HP, menyinkronkan...`, 'info');
+  return true;
+}
+
 function shStop() {
+  clearTimeout(_shSnapTimer);
   if (SH) { clearTimeout(SH.pollT); clearTimeout(SH.pushT); }
   SH = null;
   if (appState.shared) {
@@ -4043,11 +4238,14 @@ async function shAbortSession(sid) {
     const d = await callApi('sharedAbort', { sessionId: sid });
     if (d.authExpired) return;
     if (!d.ok) { showToast(d.error || 'Gagal menutup sesi', 'error'); return; }
+    shMarkLocalSnapStatus(sid, 'aborted');
     showToast('Sesi bersama ditutup', 'success');
   } catch (e) { showToast('Gagal menutup sesi. Cek sinyal.', 'error'); return; }
   refreshSamplingVisibility();
 }
 function shOnAborted() {
+  const sid = SH && SH.sid;
+  shMarkLocalSnapStatus(sid, 'aborted');
   shStop(); resetSamplingState();
   showToast('Sesi bersama ditutup oleh pembuat/admin — hitungan sesi ini tidak dipakai', 'error');
   enterSamplingPage();
@@ -4086,7 +4284,7 @@ async function sharedStartOrJoin(knownSid) {
     if (m.authExpired) return;
     if (!m.ok) throw new Error(m.error || 'Gagal memuat master data');
     const items = m.rows || [];
-    if (!items.length) throw new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.');
+    if (!items.length) { const err = new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.'); err._terminal = true; throw err; }
     shStop();
     SH = { sid, creator, master: items.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory']) || 0, stokFisik: '' })),
       entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
@@ -4098,16 +4296,27 @@ async function sharedStartOrJoin(knownSid) {
     busy('Memuat hitungan tim...');
     const d2 = await callApi('sharedPull', { sessionId: sid, since: 0 }, { timeout: 30000 });
     if (d2.authExpired) { shStop(); appState.sessionId = null; return; }
-    if (!d2.ok) throw new Error(d2.error || 'Gagal memuat hitungan sesi');
-    if (d2.status === 'final') throw new Error('Sesi bersama ini sudah diselesaikan');
+    if (!d2.ok) {
+      if (d2.code === 'NOT_FOUND') shMarkLocalSnapStatus(sid, 'aborted');
+      const err = new Error(d2.error || 'Gagal memuat hitungan sesi');
+      if (d2.code === 'NOT_FOUND') err._terminal = true;
+      throw err;
+    }
+    if (d2.status === 'final') {
+      shMarkLocalSnapStatus(sid, 'final');
+      const err = new Error('Sesi bersama ini sudah diselesaikan');
+      err._terminal = true;
+      throw err;
+    }
     SH.parts = d2.participants || [];
     SH.creator = d2.creator || SH.creator;
     if (d2.entries && d2.entries.length) shMerge(d2.entries);
     SH.since = d2.seq || 0;
     SH.lastSync = Date.now();
     shRebuild();
+    shSaveLocalSnap();
     $id('sampling-start-card').style.display = 'none';
-    ['sampling-resume-banner', 'sampling-local-banner', 'sampling-others-active', 'sampling-shared-banner'].forEach(id => { const el = $id(id); if (el) el.innerHTML = ''; });
+    ['sampling-resume-banner', 'sampling-local-banner', 'sampling-local-shared-banner', 'sampling-others-active', 'sampling-shared-banner'].forEach(id => { const el = $id(id); if (el) el.innerHTML = ''; });
     $id('sampling-result-wrap').style.display = 'none';
     $id('sampling-active-wrap').style.display = 'block';
     stopSamplingVisibilityRefresh();
@@ -4117,6 +4326,12 @@ async function sharedStartOrJoin(knownSid) {
     shSchedulePush(300);
     showToast(`Sesi bersama: ${appState.rows.length} item · ${Math.max(1, (SH.parts || []).length)} operator`, 'success');
   } catch (e) {
+    if (knownSid && !e._terminal) {
+      try {
+        const resumed = await resumeSharedOffline(knownSid, true);
+        if (resumed) return;
+      } catch (err) {}
+    }
     shStop();
     appState.sessionId = null; appState.rows = [];
     showToast(e.message || 'Gagal bergabung', 'error');
@@ -4142,7 +4357,7 @@ function shEnrichRows() {
 async function sharedFinish(btn) {
   if (!SH) return;
   const me = shMe(), isAdmin = appState.auth.role === 'admin';
-  if (SH.creator && SH.creator !== me && !isAdmin) {
+  if (SH.creator && String(SH.creator).toLowerCase() !== me.toLowerCase() && !isAdmin) {
     showToast(`Hanya pembuat sesi (${SH.creator}) atau admin yang bisa menyelesaikan sesi bersama`, 'error');
     return;
   }
@@ -4155,14 +4370,29 @@ async function sharedFinish(btn) {
     if (SH.queue.size) { showToast('Masih ada hitungan Anda yang belum terkirim. Cek sinyal lalu coba lagi.', 'error'); return; }
     SH.polling = false; await shPoll();
     if (!SH) return;
-    try { // v4.48 (G5): hasil memakai master terbaru, bukan snapshot saat Gabung
+    try { // v4.48 (G5): hasil memakai master terbaru, bukan snapshot saat Gabung (cek FNV-1a atas item + lokasi + stokSistem)
       const mm = await callApi('getMaster', { sheetName: appState.currentAccount.sheetName }, { timeout: 30000 });
       if (mm && mm.ok && (mm.rows || []).length) {
-        const sig = (a, k) => a.length + ':' + a.reduce((t, x) => t + (Number(k(x)) || 0), 0);
-        const changed = sig(mm.rows, x => x['Stok Inventory']) !== sig(SH.master, x => x.stokSistem);
+        const masterSig = (arr, getStok) => {
+          let h = 2166136261;
+          const step = (str) => {
+            for (let idx = 0; idx < str.length; idx++) {
+              h ^= str.charCodeAt(idx);
+              h = Math.imul(h, 16777619) >>> 0;
+            }
+          };
+          step(String(arr.length) + '#');
+          for (let idx = 0; idx < arr.length; idx++) {
+            const x = arr[idx];
+            step([wkNorm(x['Material Code']), wkNorm(x['Material Name']), wkNorm(x['Batch']), wkNorm(x['Lokasi']), Number(getStok(x)) || 0].join('|') + ';');
+          }
+          return arr.length + ':' + (h >>> 0).toString(36);
+        };
+        const changed = masterSig(mm.rows, x => x['Stok Inventory']) !== masterSig(SH.master, x => x.stokSistem);
         if (changed) {
           SH.master = mm.rows.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory']) || 0, stokFisik: '' }));
           shRebuild();
+          shSaveLocalSnap();
           showToast('Master stok diperbarui sejak Anda bergabung — hasil memakai master terbaru', 'info');
         }
       }
@@ -4190,6 +4420,7 @@ async function sharedFinish(btn) {
     const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson, seq: seqSeen }, { timeout: 30000 });
     if (d && d.ok) {
       localStorage.setItem('sto_final_sid', SH.sid);
+      shMarkLocalSnapStatus(SH.sid, 'final');
       const finTs = d.savedAt || d.updatedAt || d.finishedAt || null; // v4.48 (U10): jam dari server, sama di semua HP
       shStop();
       renderSamplingResult(finTs);
@@ -4211,6 +4442,7 @@ async function sharedFinish(btn) {
 function shOnClosedByOther() {
   const pend = SH.queue.size, who = SH.creator || 'pembuat sesi', sid = SH.sid;
   localStorage.setItem('sto_final_sid', sid);
+  shMarkLocalSnapStatus(sid, 'final');
   const finTs = SH.finTs || null;
   shStop();
   showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success');
@@ -4276,11 +4508,12 @@ function safeEvalMath(sanitized) {
 let calcExpr = '0';
 let calcCurrentIdx = null;
 let calcNoteDraft = '';
+let calcTarget = 'row'; // 'row' | 'walkEntry' | 'walkLog'
+let calcWalkInputEl = null;
+let walkCalcNoteDraft = '';
 
-function openCalcModal(idx, focusSection) {
-  calcCurrentIdx = idx;
-  const r = appState.rows[idx];
-  document.getElementById('calc-item-name').textContent = r['Material Name'] || r['Material Code'] || 'Kalkulator Stok';
+function _prepCalcModal(titleText, initialExpr, showMultiLoc) {
+  document.getElementById('calc-item-name').textContent = titleText || 'Kalkulator Stok';
   document.getElementById('calc-pack-qty').value = '';
   document.getElementById('calc-pack-count').value = '';
   document.getElementById('calc-pack-extra').value = '';
@@ -4289,12 +4522,23 @@ function openCalcModal(idx, focusSection) {
   document.getElementById('calc-multiloc').style.display = 'none';
   document.getElementById('calc-multiloc-rows').innerHTML = '';
   document.getElementById('calc-multiloc-total').textContent = '0';
-  const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
-  calcExpr = hasValue ? String(r.stokFisik) : '0';
+  const mToggle = document.getElementById('calc-multiloc-toggle');
+  if (mToggle) mToggle.style.display = showMultiLoc ? '' : 'none';
+  calcExpr = initialExpr;
   document.getElementById('calc-display').textContent = calcExpr;
   document.getElementById('modal-calc').classList.add('open');
   resetModalScroll('modal-calc');
   syncBodyModalLock();
+}
+
+function openCalcModal(idx, focusSection) {
+  const r = appState.rows[idx];
+  if (!r) return;
+  calcTarget = 'row';
+  calcWalkInputEl = null;
+  calcCurrentIdx = idx;
+  const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+  _prepCalcModal(r['Material Name'] || r['Material Code'] || 'Kalkulator Stok', hasValue ? String(r.stokFisik) : '0', true);
 
   // Tombol "📦 Per Kemasan" / "📍 Multi Lokasi" di kartu langsung lompat & fokus ke
   // bagian itu, tidak perlu scroll+cari lagi di dalam modal.
@@ -4304,6 +4548,35 @@ function openCalcModal(idx, focusSection) {
     toggleMultiLoc(true);
     setTimeout(() => document.getElementById('calc-multiloc')?.scrollIntoView({ block: 'center', behavior: 'smooth' }), 150);
   }
+}
+
+function openWalkEntryCalc() {
+  if (!walkSel) return;
+  calcTarget = 'walkEntry';
+  calcWalkInputEl = null;
+  calcCurrentIdx = null;
+  const raw = String($id('wk-qty')?.value ?? '').trim();
+  const initial = (raw !== '' && !isNaN(Number(raw))) ? raw : '0';
+  const title = (walkSel.name || walkSel.code || 'Kalkulator Stok') + (walkSel.unit ? ` (${walkSel.unit})` : '');
+  _prepCalcModal(title, initial, false);
+}
+
+function openWalkLogCalc(btn) {
+  const line = btn && btn.closest ? btn.closest('.wk-line') : null;
+  const inp = line ? line.querySelector('input[data-cd]') : null;
+  let idx = appState.shared ? shRowIdxFromEl(inp) : Number(btn?.dataset?.idx);
+  if (isNaN(idx) || idx < 0) idx = shRowIdxFromEl(inp);
+  const r = appState.rows[idx];
+  if (!r) return;
+  calcTarget = 'walkLog';
+  calcWalkInputEl = inp;
+  calcCurrentIdx = idx;
+  const raw = inp ? String(inp.value ?? '').trim() : '';
+  const initial = (raw !== '' && !isNaN(Number(raw)))
+    ? raw
+    : (hasStokValue(r.stokFisik) ? String(r.stokFisik) : '0');
+  const lokLabel = r['Lokasi'] ? ` · ${r['Lokasi']}` : '';
+  _prepCalcModal((r['Material Name'] || r['Material Code'] || 'Kalkulator Stok') + lokLabel, initial, false);
 }
 
 function closeCalcModal() {
@@ -4574,6 +4847,46 @@ function applyCalcResult(target) {
     document.getElementById('calc-pack-count').value = val;
     updatePackCalc();
     showToast(`Jumlah kemasan diisi: ${val}`, 'success');
+    return;
+  }
+
+  if (calcTarget === 'walkEntry') {
+    const qEl = $id('wk-qty');
+    if (qEl) { qEl.value = val; walkQtyHint(); }
+    walkCalcNoteDraft = calcNoteDraft || '';
+    closeCalcModal();
+    showToast(`Qty fisik diisi: ${val}`, 'success');
+    setTimeout(() => { try { qEl?.focus(); } catch (e) {} }, 60);
+    return;
+  }
+
+  if (calcTarget === 'walkLog') {
+    const inp = calcWalkInputEl;
+    if (appState.shared) {
+      const idx = (inp && inp.dataset && shRowIdxFromEl(inp) >= 0) ? shRowIdxFromEl(inp) : calcCurrentIdx;
+      if (inp && inp.isConnected) {
+        clearTimeout(inp._wt);
+        inp.value = val;
+        inp._last = String(val);
+      }
+      if (idx >= 0) {
+        shEditQty(idx, val, (inp && inp.isConnected) ? inp : null, calcNoteDraft || undefined);
+        if (!inp || !inp.isConnected) renderWalkLog();
+      }
+    } else {
+      const idx = (calcCurrentIdx !== null && calcCurrentIdx >= 0) ? calcCurrentIdx : (inp && inp.dataset ? shRowIdxFromEl(inp) : -1);
+      if (idx >= 0 && appState.rows[idx]) {
+        if (inp && inp.isConnected) inp.value = val;
+        updateStokFisik(idx, val);
+        if (calcNoteDraft) {
+          appState.rows[idx].calcNote = calcNoteDraft;
+          scheduleAutosave();
+        }
+        renderWalkLog();
+      }
+    }
+    closeCalcModal();
+    showToast(`Stok fisik diisi: ${val}`, 'success');
     return;
   }
 
@@ -5647,7 +5960,15 @@ async function doLogin() {
     document.getElementById('login-password').value = '';
     document.getElementById('login-overlay').style.display = 'none';
     showToast(`Selamat datang, ${res.username}`, 'success');
-    if (lanjutSesi) { loadConfig(); refreshHomeSummary(); } else initAppAfterLogin();
+    if (lanjutSesi) {
+      loadConfig();
+      refreshHomeSummary();
+      if (typeof SH !== 'undefined' && SH && SH.status === 'shared') {
+        shSchedulePoll(100);
+        if (SH.queue && SH.queue.size) { SH.pushing = false; shFlush(); }
+        shRenderBar();
+      }
+    } else initAppAfterLogin();
     flushPendingStoSessions(); // kirim sesi yang tertahan selama sesi habis
   } finally {
     _loginBusy = false;

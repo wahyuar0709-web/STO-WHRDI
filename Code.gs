@@ -64,7 +64,9 @@ const USERS_SHEET = '_Users';
 const TOKENS_SHEET = '_Tokens';
 const MASTER_PREFIX = '';
 const LOCK_TIMEOUT_MS = 10000;          // < CLOUD_TIMEOUT_MS klien (15 dtk) supaya BUSY terkirim sebelum klien menyerah
-const DATAJSON_MAX_CHARS = 49000;       // batas sel Google Sheets 50.000 karakter, sisakan margin
+const SHEET_CELL_CHUNK = 48000;         // batas aman 1 sel Google Sheets (< 50.000 karakter)
+const DATAJSON_MAX_CHUNKS = 5;          // 1 kolom utama (dataJson) + 4 kolom overflow = maks 240.000 karakter
+const DATAJSON_MAX_CHARS = SHEET_CELL_CHUNK * DATAJSON_MAX_CHUNKS; // 240.000 karakter
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // token expire 24 jam sejak login
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SECONDS = 300;      // 5 menit
@@ -289,11 +291,12 @@ function handleLogin(body) {
 
   cache.remove(failKey); // login sukses -> reset counter percobaan gagal
 
+  const canonicalUsername = String(found.row[idx.indexOf('username')] || username);
   const role = found.row[idx.indexOf('role')] || 'operator';
   const token = genToken();
   const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
-  tokSh.appendRow([token, username, role, new Date().toISOString()]);
-  return { ok: true, token, username, role };
+  tokSh.appendRow([token, canonicalUsername, role, new Date().toISOString()]);
+  return { ok: true, token, username: canonicalUsername, role };
 }
 
 function handleAdminListUsers(body) {
@@ -357,6 +360,20 @@ function handleAdminSetActive(body) {
 
   const col = idx.indexOf('active') + 1;
   sh.getRange(found.rowNum, col).setValue(active);
+
+  // Cabut semua token aktif milik akun yang dinonaktifkan agar langsung tidak bisa mengakses server.
+  if (!active) {
+    const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+    const tokData = tokSh.getDataRange().getValues();
+    const tokIdx = tokData[0] || TOKEN_HEADERS;
+    const uCol = tokIdx.indexOf('username');
+    const targetLower = username.toLowerCase();
+    for (let r = tokData.length - 1; r >= 1; r--) {
+      if (String(tokData[r][uCol]).toLowerCase() === targetLower) {
+        tokSh.deleteRow(r + 1);
+      }
+    }
+  }
   return { ok: true };
 }
 
@@ -709,6 +726,24 @@ const SESSION_HEADERS = [
   'updatedAt'
 ];
 
+function splitDataJson(str) {
+  const s = String(str || '');
+  const chunks = [];
+  for (let i = 0; i < DATAJSON_MAX_CHUNKS; i++) {
+    const start = i * SHEET_CELL_CHUNK;
+    chunks.push(start < s.length ? s.slice(start, start + SHEET_CELL_CHUNK) : '');
+  }
+  return chunks;
+}
+
+function readDataJson(row, idxCol) {
+  let out = String(row[idxCol] || '');
+  for (let c = SESSION_HEADERS.length; c < SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1; c++) {
+    if (c < row.length && row[c]) out += String(row[c]);
+  }
+  return out;
+}
+
 function handleSaveSession(body, auth) {
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const sessionId = body.sessionId || Utilities.getUuid();
@@ -723,7 +758,7 @@ function handleSaveSession(body, auth) {
   const cloudSynced = body.cloudSynced ? 'yes' : 'no';
   const now = new Date().toISOString();
 
-  // Batas sel Google Sheets 50.000 karakter. Tolak dengan pesan yang jelas, bukan error generik.
+  // Batas 5 kolom Google Sheets (5 x 48.000 = 240.000 karakter). Tolak dengan pesan jelas bila terlampaui.
   if (dataJson.length > DATAJSON_MAX_CHARS) {
     return {
       ok: false,
@@ -752,9 +787,11 @@ function handleSaveSession(body, auth) {
     }
   }
 
+  const chunks = splitDataJson(dataJson);
   const rowValues = [
-    sessionId, sheetName, status, docConfig, dataJson, operator,
-    groupId, area, samplingType, cloudSynced, now
+    sessionId, sheetName, status, docConfig, chunks[0], operator,
+    groupId, area, samplingType, cloudSynced, now,
+    chunks[1], chunks[2], chunks[3], chunks[4]
   ];
 
   if (rowIdx > 0) {
@@ -790,7 +827,7 @@ function handleLoadSession(body) {
       let docConfig = {};
       let rows = [];
       try { docConfig = JSON.parse(data[i][idxDocConfig] || '{}'); } catch (e) {}
-      try { rows = JSON.parse(data[i][idxDataJson] || '[]'); } catch (e) {}
+      try { rows = JSON.parse(readDataJson(data[i], idxDataJson) || '[]'); } catch (e) {}
       return {
         ok: true,
         sessionId: sessionId,
@@ -885,21 +922,26 @@ function handleListGroupSessions(body) {
   headers.forEach((h, i) => { idx[String(h).trim()] = i; });
   const uCol = idx.updatedAt !== undefined ? idx.updatedAt : SESSION_HEADERS.indexOf('updatedAt'); // header sheet lama/berubah -> pakai posisi kolom
 
+  const activeOnly = !!body.activeOnly;
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     if (row[idx.groupId] !== groupId) continue;
+    const st = row[idx.status];
+    if (activeOnly && st !== 'draft' && st !== 'shared') continue;
     let rows = [];
-    try { rows = JSON.parse(row[idx.dataJson] || '[]'); } catch (e) {}
+    if (st !== 'shared') {
+      try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
+    }
     sessions.push({
       sessionId: row[idx.sessionId],
       sheetName: row[idx.sheetName],
-      status: row[idx.status],
+      status: st,
       operator: row[idx.operator],
       area: row[idx.area],
       updatedAt: toIsoSafe(row[uCol]),
       cloudSynced: row[idx.cloudSynced] === 'yes',
-      stats: computeSessionStats(rows, body.tolerancePercent)
+      stats: st === 'shared' ? { total: 0, pending: 0, match: 0, over: 0, short: 0, minor: 0, major: 0, needRecount: 0, ira: 100 } : computeSessionStats(rows, body.tolerancePercent)
     });
   }
 
@@ -924,7 +966,7 @@ function handleGetTrend(body) {
     const row = data[i];
     if (row[idx.groupId] !== groupId) continue;
     let rows = [];
-    try { rows = JSON.parse(row[idx.dataJson] || '[]'); } catch (e) {}
+    try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
     const stats = computeSessionStats(rows);
     const date = toIsoSafe(row[idx.updatedAt]).slice(0, 10) || 'tanpa-tanggal';
     if (!byDate[date]) byDate[date] = { date: date, match: 0, over: 0, short: 0 };
@@ -939,19 +981,20 @@ function handleGetTrend(body) {
 
 // ---- PERAWATAN MANUAL: cek ukuran data sesi yang sudah ada ----
 // Jalankan dari editor (pilih fungsi -> Run -> View > Logs). Menjawab: "adakah sesi yang mendekati
-// batas 50.000 karakter per sel?"
+// batas penyimpanan multi-kolom?"
 function CEK_ukuranDataJson() {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) { Logger.log('Belum ada sesi tersimpan.'); return; }
-  const data = sh.getRange(2, 1, sh.getLastRow() - 1, 11).getValues();
+  const cols = Math.min(sh.getLastColumn(), SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1);
+  const data = sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues();
   const top = data
-    .map(function (r) { return { id: r[0], gudang: r[1], status: r[2], operator: r[5], len: String(r[4]).length }; })
+    .map(function (r) { return { id: r[0], gudang: r[1], status: r[2], operator: r[5], len: readDataJson(r, 4).length }; })
     .sort(function (a, b) { return b.len - a.len; })
     .slice(0, 5);
-  Logger.log('Batas sel Google Sheets: 50000 karakter. Batas aplikasi: ' + DATAJSON_MAX_CHARS + '.\n' +
+  Logger.log('Batas per sel Sheets: 50000 kar. Batas multi-kolom aplikasi: ' + DATAJSON_MAX_CHARS + '.\n' +
     'Total sesi: ' + data.length + '. 5 sesi terbesar:\n' +
     top.map(function (t) {
-      return '  ' + t.len + ' kar (' + Math.round(t.len / 500) + '% dari 50k) | ' + t.gudang + ' | ' + t.status + ' | ' + t.operator + ' | ' + t.id;
+      return '  ' + t.len + ' kar (' + Math.round((t.len / DATAJSON_MAX_CHARS) * 100) + '% dari batas) | ' + t.gudang + ' | ' + t.status + ' | ' + t.operator + ' | ' + t.id;
     }).join('\n'));
 }
 
@@ -1026,14 +1069,37 @@ function shMeta(sessionId) {
 
 function shPresence(sessionId, touchUser) {
   const cache = CacheService.getScriptCache();
-  const key = 'shpres_' + sessionId;
-  let m = {};
-  try { m = JSON.parse(cache.get(key) || '{}'); } catch (e) { m = {}; }
   const now = Date.now();
-  if (touchUser) m[touchUser] = now;
-  Object.keys(m).forEach(function (u) { if (now - m[u] > 3600000) delete m[u]; });
-  if (touchUser) cache.put(key, JSON.stringify(m), SH_CACHE_TTL);
-  return Object.keys(m).map(function (u) { return { u: u, ago: Math.round((now - m[u]) / 1000) }; });
+  const rosterKey = 'shparts_' + sessionId;
+  let roster = [];
+  try { roster = JSON.parse(cache.get(rosterKey) || '[]'); } catch (e) { roster = []; }
+  if (!Array.isArray(roster)) roster = [];
+  const touchLower = touchUser ? String(touchUser).toLowerCase() : '';
+  if (touchUser) {
+    const uStr = String(touchUser);
+    cache.put('shpu_' + sessionId + '_' + touchLower, String(now), 3600);
+    if (!roster.some(function (u) { return String(u).toLowerCase() === touchLower; })) {
+      roster.push(uStr);
+      cache.put(rosterKey, JSON.stringify(roster), SH_CACHE_TTL);
+    }
+  }
+  if (!roster.length) return [];
+  const keys = roster.map(function (u) { return 'shpu_' + sessionId + '_' + String(u).toLowerCase(); });
+  const vals = cache.getAll(keys);
+  const out = [];
+  const alive = [];
+  roster.forEach(function (u, i) {
+    let ts = Number(vals[keys[i]]);
+    if (!ts && touchLower && String(u).toLowerCase() === touchLower) ts = now;
+    if (ts && (now - ts <= 3600000)) {
+      alive.push(u);
+      out.push({ u: u, ago: Math.max(0, Math.round((now - ts) / 1000)) });
+    }
+  });
+  if (touchUser && alive.length !== roster.length) {
+    cache.put(rosterKey, JSON.stringify(alive), SH_CACHE_TTL);
+  }
+  return out;
 }
 
 function shRow(eid, sessionId, seq, e, operator, nowIso) {
@@ -1067,6 +1133,7 @@ function handleSharedStart(body, auth) {
   sh.appendRow([sessionId, sheetName, 'shared', '{}', '[]', auth.username, sheetName, '', 'shared', 'yes', now]);
   getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username }), SH_CACHE_TTL);
+  shAutoCleanupCounts();
   return { ok: true, sessionId: sessionId, creator: auth.username, existing: false };
 }
 
@@ -1076,7 +1143,7 @@ function handleSharedAbort(body, auth) {
   const sessionId = String(body.sessionId || '');
   const meta = shMeta(sessionId);
   if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
-  if (meta.creator !== auth.username && auth.role !== 'admin') {
+  if (String(meta.creator || '').toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
     return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menutup sesi bersama.' };
   }
   if (meta.status !== 'shared') return { ok: false, code: 'BAD_STATE', error: 'Sesi ini sudah diselesaikan.' };
@@ -1132,7 +1199,20 @@ function handleSharedPull(body, auth) {
         qty: Number(v[10]) || 0, note: v[11], isNew: v[12] === 'yes', del: v[13] === 'yes', op: v[14], ts: v[15] });
     }
   }
-  // v3.4: cache seq HANYA ditulis oleh push (di bawah kunci). Pull tanpa kunci yang menulis di sini bisa menimpa seq baru dengan yang lama.
+  // Backfill cache setelah TTL 6 jam habis / error push agar poll berikutnya tidak scan penuh berulang kali.
+  // Hanya menulis di bawah tryLock singkat dan hanya bila cache masih kosong (aman terhadap sharedPush bersamaan).
+  if (cs === null && sh && sh.getLastRow() > 1) {
+    const bLock = LockService.getScriptLock();
+    if (bLock.tryLock(300)) {
+      try {
+        if (cache.get('shseq_' + sessionId) === null) {
+          cache.put('shseq_' + sessionId, String(shSessionMaxSeq(sessionId)), SH_CACHE_TTL);
+        }
+      } finally {
+        bLock.releaseLock();
+      }
+    }
+  }
   return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt };
 }
 
@@ -1150,12 +1230,11 @@ function handleSharedPush(body, auth) {
   const sh = getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
   const last = sh.getLastRow();
   const idMap = {};
-  if (last > 1) { // v3.4: baca eid, sessionId, operator sekali (bukan 1 baca per catatan)
+  if (last > 1) { // v3.4+: baca eid+sessionId bersama (col 1..2) dan operator (col 15) untuk minimalkan round-trip
     const n = last - 1;
-    const ids = sh.getRange(2, 1, n, 1).getValues();
-    const sids = sh.getRange(2, 2, n, 1).getValues();
+    const ab = sh.getRange(2, 1, n, 2).getValues();
     const owners = sh.getRange(2, 15, n, 1).getValues();
-    for (let i = 0; i < n; i++) idMap[ids[i][0]] = { row: i + 2, sid: sids[i][0], owner: owners[i][0] };
+    for (let i = 0; i < n; i++) idMap[ab[i][0]] = { row: i + 2, sid: ab[i][1], owner: owners[i][0] };
   }
   const accepted = [], rejected = [], appends = [], updates = [], seen = {};
   list.forEach(function (e) {
@@ -1166,7 +1245,7 @@ function handleSharedPush(body, auth) {
     seen[eid] = true;
     const hit = idMap[eid];
     if (hit) {
-      if (hit.sid !== sessionId || (hit.owner !== auth.username && auth.role !== 'admin')) { rejected.push(eid); return; }
+      if (hit.sid !== sessionId || (String(hit.owner || '').toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin')) { rejected.push(eid); return; }
       updates.push({ rowNum: hit.row, e: e, eid: eid, owner: hit.owner });
     } else {
       appends.push({ e: e, eid: eid });
@@ -1202,7 +1281,7 @@ function handleSharedFinish(body, auth) {
   const sessionId = String(body.sessionId || '');
   const meta = shMeta(sessionId);
   if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
-  if (meta.creator !== auth.username && auth.role !== 'admin') {
+  if (String(meta.creator || '').toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
     return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat sesi atau admin yang bisa menyelesaikan sesi bersama.' };
   }
   if (meta.status === 'final') return { ok: true, already: true, savedAt: meta.finishedAt };
@@ -1219,22 +1298,61 @@ function handleSharedFinish(body, auth) {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   const now = new Date().toISOString();
   sh.getRange(meta.row, 3).setValue('final');
-  if (dataJson !== null) sh.getRange(meta.row, 5).setValue(dataJson);
+  if (dataJson !== null) {
+    const chunks = splitDataJson(dataJson);
+    sh.getRange(meta.row, 5).setValue(chunks[0]);
+    sh.getRange(meta.row, SESSION_HEADERS.length + 1, 1, DATAJSON_MAX_CHUNKS - 1).setValues([chunks.slice(1)]);
+  }
   sh.getRange(meta.row, 11).setValue(now);
   meta.status = 'final';
   meta.finishedAt = now;
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
+  shAutoCleanupCounts();
   return { ok: true, savedAt: now };
 }
 
-// Perawatan manual (jalankan dari editor): hapus catatan sesi bersama yang sudah selesai lebih dari 30 hari.
+// Pembersihan otomatis berbatas (maks 1x/24 jam, hanya bila _Counts > 500 baris, hapus maks 150 baris/eksekusi).
+// Dipanggil saat memegang kunci doPost (sharedStart / sharedFinish) agar _Counts tidak membengkak selamanya.
+function shAutoCleanupCounts() {
+  try {
+    const props = PropertiesService.getScriptProperties();
+    const lastRun = Number(props.getProperty('sh_cleanup_last') || 0);
+    if (Date.now() - lastRun < 86400000) return;
+    const cs = getSS().getSheetByName(COUNTS_SHEET);
+    const ss = getSS().getSheetByName(SESSIONS_SHEET);
+    if (!cs || !ss || cs.getLastRow() <= 501 || ss.getLastRow() < 2) {
+      props.setProperty('sh_cleanup_last', String(Date.now()));
+      return;
+    }
+    const cutoff = Date.now() - 30 * 86400000;
+    const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
+    const old = {};
+    sess.forEach(function (r) {
+      if (r[2] === 'final' || r[2] === 'aborted') {
+        const ts = Date.parse(r[10]);
+        if (!isNaN(ts) && ts < cutoff) old[r[0]] = true;
+      }
+    });
+    const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
+    let removed = 0;
+    for (let i = ids.length - 1; i >= 0 && removed < 150; i--) {
+      if (old[ids[i][0]]) {
+        cs.deleteRow(i + 2);
+        removed++;
+      }
+    }
+    props.setProperty('sh_cleanup_last', String(Date.now()));
+  } catch (e) {}
+}
+
+// Perawatan manual (jalankan dari editor): hapus catatan sesi bersama yang sudah selesai/ditutup lebih dari 30 hari.
 function SHARED_bersihkanCounts() {
   const DAYS = 30;
   const cs = getSS().getSheetByName(COUNTS_SHEET), ss = getSS().getSheetByName(SESSIONS_SHEET);
   if (!cs || !ss || cs.getLastRow() < 2 || ss.getLastRow() < 2) { Logger.log('Tidak ada yang dibersihkan.'); return; }
   const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
   const old = {};
-  sess.forEach(function (r) { if (r[2] === 'final' && Date.now() - new Date(r[10]).getTime() > DAYS * 86400000) old[r[0]] = true; });
+  sess.forEach(function (r) { if ((r[2] === 'final' || r[2] === 'aborted') && Date.now() - new Date(r[10]).getTime() > DAYS * 86400000) old[r[0]] = true; });
   const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
   let removed = 0;
   for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { cs.deleteRow(i + 2); removed++; } }
