@@ -1,338 +1,307 @@
-# RDI-STO — Warehouse Stock Taking
+# RDI-STO — Aplikasi Stock Opname Gudang
 
-Aplikasi web (PWA) untuk **stock opname (STO) gudang** PT Rayard Deli Indonesia. Operator menghitung stok fisik di HP, aplikasi membandingkannya dengan stok sistem, lalu menghasilkan **IRA** (Inventory Record Accuracy) dan laporan PDF/Excel. Data disimpan di Google Sheets lewat Google Apps Script (GAS), tanpa server berbayar.
+**RDI-STO** adalah aplikasi di HP untuk **menghitung stok fisik gudang** (*stock opname* atau STO) dan membandingkannya dengan stok di sistem. Hasilnya langsung berupa daftar selisih, nilai akurasi (**IRA**), dan laporan PDF/Excel. Dibuat untuk PT Rayard Deli Indonesia.
 
-- **Versi aplikasi:** 4.47 (`APP_VERSION`, cache service worker `rdi-sto-v4.47`)
-- **Versi backend:** Code.gs v3.4 (Sesi Bersama sudah digabung, tanpa SharedSync.gs terpisah)
-- **Bahasa antarmuka:** Indonesia
-- **Cocok untuk:** gudang material/spare part dengan kode, batch, dan lokasi rak
-
----
-
-## Daftar isi
-
-1. [Fitur utama](#1-fitur-utama)
-2. [Cara kerja singkat](#2-cara-kerja-singkat)
-3. [Arsitektur dan struktur file](#3-arsitektur-dan-struktur-file)
-4. [Instalasi dan deploy](#4-instalasi-dan-deploy)
-5. [Format data master](#5-format-data-master-excel)
-6. [Panduan pemakaian](#6-panduan-pemakaian)
-7. [Aturan perhitungan selisih dan IRA](#7-aturan-perhitungan-selisih-dan-ira)
-8. [Mode Jalan](#8-mode-jalan)
-9. [Sesi Bersama (banyak HP)](#9-sesi-bersama-banyak-hp)
-10. [Offline dan keamanan data](#10-offline-dan-keamanan-data)
-11. [Keamanan dan akun](#11-keamanan-dan-akun)
-12. [Referensi backend](#12-referensi-backend-api)
-13. [Batas dan keterbatasan](#13-batas-dan-keterbatasan)
-14. [Pengujian](#14-pengujian)
-15. [Pemecahan masalah](#15-pemecahan-masalah)
-16. [Riwayat versi](#16-riwayat-versi-ringkas)
+- **Versi aplikasi:** 4.51 · **Versi backend (`Code.gs`):** v3.7
+- **Bahasa:** Indonesia · **Jenis:** PWA (bisa dipasang di layar utama HP, tetap jalan saat sinyal putus)
+- **Cocok untuk:** gudang yang barangnya punya **kode, batch, dan lokasi rak**
 
 ---
 
-## 1. Fitur utama
+## 1. Singkatnya, apa yang terjadi?
 
-| Area | Fitur |
+```mermaid
+flowchart LR
+    A["Admin<br/>unggah master Excel"] --> S[("Google Sheets<br/>sebagai database")]
+    S <--> B["Backend<br/>Google Apps Script<br/>(Code.gs)"]
+    B <--> H["HP operator<br/>aplikasi RDI-STO"]
+    H --> L["Simpan lokal di HP<br/>(aman saat offline)"]
+    H --> R["Hasil: IRA, daftar selisih,<br/>PDF dan Excel"]
+```
+
+Data disimpan di **Google Sheets** milik perusahaan. Tidak ada server lain yang perlu dibayar.
+
+## 2. Istilah yang sering muncul
+
+| Istilah | Artinya |
 |---|---|
-| **Akun dan gudang** | Login dengan token, peran *admin* dan *operator*, banyak gudang (satu sheet per gudang), kelola operator oleh admin |
-| **Data master** | Unggah Excel (.xlsx) ke sheet gudang, validasi kolom wajib, unduh template |
-| **Sampling STO** | Hitung penuh (*full count*) atau sampel acak (persentase), toleransi selisih yang bisa diatur, **mode hitung buta** (stok sistem disembunyikan) |
-| **Input cepat** | Input stok fisik langsung di baris, Enter lompat ke item belum terisi, peringatan desimal untuk satuan bulat (PCS, BOX, dst.) |
-| **Kalkulator** | Kalkulator standar, hitung per kemasan (isi × jumlah + sisa), pecah per lokasi (multi lokasi) |
-| **Mode Jalan** | Alur operator berjalan di rak: pilih item, pilih/isi batch, isi lokasi, isi qty. Selisih dihitung per kode+batch |
-| **Sesi Bersama** | Beberapa HP menghitung gudang yang sama, hasil digabung otomatis |
-| **Hasil dan laporan** | IRA, daftar selisih, export **PDF** dan **Excel**, riwayat sesi per gudang |
-| **Offline** | Progres dicadangkan di IndexedDB, antrian kirim otomatis saat sinyal kembali |
-| **Tampilan** | Tema biru langit, mode malam, navigasi bawah, animasi ringan (mati otomatis bila HP diatur "kurangi gerakan") |
+| **STO** | Stock Taking / stock opname: menghitung stok fisik |
+| **Master** | Daftar stok menurut sistem (kode, nama, batch, lokasi, jumlah) |
+| **Batch** | Nomor produksi/kedatangan barang. Boleh kosong |
+| **Selisih** | Jumlah fisik dikurangi jumlah sistem |
+| **Toleransi** | Batas selisih yang dianggap wajar. Bawaan **2%** |
+| **IRA** | Persentase barang yang catatannya akurat (lihat bagian 6) |
+| **Hitung ulang** | Barang dengan selisih besar, sebaiknya dihitung lagi sebelum selesai |
 
-## 2. Cara kerja singkat
+## 3. Siapa melakukan apa
 
-```
-Admin unggah master (Excel) ──► Sheet gudang di Google Sheets
-                                      │
-Operator Mulai STO ──► aplikasi memuat master ──► hitung fisik di HP
-                                      │                     │
-                        autosave lokal (IndexedDB)    autosave ke server (GAS)
-                                      │                     │
-                                      └──────► Selesai STO ─┴─► IRA + PDF/Excel + Riwayat
-```
-
-1. Master stok (kode, nama, batch, lokasi, stok sistem, unit) ada di Google Sheets.
-2. Saat STO dimulai, aplikasi mengunduh master ke HP. Setiap baris punya `stokSistem` (dari master) dan `stokFisik` (hasil hitung).
-3. Selisih = fisik − sistem, diklasifikasi menurut toleransi (lihat bagian 7).
-4. Progres tersimpan terus-menerus. Saat selesai, sesi ditutup dan hasilnya bisa diekspor.
-
-## 3. Arsitektur dan struktur file
-
-**Frontend:** satu halaman HTML (PWA) tanpa framework, JavaScript murni. **Backend:** Google Apps Script yang dipasang pada spreadsheet. **Penyimpanan:** Google Sheets (server) dan IndexedDB/localStorage (HP).
-
-```
-STO-WHRDI/
-├── index.html            Aplikasi utama (UI, logika STO, Mode Jalan, Sesi Bersama)
-├── sw.js                 Service worker (cache offline, nama cache = versi)
-├── manifest.json         Manifest PWA (nama, ikon, warna)
-├── icon.svg              Ikon aplikasi
-├── session-manager.js    Modul pendukung: pemulihan sesi, autosave, kerja offline
-├── network-manager.js    Modul pendukung: status koneksi, pesan error jaringan, retry
-├── progress-tracker.js   Modul pendukung: metrik kinerja (item per jam, akurasi, hitung ulang)
-├── ui-guidance.js        Modul pendukung: panduan dalam aplikasi dan checklist sebelum STO
-├── jspdf.min.js          Library export PDF (lokal, tanpa CDN)
-├── xlsx.min.js           Library baca/tulis Excel (lokal, tanpa CDN)
-└── _uji/                 Skrip dan bukti pengujian (Playwright, hasil uji, tangkapan layar)
-```
-
-**Backend (dipasang di Apps Script, bukan di repo GitHub Pages):**
-
-```
-Code.gs         Backend utama v3.2: login, master, sesi, riwayat, admin
-SharedSync.gs   Modul Sesi Bersama v3.3 (file terpisah di proyek yang sama)
-```
-
-**Sheet yang dibuat otomatis di spreadsheet:**
-
-| Sheet | Isi |
+| Peran | Tugas |
 |---|---|
-| *(nama gudang)* | Data master satu gudang (satu sheet = satu gudang) |
-| `_Sessions` | Sesi STO: status, operator, data hasil (`dataJson`), waktu |
-| `_Users` | Akun: username, hash password, salt, peran, aktif |
-| `_Tokens` | Token login aktif (berlaku 24 jam) |
-| `_Config` | Cadangan konfigurasi |
-| `_Counts` | Catatan hitungan Sesi Bersama (satu baris per operator+kode+batch+lokasi) |
+| **Operator** | Login, menghitung, menekan Selesai, mengunduh PDF/Excel |
+| **Admin** | Semua tugas operator, plus: unggah master, kelola akun operator, atur toleransi dan *mode hitung buta*, hapus atau tutup sesi yang macet |
 
-## 4. Instalasi dan deploy
+## 4. Cara memakai (operator)
 
-### 4.1 Backend (Google Apps Script)
+Halaman **Sampling STO** punya tiga langkah:
 
-1. **Salin spreadsheet** yang akan dipakai sebagai staging dulu, jangan langsung ke data produksi.
-2. Buka **Extensions → Apps Script**.
-3. Tempel isi `Code.gs` ke file utama. Tambahkan **file baru** `SharedSync.gs` lalu tempel isinya.
-4. Pada `Code.gs`, pastikan tiga perubahan Sesi Bersama sudah ada:
-   - `READ_ACTIONS` memuat `'sharedList'` dan `'sharedPull'`.
-   - Pada `switch` di `doPost`, bagian `default:` berbunyi `result = handleSharedAction(action, body, auth) || { ok: false, error: 'Unknown action: ' + action };`
-   - `BACKEND_VERSION = '3.3'`.
-5. **Buat admin pertama:** ubah password di fungsi `ADMIN_createFirstAdmin()`, jangan pakai nilai bawaan. Pilih fungsi itu di dropdown lalu **Run**.
-6. **Deploy → New deployment → Web app.** *Execute as:* Me, *Who has access:* Anyone. Salin URL `/exec`.
-7. Untuk memperbarui versi nanti: **Deploy → Manage deployments → Edit → Version: New version**. URL `/exec` tidak berubah. Jangan pilih "New deployment" lagi.
-8. (Disarankan) Pasang trigger harian untuk `cleanupExpiredTokens()`.
-9. Jalankan `CEK_ukuranDataJson()` sekali untuk melihat 5 sesi terbesar (View → Logs).
+1. **Pilih gudang** yang akan dihitung.
+2. **Pilih mode:**
+   - **Semua Item**: menghitung semua barang di master.
+   - **Sample Acak**: hanya sebagian barang, dipilih acak menurut persentase.
+3. **Mulai.** Ada dua tombol: **Mulai STO** (sendirian) atau **Mulai / Gabung Sesi Bersama** (bersama operator lain, lihat bagian 5).
 
-### 4.2 Frontend (GitHub Pages atau hosting statis)
+**Alur kerja operator:**
 
-1. Unggah seluruh isi repo ke GitHub, lalu aktifkan **Settings → Pages** (branch `main`, root).
-2. Buka URL Pages di HP, login dengan akun dari langkah 4.1.
-3. Di **Pengaturan**, isi **Cloud Sync URL** dengan URL `/exec` dari backend (atau ubah konstanta `CLOUD_URL` di `index.html`).
-4. Pasang ke layar utama (menu browser → *Add to Home screen*) agar berjalan seperti aplikasi.
+```mermaid
+flowchart TD
+    A(["Login"]) --> B["1. Pilih gudang"]
+    B --> C["2. Pilih mode<br/>Semua Item atau Sample Acak"]
+    C --> D{"3. Mulai"}
+    D -->|"Sendiri"| E["Mulai STO"]
+    D -->|"Bersama operator lain"| F["Mulai atau Gabung Sesi Bersama"]
+    E --> G["Hitung dan isi stok fisik"]
+    F --> G
+    G --> H{"Ada barang yang<br/>perlu hitung ulang?"}
+    H -->|"Ya"| I["Hitung ulang barang itu"]
+    I --> G
+    H -->|"Tidak"| J["Tekan Selesai STO<br/>baca ringkasan, lalu konfirmasi"]
+    J --> K(["Layar hasil:<br/>IRA, PDF, Excel"])
+```
 
-### 4.3 Memperbarui aplikasi
+Lalu isi **stok fisik** tiap barang:
+- Ketik jumlahnya langsung di baris, tekan **Enter** untuk pindah ke barang berikutnya yang belum diisi.
+- Barang dikemas per dus atau tersebar di beberapa rak? Pakai ikon **kalkulator** (isi × jumlah + sisa, atau pecah per lokasi).
+- Pakai filter **Belum dihitung** atau **Perlu hitung ulang** untuk melihat sisa pekerjaan.
+- Barang ditemukan tapi **tidak ada di master**? Pakai **Tambah Batch Baru** (kode sudah ada) atau **Tambah Item Baru** (kode belum ada).
 
-1. Ganti `index.html` dan `sw.js` (dan file lain bila berubah), lalu commit.
-2. Nama cache di `sw.js` (`rdi-sto-vX.YY`) harus naik tiap rilis supaya HP mengambil versi baru.
-3. Bila backend berubah, deploy versi baru di Apps Script (langkah 4.1 nomor 7).
+Setelah selesai tekan **Selesai STO**, baca ringkasan (berapa yang belum dihitung, berapa yang perlu hitung ulang), lalu konfirmasi. Dari layar hasil, unduh **PDF** atau **Excel**.
 
-## 5. Format data master (Excel)
+### Arti warna
 
-Header sheet gudang (urutan dan nama persis seperti ini):
+| Warna | Arti |
+|---|---|
+| Hijau | Sesuai persis |
+| Biru | Ada selisih kecil, masih dalam toleransi |
+| Oranye | Selisih besar, atau barang ada tapi tidak tercatat di sistem: **hitung ulang** |
+| Merah | Sistem mencatat ada, fisiknya nol (stok hilang total) |
 
-| Kolom | Wajib | Keterangan |
+> **Mode hitung buta** (diatur admin): stok sistem **disembunyikan** dari operator. Operator hanya melihat "Tercatat" atau "Perlu Hitung Ulang", jadi tidak bisa menyesuaikan angka dengan sistem.
+
+## 5. Dua cara kerja lain
+
+### Mode Jalan: menghitung sambil berjalan menyusuri rak
+Cocok kalau operator tidak mau menelusuri daftar, tapi mencatat apa yang ditemukan.
+
+1. **Cari barang** (kode, nama, atau spesifikasi).
+2. **Pilih batch** dari tombol yang tersedia, atau ketik batch baru.
+3. **Isi lokasi.** Lokasi terakhir diingat, jadi di rak yang sama tidak perlu mengetik ulang.
+4. **Isi jumlah**, tekan Enter.
+
+**Alur Mode Jalan (satu barang = satu putaran):**
+
+```mermaid
+flowchart TD
+    A["1. Cari barang<br/>kode, nama, atau spesifikasi"] --> B["2. Pilih atau ketik batch"]
+    B --> C["3. Isi lokasi<br/>(lokasi terakhir diingat)"]
+    C --> D["4. Isi jumlah lalu Enter"]
+    D --> E["Tersimpan"]
+    E --> A
+```
+
+Yang perlu diketahui:
+- Lokasi atau batch yang tidak ada di master otomatis tercatat sebagai **temuan baru**.
+- Mengisi lokasi yang sama dua kali **menambah** hitungan (misalnya dua palet).
+- Selisih dihitung **per kode+batch** (jumlah semua lokasi dibandingkan jumlah stok sistem semua lokasi). Barang yang cuma pindah rak tidak dianggap hilang.
+- Tombol **Belum ditemukan** menampilkan barang yang belum dicatat.
+
+### Sesi Bersama: beberapa HP menghitung gudang yang sama
+Untuk gudang besar yang dihitung 2 operator atau lebih sekaligus.
+
+1. Operator pertama menekan **Mulai / Gabung Sesi Bersama**.
+2. Operator lain membuka layar Sampling STO, lalu menekan **Gabung** pada banner "Sesi bersama sedang berjalan". (Kalau menekan tombol Mulai saat sesi sudah ada, aplikasi bertanya dulu sebelum menggabungkan.)
+3. Semua menghitung bebas dengan Mode Jalan.
+4. Hanya **pembuat sesi atau admin** yang bisa menekan **Selesai**. HP lain otomatis pindah ke layar hasil.
+
+**Contoh:** Ani menghitung kayu batch B1 di rak R1 sebanyak 60. Budi menghitung barang yang sama di rak yang sama sebanyak 30. Di semua HP total tampil **90**, dan catatannya menyebut "ani 60 + budi 30".
+
+**Alur Sesi Bersama (contoh Ani dan Budi):**
+
+```mermaid
+sequenceDiagram
+    autonumber
+    participant A as HP Ani (pembuat)
+    participant S as Server (Google Sheets)
+    participant B as HP Budi
+    A->>S: Mulai Sesi Bersama
+    S-->>A: Sesi dibuat
+    B->>S: Cek sesi di gudang ini
+    S-->>B: Ada sesi milik Ani
+    B->>S: Gabung
+    A->>S: Kirim hitungan Ani - kayu B1 rak R1 = 60
+    B->>S: Kirim hitungan Budi - kayu B1 rak R1 = 30
+    loop setiap 5 sampai 10 detik
+        A->>S: Ambil hitungan terbaru
+        B->>S: Ambil hitungan terbaru
+    end
+    Note over A,B: Kedua HP menjumlahkan 60 + 30 = 90
+    A->>S: Selesai (hanya pembuat atau admin)
+    S-->>B: Sesi ditutup
+    Note over B: HP Budi pindah ke layar hasil
+```
+
+**Aturan penting:**
+- Tiap operator hanya bisa mengubah hitungannya **sendiri**, jadi tidak saling menimpa.
+- Bar di atas layar menunjukkan siapa yang aktif dan status kirim: ✓ tersinkron, ⏳ menunggu kirim, ⚠ offline.
+- Satu gudang hanya punya **satu** sesi bersama aktif.
+- Sebelum Selesai, pastikan semua HP berstatus ✓ tersinkron. Hitungan yang belum terkirim saat sesi ditutup **tidak ikut**.
+- Selama sesi berjalan, tombol export disembunyikan sampai sesi selesai.
+- Sesi yang terlupa bisa **ditutup tanpa hasil** oleh pembuat atau admin (hitungan di sesi itu tidak dipakai).
+- Hanya mode hitung penuh. Sampel acak tidak tersedia.
+
+## 6. Cara menilai: selisih dan IRA
+
+| Kondisi | Status | Hitung ulang? |
+|---|---|:--:|
+| Sistem 0, fisik lebih dari 0 | Stok tak tercatat | Ya |
+| Sistem lebih dari 0, fisik 0 | Stok hilang total | Ya |
+| Fisik sama dengan sistem | Sesuai | Tidak |
+| Selisih ≤ toleransi (bawaan 2%) | Dalam toleransi | Tidak |
+| Selisih > toleransi | Perlu hitung ulang | Ya |
+
+**Diagram penilaian satu barang:**
+
+```mermaid
+flowchart TD
+    A["Satu barang sudah dihitung"] --> B{"Sistem = 0<br/>dan fisik lebih dari 0?"}
+    B -->|"Ya"| R1["ORANYE: Stok tak tercatat<br/>hitung ulang"]
+    B -->|"Tidak"| C{"Sistem lebih dari 0<br/>dan fisik = 0?"}
+    C -->|"Ya"| R2["MERAH: Stok hilang total<br/>hitung ulang"]
+    C -->|"Tidak"| D{"Fisik = sistem?"}
+    D -->|"Ya"| R3["HIJAU: Sesuai"]
+    D -->|"Tidak"| E{"Selisih persen<br/>sama atau di bawah toleransi?"}
+    E -->|"Ya"| R4["BIRU: Dalam toleransi"]
+    E -->|"Tidak"| R5["ORANYE: Perlu hitung ulang"]
+    classDef oranye fill:#FED7AA,stroke:#EA580C,color:#7C2D12
+    classDef merah fill:#FECACA,stroke:#DC2626,color:#7F1D1D
+    classDef hijau fill:#BBF7D0,stroke:#16A34A,color:#14532D
+    classDef biru fill:#BFDBFE,stroke:#2563EB,color:#1E3A8A
+    class R1,R5 oranye
+    class R2 merah
+    class R3 hijau
+    class R4 biru
+```
+
+**IRA** = (jumlah barang *Sesuai* + *Dalam toleransi*) ÷ jumlah barang yang **sudah dihitung** × 100.
+Contoh: 20 barang dihitung, 19 sesuai atau dalam toleransi → IRA **95%**. Barang yang belum dihitung tidak masuk hitungan, dan bila belum ada yang dihitung IRA tampil "–".
+
+## 7. Kalau sinyal putus
+
+- Setiap angka disimpan **di HP lebih dulu**, baru dikirim ke server. HP mati atau sinyal hilang tidak membuat hitungan lenyap.
+- Saat sinyal kembali, data terkirim otomatis. Banner peringatan muncul begitu HP offline.
+- Sesi yang belum selesai bisa dilanjutkan (dari banner **Lanjutkan**), bahkan tanpa jaringan.
+- Sesi yang sudah **Selesai** tidak bisa kembali menjadi draft.
+- Hasil sesi yang besar otomatis dipecah ke beberapa kolom di Sheets (maksimal sekitar 240.000 karakter).
+
+**Diagram penyimpanan data:**
+
+```mermaid
+flowchart TD
+    A["Angka diketik"] --> B["1. Simpan di HP dulu"]
+    B --> C{"Ada sinyal?"}
+    C -->|"Ya"| D["2. Kirim ke server"]
+    C -->|"Tidak"| G["Masuk antrean di HP"]
+    D --> E{"Berhasil?"}
+    E -->|"Ya"| F(["Tersinkron"])
+    E -->|"Tidak"| G
+    G --> H["Sinyal kembali:<br/>kirim otomatis"]
+    H --> D
+    classDef ok fill:#BBF7D0,stroke:#16A34A,color:#14532D
+    class F ok
+```
+
+**Pasang di layar utama HP:** buka aplikasi di Chrome (Android) atau Safari (iPhone), pilih menu → **Tambahkan ke layar utama**. Setelah dipasang, aplikasi, library Excel, dan PDF tersimpan di HP sehingga tetap bisa dibuka tanpa internet.
+
+---
+
+## 8. Untuk admin: format master (Excel)
+
+Satu baris = satu kombinasi **kode + batch + lokasi**. Nama kolom harus persis:
+
+| Kolom | Wajib | Isi |
 |---|:--:|---|
-| `Material Code` | ✔ | Kode material |
-| `Material Name` | ✔ | Nama material |
-| `Spesifikasi` |  | Spesifikasi/ukuran |
+| `Material Code` | ✔ | Kode barang |
+| `Material Name` | ✔ | Nama barang |
+| `Spesifikasi` |  | Ukuran/spesifikasi |
 | `Tanggal Kedatangan` |  | Tanggal barang datang |
 | `Batch` |  | Nomor batch (boleh kosong) |
-| `Lokasi` | ✔ | Lokasi/rak |
+| `Lokasi` | ✔ | Rak/lokasi |
 | `Stok Inventory` | ✔ | Stok sistem, **angka** |
 | `Unit` | ✔ | Satuan (PCS, KG, LBR, dst.) |
 | `Supplier` |  | Pemasok |
 
-- Satu baris = satu kombinasi kode + batch + lokasi. Kode yang sama dengan batch atau lokasi berbeda ditulis sebagai baris terpisah.
-- Template bisa diunduh dari menu **Upload**. Unggahan divalidasi: kolom wajib tidak boleh kosong dan stok harus angka.
-- Sel yang diawali `=`, `+`, `-`, atau `@` diberi tanda petik otomatis untuk mencegah injeksi rumus.
+Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan stok harus angka. Isi sel yang diawali `=`, `+`, `-`, atau `@` diamankan otomatis.
 
-## 6. Panduan pemakaian
+## 9. Untuk admin: memasang
 
-### 6.1 Operator
+### Backend (Google Apps Script)
+1. **Salin dulu spreadsheet** untuk uji coba, jangan langsung di data produksi.
+2. Buka **Extensions → Apps Script**, tempel seluruh isi `Code.gs` (satu file saja, Sesi Bersama sudah di dalamnya).
+3. Buat admin pertama: di fungsi `ADMIN_createFirstAdmin()` **ganti password** (minimal 8 karakter), lalu **Run** satu kali.
+4. **Deploy → New deployment → Web app.** *Execute as:* Me, *Who has access:* Anyone. Salin URL yang berakhiran `/exec`.
+5. Untuk update berikutnya: **Deploy → Manage deployments → Edit → New version**. URL tidak berubah.
+6. Disarankan: pasang trigger harian untuk `cleanupExpiredTokens()`.
 
-1. **Login** dengan akun dari admin.
-2. **Pilih gudang** di menu Gudang. Gudang baru dibuat lewat *Kelola Gudang*.
-3. Buka **Sampling STO**, pilih mode (*Semua Item* atau *Sample Acak*), tekan **Mulai STO**.
-4. **Isi stok fisik** pada tiap baris. Pakai ikon kalkulator bila hitungan berupa kemasan atau tersebar di beberapa lokasi.
-5. Perhatikan penanda warna: **hijau** sesuai, **biru** dalam toleransi, **oranye/kuning** perlu hitung ulang atau tidak tercatat, **merah** stok hilang total. Item "Perlu Hitung Ulang" sebaiknya dihitung ulang sebelum selesai.
-6. Tekan **Selesai STO**, periksa ringkasan di dialog, lalu konfirmasi.
-7. Dari layar hasil, **Export PDF** atau **Export Excel**.
+### Aplikasi (frontend)
+1. Ubah konstanta `CLOUD_URL` di `index.html` ke URL `/exec` Anda (atau isi di menu Pengaturan → Cloud Sync URL).
+2. Taruh isi repo di hosting statis, misalnya **GitHub Pages** (Settings → Pages, branch `main`), atau jalankan sendiri: `npm install` lalu `npm start` (server Express di port 3000).
+3. Setiap rilis, **naikkan nama cache di `sw.js`** (`rdi-sto-vX.YY`) supaya HP mengambil versi baru.
 
-Bila ada barang yang ditemukan tetapi tidak ada di master:
-- **Kode sudah ada, batch/lokasi baru:** tambah lewat *Tambah Batch Baru* (alur biasa) atau langsung di Mode Jalan.
-- **Kode belum pernah ada:** *Tambah Item Baru (belum ada di master)*.
-
-### 6.2 Admin
-
-- **Upload master** per gudang dan unduh template.
-- **Kelola operator:** tambah user, aktif/nonaktifkan akun (admin aktif terakhir tidak bisa dinonaktifkan).
-- **Hapus sesi** siapa pun (termasuk yang sedang berjalan atau sesi bersama yang macet).
-- **Riwayat:** lihat dan ekspor sesi lama per gudang.
-- **Pengaturan umum:** nama perusahaan, toleransi selisih (%), **mode hitung buta**.
-
-### 6.3 Mode hitung buta
-
-Bila diaktifkan di Pengaturan, **stok sistem disembunyikan** dari operator. Status hanya tampil sebagai "Tercatat" atau "Perlu Hitung Ulang", tanpa angka selisih, sehingga operator tidak bisa menebak angka sistem.
-
-## 7. Aturan perhitungan selisih dan IRA
-
-**Klasifikasi satu unit penilaian** (toleransi bawaan **2%**, bisa diubah di Pengaturan):
-
-| Kondisi | Status | Perlu hitung ulang |
-|---|---|:--:|
-| Sistem 0, fisik > 0 | Stok Tak Tercatat | Ya |
-| Sistem > 0, fisik 0 | Stok Hilang Total | Ya |
-| Fisik = sistem | Sesuai | Tidak |
-| \|selisih\| / \|sistem\| ≤ toleransi | Dalam Toleransi | Tidak |
-| \|selisih\| / \|sistem\| > toleransi | Perlu Hitung Ulang | Ya |
-
-**IRA** = (jumlah unit *Sesuai* + *Dalam Toleransi*) ÷ jumlah unit yang sudah dihitung × 100. Item yang belum dihitung tidak masuk pembagi. Bila belum ada yang dihitung, IRA tampil "–", bukan 100%.
-
-**Unit penilaian:**
-- **Alur biasa:** satu baris master = satu unit.
-- **Mode Jalan dan Sesi Bersama:** satu **kode+batch** = satu unit. Fisik adalah jumlah semua lokasi, sistem adalah jumlah stok sistem semua lokasi. Lokasi yang ada di master tetapi tidak ditemukan dihitung 0.
-
-> Sesi lama (alur biasa) tidak berubah hasilnya. Hanya baris yang disentuh Mode Jalan yang dinilai per kode+batch.
-
-## 8. Mode Jalan
-
-Dirancang untuk operator yang **berjalan menyusuri rak** dan mencatat apa yang ditemukan, bukan menelusuri daftar master.
-
-1. **Pilih item:** cari dengan kode, nama, atau spesifikasi.
-2. **Batch:** pilih chip batch yang ada di master, atau ketik batch baru. Item yang hanya punya satu batch terisi otomatis.
-3. **Lokasi:** isi lokasi temuan. Lokasi terakhir diingat sehingga di rak yang sama tidak perlu mengetik ulang.
-4. **Qty fisik:** isi lalu Enter atau **Simpan & item berikutnya**.
-
-Perilaku penting:
-- Lokasi atau batch yang tidak ada di master otomatis menjadi **baris temuan baru** (stok sistem 0).
-- Mengisi lokasi yang sama dua kali **menambah** hitungan sebelumnya (mis. dua palet) dan dicatat di catatan hitung.
-- **Log hasil** menampilkan tiap kode+batch beserta rincian per lokasi, total fisik, stok sistem (kecuali mode buta), dan status. Qty bisa diedit langsung, ✕ mengosongkan hitungan (atau menghapus baris bila itu temuan baru).
-- Tombol **Belum ditemukan** menampilkan daftar kode+batch yang belum dicatat. Mengetuknya mengisi form otomatis.
-- Di PDF dan Excel, status tiap baris mengikuti total kode+batch. Selisih per baris tetap mentah, total kode+batch dicatat di kolom cara hitung.
-
-## 9. Sesi Bersama (banyak HP)
-
-Untuk gudang yang dihitung oleh **2 HP atau lebih secara bersamaan**. Cocok untuk 2–8 HP dengan kuota Apps Script gratis; lebih dari itu bisa melambat.
-
-### 9.1 Alur
-
-1. Operator pertama menekan **Mulai / Gabung Sesi Bersama** di layar Sampling STO.
-2. Operator lain membuka layar yang sama dan menekan **Gabung** pada banner "Sesi bersama sedang berjalan".
-3. Semua HP memakai Mode Jalan dan menghitung bebas, kapan saja dan di mana saja.
-4. **Pembuat sesi atau admin** menekan **Selesai STO**. Hasil gabungan semua operator tersimpan sebagai satu laporan (IRA, PDF, Excel, riwayat). HP lain otomatis berpindah ke layar hasil.
-
-### 9.2 Prinsip teknis
-
-- **Catatan, bukan sesi.** Tiap hitungan = satu catatan (kode+batch+lokasi+qty+operator). Setiap HP hanya menambah atau mengubah catatannya sendiri, jadi dua HP tidak pernah saling menimpa.
-- **ID catatan deterministik.** Operator yang sama pada kode+batch+lokasi yang sama selalu memakai ID yang sama, sehingga tidak terjadi dobel walau aplikasi dibuka ulang atau HP diganti.
-- **Digabung otomatis.** Layar dibangun ulang dari master + semua catatan. Hitungan operator berbeda di lokasi sama dijumlahkan, dan rincian per operator ditulis di catatan hitung.
-- **Polling bertingkat.** Tiap HP menarik hanya perubahan baru: 5 dtk (1–3 HP aktif), 8 dtk (4–5 HP), 10 dtk (6+ HP). Bila tidak ada perubahan, server menjawab tanpa membaca sheet.
-- **Penulisan aman.** Aksi tulis diantre oleh `LockService`. Pembacaan tumpang tindih (40 nomor urut terakhir dibaca ulang) agar tidak ada catatan terlewat.
-- **Bar sesi** di atas layar menampilkan operator aktif dan status sinkron: ✓ tersinkron, ⏳ menunggu kirim, ⚠ offline.
-
-### 9.3 Aturan dan batasan
-
-- Satu gudang hanya punya **satu** sesi bersama aktif. Menekan tombol saat sesi sudah ada otomatis bergabung.
-- Edit qty di log berarti **total** di lokasi itu. Bagian operator lain tidak ikut berubah. Bila total yang diketik lebih kecil dari hitungan operator lain, bagian Anda menjadi 0 dan muncul pemberitahuan.
-- ✕ hanya menghapus hitungan **milik sendiri**.
-- Hitungan HP lain yang **belum terkirim** saat sesi ditutup tidak ikut. Pastikan semua HP berstatus ✓ Tersinkron sebelum menekan Selesai (dialog Selesai menampilkan operator yang masih aktif).
-- Hanya mode hitung penuh. Tidak ada sampel acak.
-- Sesi yang macet bisa diselesaikan oleh admin atau dihapus lewat fitur hapus sesi.
-- Catatan lama dapat dibersihkan manual dengan `SHARED_bersihkanCounts()` (menghapus catatan sesi yang selesai lebih dari 30 hari).
-
-## 10. Offline dan keamanan data
-
-- **Backup lokal dulu.** Setiap perubahan disimpan ke IndexedDB sebelum dikirim ke server, sehingga data tidak hilang walau jaringan putus atau HP mati.
-- **Antrian kirim tunggal.** Maksimal satu permintaan berjalan dan satu menunggu (yang terbaru menang), supaya permintaan lambat tidak menimpa data baru.
-- **Kirim ulang otomatis** saat koneksi kembali dan secara berkala.
-- **Sesi final tidak bisa turun jadi draft**, baik di aplikasi maupun di server.
-- **Pemulihan sesi:** sesi yang belum selesai bisa dilanjutkan dari backup lokal (bahkan tanpa jaringan) atau dari server.
-- **Batas ukuran:** hasil sesi per sel dibatasi 49.000 karakter. Aplikasi memperingatkan saat mendekati batas dan menolak mengirim bila melewati, sambil tetap menyimpan di HP.
-- **Indikator koneksi** menampilkan banner offline secara proaktif.
-- Sesi bersama menyimpan antrian hitungan yang belum terkirim di HP dan melanjutkannya saat sesi dibuka lagi.
-
-## 11. Keamanan dan akun
-
-- Password disimpan sebagai **SHA-256 + salt** per user, tidak disimpan polos.
-- **Token** login berlaku 24 jam. Token kedaluwarsa dibersihkan otomatis atau lewat trigger harian.
-- **Pembatasan login:** 5 percobaan gagal per akun mengunci akun 5 menit.
-- Semua aksi selain login **wajib token valid**. Aksi diawali `admin` hanya untuk peran admin.
-- Error internal tidak dibocorkan ke klien (detail hanya di log Apps Script).
-- Sheet sistem (`_Sessions`, `_Users`, `_Tokens`, `_Config`) tidak muncul sebagai gudang.
-- Perbandingan hash memakai `safeCompare`.
-
-**Wajib dilakukan setelah pasang:**
-- Ganti password admin bawaan (`ADMIN_createFirstAdmin` / `ADMIN_resetPassword` berisi password contoh).
-- Batasi akses ke spreadsheet; siapa pun yang bisa membuka sheet `_Users` dapat melihat hash password.
-
-## 12. Referensi backend (API)
-
-Semua permintaan: `POST` ke URL `/exec`, body JSON `{ "action": "...", "token": "...", ... }`. Balasan selalu JSON dengan `ok: true/false`.
-
-**Kode galat stabil:** `AUTH_EXPIRED`, `FORBIDDEN`, `BUSY` (antre kunci, coba lagi), `TOO_LARGE`, `NOT_FOUND`, `SESSION_CLOSED`.
-
-| Kelompok | Action | Jenis |
-|---|---|---|
-| Auth | `login`, `logout` | tulis |
-| Admin | `adminListUsers` (baca), `adminAddUser`, `adminSetActive`, `adminDeleteSession` | admin |
-| Gudang | `createAccount`, `listAccounts` (baca) | |
-| Master | `upsertMaster` (tulis), `getMaster` (baca, paginasi opsional), `getTemplate`, `validateStructure` | |
-| Sesi | `save` / `saveSession` (tulis), `load` / `loadSession`, `listGroupSessions`, `getTrend` (baca) | |
-| Sesi Bersama | `sharedStart`, `sharedPush`, `sharedFinish` (tulis); `sharedList`, `sharedPull` (baca) | |
-
-Aksi **baca** tidak mengantre kunci global. Aksi **tulis** memakai `LockService` dengan tunggu 10 dtk (di bawah timeout klien 15 dtk); bila gagal, server menjawab `BUSY` dan klien mencoba lagi.
-
-## 13. Batas dan keterbatasan
-
-| Batas | Nilai |
-|---|---|
-| Ukuran hasil per sesi (`dataJson`) | 49.000 karakter (batas sel Sheets 50.000) |
-| Masa berlaku token | 24 jam |
-| Timeout permintaan klien | 15 dtk (45 dtk untuk muat master) |
-| Percobaan login gagal | 5, kunci 5 menit |
-| Catatan per kirim (Sesi Bersama) | 100 |
-| HP bersamaan (Sesi Bersama) | nyaman sampai sekitar 8–10 |
-| Pengaman | Apps Script tidak bisa *push*; sinkron antar HP memakai polling |
-
-Keterbatasan lain: sampling acak tidak tersedia di Sesi Bersama; PDF/Excel menampilkan status per kode+batch dengan selisih per baris mentah untuk baris Mode Jalan.
-
-## 14. Pengujian
-
-Folder `_uji/` berisi skrip dan bukti uji (Playwright, backend dimock agar tidak menyentuh data produksi), antara lain:
-- `smoke.py`: alur login, tambah gudang, mulai STO, isi stok fisik, selesai, riwayat, export PDF.
-- `integrasi.py`, `recon.py`: uji terpadu terhadap backend nyata (aksi baca/tolak saja).
-- `HASIL-25-Okt.md`: ringkasan hasil uji.
-
-Sesi Bersama diuji dengan dua konteks browser (dua "HP") dan server tiruan: gabung, hitung bersamaan di lokasi yang sama, edit di log, penolakan Selesai oleh non-pembuat, penutupan oleh pembuat, dan perpindahan otomatis HP lain ke layar hasil. Uji terhadap Apps Script asli perlu dilakukan di salinan spreadsheet sebelum produksi.
-
-## 15. Pemecahan masalah
-
-| Gejala | Penyebab umum | Solusi |
-|---|---|---|
-| "Sesi login habis" | Token kedaluwarsa (24 jam) atau dicabut | Login ulang. Progres aman di HP dan dikirim ulang |
-| "Server sedang sibuk" | Antrean kunci penuh | Tunggu, dicoba ulang otomatis |
-| "Data sesi terlalu besar" | `dataJson` > 49.000 karakter | Pakai sampel acak, pecah per gudang, atau minta admin |
-| "Tersimpan lokal, akan disinkron" | Offline/timeout | Pastikan sinyal; kirim ulang otomatis |
-| Tampilan lama setelah update | Cache service worker | Pastikan nama cache di `sw.js` naik, tutup dan buka ulang aplikasi |
-| Tidak bisa memulai sesi bersama | Ada sesi bersama lama di gudang itu | Gabung ke sesi itu, atau admin menyelesaikan/menghapusnya |
-| Hitungan operator lain tidak muncul | Polling tertunda (HP di background) | Buka aplikasi di layar depan; sinkron dalam beberapa detik |
-| Lupa password admin | | Jalankan `ADMIN_resetPassword()` dari editor Apps Script (ubah password dulu) |
-
-## 16. Riwayat versi ringkas
-
-| Versi | Perubahan utama |
-|---|---|
-| 4.39–4.41 | Perbaikan deteksi stok negatif, IRA "–" bila belum ada hitungan, peringatan desimal satuan bulat, filter per lokasi |
-| 4.42 | Percobaan Mode Rak (diganti pada 4.43) |
-| 4.43 | **Mode Jalan** dan selisih per kode+batch |
-| 4.44 | Tema baru, animasi ringan, mode malam disesuaikan |
-| 4.45 | **Sesi Bersama** (sinkron banyak HP) + backend `SharedSync.gs` v3.3 |
-| 4.46 | Audit Sesi Bersama: Selesai atomik (cek `seq`, `STALE`), ID perangkat di eid (akun sama di 2 HP), entri ditolak server dibatalkan di layar; backend Code.gs v3.4 |
-| 4.47 | UI/UX Sesi Bersama: Tambah Item Baru jadi catatan sesi, kirim antrian sebelum Logout/Pindah gudang, tombol Selesai khusus pembuat/admin, edit qty log berbasis kunci baris, peringatan "sudah dihitung operator lain" sebelum Simpan |
+### Akun dan keamanan
+- Password disimpan terenkripsi (SHA-256 + salt). Login berlaku 24 jam. Lima kali salah, akun terkunci 5 menit.
+- **Wajib** ganti password bawaan admin, dan batasi siapa yang boleh membuka spreadsheet (sheet `_Users` berisi hash password).
 
 ---
 
-*Dikembangkan untuk operasional gudang PT Rayard Deli Indonesia (RDI). Pertanyaan atau perbaikan: buat issue di repositori.*
+## 10. Jika ada masalah
+
+| Yang terlihat | Penyebab | Yang dilakukan |
+|---|---|---|
+| "Sesi login habis" | Login lebih dari 24 jam | Login ulang. Hitungan aman di HP |
+| "Server sedang sibuk" | Banyak HP mengirim bersamaan | Tunggu, dicoba ulang otomatis |
+| "Tersimpan lokal, akan disinkron" | Sinyal lemah atau putus | Pastikan sinyal, terkirim otomatis |
+| Tampilan masih versi lama | Cache HP | Tutup aplikasi lalu buka lagi (cek nama cache di `sw.js` sudah naik) |
+| Tidak bisa memulai sesi bersama | Sudah ada sesi lama di gudang itu | Gabung ke sesi itu, atau admin menutup/menghapusnya |
+| Hitungan teman tidak muncul | HP-nya di latar belakang | Buka aplikasi di layar depan, sinkron dalam beberapa detik |
+| Lupa password admin | | Ubah password di `ADMIN_resetPassword()` lalu Run |
+
+**Batas yang perlu diketahui:** sinkron antar HP memakai pengecekan berkala (5–10 detik), bukan seketika. Nyaman untuk sekitar 2–8 HP bersamaan. Ukuran hasil satu sesi maksimal sekitar 240.000 karakter.
+
+---
+
+## 11. Isi repositori
+
+| Berkas | Fungsi |
+|---|---|
+| `index.html` | Seluruh aplikasi (tampilan dan logika) |
+| `Code.gs` | Backend Google Apps Script (login, data, sesi, Sesi Bersama) |
+| `sw.js`, `manifest.json`, `*.png`, `icon.svg` | Agar bisa dipasang di HP dan jalan offline |
+| `xlsx.min.js`, `jspdf.min.js` | Library export Excel dan PDF |
+| `server.js`, `package.json` | Server lokal sederhana (opsional) |
+| `_uji/` | Skrip dan bukti pengujian |
+| `01_` s.d. `06_*.md` | Dokumen audit dan arah desain UI/UX |
+
+**Sheet di Google Sheets:** satu sheet per gudang (isi master), ditambah `_Sessions` (hasil sesi), `_Counts` (hitungan Sesi Bersama), `_Users` dan `_Tokens` (akun dan login).
+
+## 12. Riwayat versi singkat
+
+| Versi | Perubahan utama |
+|---|---|
+| 4.43 | **Mode Jalan** dan selisih per kode+batch |
+| 4.45 | **Sesi Bersama** (banyak HP) |
+| 4.46–4.47 | Selesai lebih aman (menolak bila ada catatan lebih baru), akun sama di 2 HP tidak saling menimpa, tambah item baru jadi catatan sesi |
+| 4.48–4.50 | Rincian hitungan per operator, konfirmasi sebelum gabung, hasil memakai master terbaru, tutup sesi terlupa, jam selesai sama di semua HP, tanggal tidak lagi "Invalid Date" |
+| 4.51 | Alur STO tiga langkah yang jelas, **PWA** (pasang di HP, offline), tema warna baru, data sesi besar dipecah otomatis, dokumen UI/UX |
+
+---
+
+*Pertanyaan atau saran perbaikan: buat issue di repositori ini.*
