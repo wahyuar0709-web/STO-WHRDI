@@ -62,6 +62,7 @@ const SESSIONS_SHEET = '_Sessions';
 const CONFIG_SHEET = '_Config';
 const USERS_SHEET = '_Users';
 const TOKENS_SHEET = '_Tokens';
+const AUDIT_SHEET = '_AuditLog';
 const MASTER_PREFIX = '';
 const LOCK_TIMEOUT_MS = 10000;          // < CLOUD_TIMEOUT_MS klien (15 dtk) supaya BUSY terkirim sebelum klien menyerah
 const SHEET_CELL_CHUNK = 48000;         // batas aman 1 sel Google Sheets (< 50.000 karakter)
@@ -72,13 +73,18 @@ const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SECONDS = 300;      // 5 menit
 const USER_HEADERS = ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'];
 const TOKEN_HEADERS = ['token', 'username', 'role', 'createdAt'];
+const CONFIG_HEADERS = ['key', 'value', 'updatedAt', 'updatedBy'];
+const AUDIT_HEADERS = ['timestamp', 'actor', 'role', 'action', 'target', 'summary'];
 
 // Aksi yang HANYA membaca: tidak butuh kunci global (tidak antre di belakang autosave operator lain).
 const READ_ACTIONS = [
   'getMaster', 'load', 'loadSession', 'listGroupSessions', 'getTrend',
   'getTemplate', 'validateStructure', 'listAccounts', 'adminListUsers',
-  'sharedList', 'sharedPull'
+  'adminGetAuditLog', 'getConfig', 'sharedList', 'sharedPull'
 ];
+
+// Aksi yang wajib role 'admin' selain prefix 'admin*'
+const ADMIN_ONLY_ACTIONS = ['upsertMaster', 'createAccount'];
 
 // Template header standar yang WAJIB
 const MASTER_HEADERS = [
@@ -134,7 +140,7 @@ function doPost(e) {
       // allowDelete hanya saat memegang kunci (menghapus baris tanpa kunci bisa salah baris).
       auth = verifyToken(body.token, needsLock);
       if (!auth) return jsonOut({ ok: false, code: 'AUTH_EXPIRED', error: 'Sesi habis atau belum login. Silakan login kembali.' });
-      if (action.indexOf('admin') === 0 && auth.role !== 'admin') {
+      if ((action.indexOf('admin') === 0 || ADMIN_ONLY_ACTIONS.indexOf(action) !== -1) && auth.role !== 'admin') {
         return jsonOut({ ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: khusus admin.' });
       }
     }
@@ -148,13 +154,19 @@ function doPost(e) {
         result = handleAdminListUsers(body);
         break;
       case 'adminAddUser':
-        result = handleAdminAddUser(body);
+        result = handleAdminAddUser(body, auth);
         break;
       case 'adminSetActive':
-        result = handleAdminSetActive(body);
+        result = handleAdminSetActive(body, auth);
+        break;
+      case 'getConfig':
+        result = handleGetConfig();
+        break;
+      case 'adminSaveConfig':
+        result = handleAdminSaveConfig(body, auth);
         break;
       case 'upsertMaster':
-        result = handleUpsertMaster(body);
+        result = handleUpsertMaster(body, auth);
         break;
       case 'getMaster':
         result = handleGetMaster(body);
@@ -180,7 +192,7 @@ function doPost(e) {
         result = handleValidateStructure(body);
         break;
       case 'createAccount':
-        result = handleCreateAccount(body);
+        result = handleCreateAccount(body, auth);
         break;
       case 'listAccounts':
         result = handleListAccounts(body);
@@ -189,7 +201,13 @@ function doPost(e) {
         result = handleLogout(body);
         break;
       case 'adminDeleteSession':
-        result = handleAdminDeleteSession(body);
+        result = handleAdminDeleteSession(body, auth);
+        break;
+      case 'deleteDraft':
+        result = handleDeleteDraft(body, auth);
+        break;
+      case 'adminGetAuditLog':
+        result = handleAdminGetAuditLog(body);
         break;
       default:
         // Sesi Bersama (bagian SESI BERSAMA di bawah); null = bukan aksi shared -> Unknown action.
@@ -232,20 +250,38 @@ function findUserRow(sh, username) {
 
 function verifyToken(token, allowDelete) {
   if (!token) return null;
+  const tokStr = String(token);
+  const cache = CacheService.getScriptCache();
+  try {
+    const hit = cache.get('tok_' + tokStr);
+    if (hit) {
+      const parsed = JSON.parse(hit);
+      if (parsed && parsed.username && parsed.expMs > Date.now()) {
+        return { username: parsed.username, role: parsed.role || 'operator' };
+      }
+      cache.remove('tok_' + tokStr);
+    }
+  } catch (e) {}
+
   const sh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
   const data = sh.getDataRange().getValues();
   const idx = data[0] || TOKEN_HEADERS;
   for (let r = 1; r < data.length; r++) {
-    if (data[r][idx.indexOf('token')] === token) {
+    if (data[r][idx.indexOf('token')] === tokStr) {
       const createdAt = data[r][idx.indexOf('createdAt')];
-      const ageMs = Date.now() - new Date(createdAt).getTime();
-      if (ageMs > TOKEN_TTL_MS) {
+      const createdMs = new Date(createdAt).getTime();
+      const ageMs = Date.now() - createdMs;
+      if (isNaN(createdMs) || ageMs > TOKEN_TTL_MS) {
         // Hapus baris hanya bila sedang memegang kunci. Pada jalur baca (tanpa kunci), biarkan:
         // cleanupExpiredTokens() / panggilan tulis berikutnya yang membersihkan.
         if (allowDelete) sh.deleteRow(r + 1);
         return null;
       }
-      return { username: data[r][idx.indexOf('username')], role: data[r][idx.indexOf('role')] };
+      const out = { username: data[r][idx.indexOf('username')], role: data[r][idx.indexOf('role')] || 'operator' };
+      try {
+        cache.put('tok_' + tokStr, JSON.stringify({ username: out.username, role: out.role, expMs: createdMs + TOKEN_TTL_MS }), 60);
+      } catch (e) {}
+      return out;
     }
   }
   return null;
@@ -296,7 +332,105 @@ function handleLogin(body) {
   const token = genToken();
   const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
   tokSh.appendRow([token, canonicalUsername, role, new Date().toISOString()]);
-  return { ok: true, token, username: canonicalUsername, role };
+  return { ok: true, token, username: canonicalUsername, role, config: getServerConfig() };
+}
+
+function appendAuditLog(auth, action, target, summary) {
+  try {
+    const sh = getOrCreateSheet(AUDIT_SHEET, AUDIT_HEADERS);
+    sh.appendRow([
+      new Date().toISOString(),
+      (auth && auth.username) || '',
+      (auth && auth.role) || '',
+      String(action || ''),
+      sanitizeCell(String(target || '').slice(0, 120)),
+      sanitizeCell(String(summary || '').slice(0, 500))
+    ]);
+  } catch (e) {}
+}
+
+function getServerConfig() {
+  const cache = CacheService.getScriptCache();
+  try {
+    const cached = cache.get('server_cfg_v1');
+    if (cached) return JSON.parse(cached);
+  } catch (e) {}
+  const cfg = {
+    tolerancePercent: DEFAULT_TOLERANCE_PERCENT,
+    blindCount: false,
+    company: '',
+    updatedAt: '',
+    updatedBy: ''
+  };
+  try {
+    const sh = getSS().getSheetByName(CONFIG_SHEET);
+    if (sh && sh.getLastRow() > 1) {
+      const data = sh.getDataRange().getValues();
+      const map = {};
+      for (let i = 1; i < data.length; i++) {
+        const k = String(data[i][0] || '').trim();
+        if (k) map[k] = { val: data[i][1], updatedAt: toIsoSafe(data[i][2]), updatedBy: String(data[i][3] || '') };
+      }
+      if (map.tolerancePercent !== undefined) {
+        const raw = map.tolerancePercent.val;
+        const n = Number(raw);
+        if (raw !== '' && raw !== null && isFinite(n) && n >= 0 && n <= 100) cfg.tolerancePercent = n;
+        if (map.tolerancePercent.updatedAt) cfg.updatedAt = map.tolerancePercent.updatedAt;
+        if (map.tolerancePercent.updatedBy) cfg.updatedBy = map.tolerancePercent.updatedBy;
+      }
+      if (map.blindCount !== undefined) {
+        const b = map.blindCount.val;
+        cfg.blindCount = (b === true || b === 1 || String(b) === '1' || String(b).toLowerCase() === 'true');
+        if (!cfg.updatedAt && map.blindCount.updatedAt) cfg.updatedAt = map.blindCount.updatedAt;
+      }
+      if (map.company !== undefined) {
+        cfg.company = String(map.company.val || '');
+      }
+    }
+  } catch (e) {}
+  try { cache.put('server_cfg_v1', JSON.stringify(cfg), 300); } catch (e) {}
+  return cfg;
+}
+
+function handleGetConfig() {
+  return { ok: true, config: getServerConfig() };
+}
+
+function handleAdminSaveConfig(body, auth) {
+  const rawTol = body.tolerancePercent;
+  const tolStr = (rawTol === undefined || rawTol === null) ? '' : String(rawTol).trim();
+  const tol = Number(tolStr);
+  if (tolStr === '' || !isFinite(tol) || tol < 0 || tol > 100) {
+    return { ok: false, error: 'Toleransi harus angka antara 0 dan 100.' };
+  }
+  const blindCount = !!body.blindCount;
+  const company = String(body.company || '').trim().slice(0, 120);
+  const now = new Date().toISOString();
+  const by = (auth && auth.username) || '';
+
+  const sh = getOrCreateSheet(CONFIG_SHEET, CONFIG_HEADERS);
+  const rows = [
+    ['tolerancePercent', tol, now, by],
+    ['blindCount', blindCount ? '1' : '0', now, by],
+    ['company', sanitizeCell(company), now, by]
+  ];
+  const existing = sh.getDataRange().getValues();
+  const rowByKey = {};
+  for (let i = 1; i < existing.length; i++) {
+    const k = String(existing[i][0] || '').trim();
+    if (k) rowByKey[k] = i + 1;
+  }
+  const appends = [];
+  rows.forEach(r => {
+    if (rowByKey[r[0]]) sh.getRange(rowByKey[r[0]], 1, 1, 4).setValues([r]);
+    else appends.push(r);
+  });
+  if (appends.length) sh.getRange(sh.getLastRow() + 1, 1, appends.length, 4).setValues(appends);
+
+  const cfg = { tolerancePercent: tol, blindCount: blindCount, company: company, updatedAt: now, updatedBy: by };
+  try { CacheService.getScriptCache().put('server_cfg_v1', JSON.stringify(cfg), 300); } catch (e) {}
+  appendAuditLog(auth, 'adminSaveConfig', '_Config', 'tol=' + tol + '%; blind=' + (blindCount ? '1' : '0'));
+  return { ok: true, config: cfg };
 }
 
 function handleAdminListUsers(body) {
@@ -315,7 +449,7 @@ function handleAdminListUsers(body) {
   return { ok: true, users };
 }
 
-function handleAdminAddUser(body) {
+function handleAdminAddUser(body, auth) {
   const username = String(body.newUsername || '').trim();
   const password = String(body.newPassword || '');
   const role = (body.newRole === 'admin') ? 'admin' : 'operator';
@@ -331,10 +465,11 @@ function handleAdminAddUser(body) {
   const salt = genSalt();
   const hash = hashPw(password, salt);
   sh.appendRow([username, hash, salt, role, true, new Date().toISOString()]);
+  appendAuditLog(auth, 'adminAddUser', username, 'role=' + role);
   return { ok: true };
 }
 
-function handleAdminSetActive(body) {
+function handleAdminSetActive(body, auth) {
   const username = String(body.targetUsername || '').trim();
   const active = !!body.active;
   const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
@@ -367,13 +502,24 @@ function handleAdminSetActive(body) {
     const tokData = tokSh.getDataRange().getValues();
     const tokIdx = tokData[0] || TOKEN_HEADERS;
     const uCol = tokIdx.indexOf('username');
+    const tCol = tokIdx.indexOf('token');
     const targetLower = username.toLowerCase();
+    const revokedKeys = [];
     for (let r = tokData.length - 1; r >= 1; r--) {
       if (String(tokData[r][uCol]).toLowerCase() === targetLower) {
+        const tk = tokData[r][tCol];
+        if (tk) revokedKeys.push('tok_' + String(tk));
         tokSh.deleteRow(r + 1);
       }
     }
+    if (revokedKeys.length) {
+      try {
+        const cache = CacheService.getScriptCache();
+        for (let k = 0; k < revokedKeys.length; k += 100) cache.removeAll(revokedKeys.slice(k, k + 100));
+      } catch (e) {}
+    }
   }
+  appendAuditLog(auth, 'adminSetActive', username, 'active=' + active);
   return { ok: true };
 }
 
@@ -477,19 +623,29 @@ function sheetToObjects(sh) {
   const data = sh.getDataRange().getValues();
   if (data.length < 2) return [];
   const headers = data[0];
+  let tz = '';
+  try { tz = getSS().getSpreadsheetTimeZone() || 'Asia/Jakarta'; } catch (e) { tz = 'Asia/Jakarta'; }
   const rows = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     if (row.every(c => c === '' || c === null)) continue;
     const obj = {};
-    headers.forEach((h, idx) => { obj[h] = row[idx]; });
+    headers.forEach((h, idx) => {
+      let val = row[idx];
+      if (val instanceof Date && !isNaN(val.getTime())) {
+        try {
+          val = Utilities.formatDate(val, tz, 'yyyy-MM-dd');
+        } catch (e) {}
+      }
+      obj[h] = val;
+    });
     rows.push(obj);
   }
   return rows;
 }
 
 // ---- VERSION ----
-const BACKEND_VERSION = '3.3';
+const BACKEND_VERSION = '3.9';
 
 // ---- TEMPLATE & VALIDATION ----
 function handleGetTemplate(body) {
@@ -521,47 +677,55 @@ function handleValidateStructure(body) {
 
   const errors = [];
   const warnings = [];
+  const reqTextCols = ['Material Code', 'Material Name', 'Lokasi', 'Unit'];
 
-  // Cek setiap kolom wajib
+  // Cek setiap kolom wajib (nilai 0 valid utk Stok Inventory & kode/lokasi numerik)
   rows.forEach((row, idx) => {
-    const required = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
-    required.forEach(col => {
-      if (!row[col] || row[col] === '' || row[col] === null) {
+    reqTextCols.forEach(col => {
+      const val = row[col];
+      if (val === undefined || val === null || String(val).trim() === '') {
         errors.push(`Baris ${idx + 1}: ${col} kosong`);
       }
     });
 
-    // Validasi tipe data
-    if (isNaN(row['Stok Inventory'])) {
+    const stokRaw = row['Stok Inventory'];
+    const stokStr = (stokRaw === undefined || stokRaw === null) ? '' : String(stokRaw).trim();
+    if (stokStr === '' || isNaN(Number(stokStr))) {
       errors.push(`Baris ${idx + 1}: Stok Inventory harus angka`);
+    } else if (Number(stokStr) < 0) {
+      errors.push(`Baris ${idx + 1}: Stok Inventory tidak boleh negatif`);
+    } else if (Number(stokStr) === 0) {
+      warnings.push(`Baris ${idx + 1}: Stok Inventory bernilai 0`);
     }
   });
 
-  if (errors.length > 5) {
+  const totalErrors = errors.length;
+  if (totalErrors > 5) {
     errors.splice(5);
-    errors.push('... dan ' + (errors.length - 5) + ' error lainnya');
+    errors.push('... dan ' + (totalErrors - 5) + ' error lainnya');
   }
 
   return {
-    ok: errors.length === 0,
-    valid: errors.length === 0,
+    ok: totalErrors === 0,
+    valid: totalErrors === 0,
     totalRows: rows.length,
     errors: errors,
-    warnings: warnings,
+    warnings: warnings.slice(0, 20),
     sheetName: sheetName
   };
 }
 
 // ---- KELOLA GUDANG (ACCOUNTS) ----
-const RESERVED_SHEETS = [SESSIONS_SHEET, CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, '_Counts'];
+const RESERVED_SHEETS = [SESSIONS_SHEET, CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, AUDIT_SHEET, '_Counts'];
 
-function handleCreateAccount(body) {
+function handleCreateAccount(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
   const ss = getSS();
   const already = !!ss.getSheetByName(sheetName);
 
   // getOrCreateSheet otomatis menulis header MASTER_HEADERS jika sheet baru dibuat
   getOrCreateSheet(sheetName, MASTER_HEADERS);
+  if (!already) appendAuditLog(auth, 'createAccount', sheetName, 'Sheet gudang baru dibuat');
 
   return {
     ok: true,
@@ -597,16 +761,23 @@ function sanitizeCell(val) {
   return val;
 }
 
+function masterCompositeKey(code, batch, lokasi) {
+  const norm = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
+  const c = norm(code);
+  if (!c) return '';
+  return c + '\u0001' + norm(batch) + '\u0001' + norm(lokasi);
+}
+
 // ---- MASTER DATA ----
-function handleUpsertMaster(body) {
+function handleUpsertMaster(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
   const rows = body.rows || [];
 
-  if (!rows.length) return { ok: true, upserted: 0 };
+  if (!rows.length) return { ok: true, upserted: 0, updated: 0, inserted: 0 };
 
-  // Validasi struktur dulu
+  // Validasi struktur selalu wajib (tanpa celah bypass)
   const validation = handleValidateStructure(body);
-  if (!validation.ok && !body.forceInsert) {
+  if (!validation.ok) {
     return {
       ok: false,
       error: 'Data tidak valid. Perbaiki error berikut: ' + validation.errors.join('; '),
@@ -618,39 +789,106 @@ function handleUpsertMaster(body) {
   const existing = sh.getDataRange().getValues();
   const headers = existing.length ? existing[0] : MASTER_HEADERS;
   const codeIdx = headers.indexOf('Material Code');
+  const batchIdx = headers.indexOf('Batch');
+  const lokIdx = headers.indexOf('Lokasi');
+  if (codeIdx === -1) {
+    return { ok: false, error: 'Header kolom "Material Code" tidak ditemukan di sheet ' + sheetName };
+  }
 
-  const indexByCode = {};
+  const mode = (body.mode === 'replace') ? 'replace' : 'upsert';
+  const trimCols = { 'Material Code': true, 'Batch': true, 'Lokasi': true, 'Unit': true };
+  const mapRow = (r) => headers.map(h => {
+    const raw = r[h] !== undefined ? r[h] : '';
+    const cleaned = (trimCols[h] && typeof raw === 'string') ? raw.trim() : raw;
+    return sanitizeCell(cleaned);
+  });
+
+  const now = new Date().toISOString();
+
+  if (mode === 'replace') {
+    const removedCount = Math.max(0, existing.length - 1);
+    const deduped = [];
+    const seenReplace = {};
+    rows.forEach(r => {
+      const rowArr = mapRow(r);
+      const k = masterCompositeKey(r['Material Code'], r['Batch'], r['Lokasi']);
+      if (k && seenReplace.hasOwnProperty(k)) {
+        deduped[seenReplace[k]] = rowArr;
+      } else {
+        if (k) seenReplace[k] = deduped.length;
+        deduped.push(rowArr);
+      }
+    });
+    if (removedCount > 0) {
+      if (typeof sh.deleteRows === 'function') sh.deleteRows(2, removedCount);
+      else { for (let d = existing.length; d >= 2; d--) sh.deleteRow(d); }
+    }
+    if (deduped.length) {
+      sh.getRange(2, 1, deduped.length, headers.length).setValues(deduped);
+    }
+    appendAuditLog(auth, 'upsertMaster:replace', sheetName, 'removed=' + removedCount + ', inserted=' + deduped.length);
+    return {
+      ok: true,
+      mode: 'replace',
+      upserted: deduped.length,
+      updated: 0,
+      inserted: deduped.length,
+      removed: removedCount,
+      sheetName: sheetName,
+      timestamp: now
+    };
+  }
+
+  // Kunci komposit: Material Code + Batch + Lokasi (mendukung multi-batch & multi-rak)
+  const indexByKey = {}; // key -> index di array existing (1-based)
   for (let i = 1; i < existing.length; i++) {
-    const code = existing[i][codeIdx];
-    if (code !== '' && code !== null) indexByCode[String(code)] = i + 1;
+    const k = masterCompositeKey(
+      existing[i][codeIdx],
+      batchIdx >= 0 ? existing[i][batchIdx] : '',
+      lokIdx >= 0 ? existing[i][lokIdx] : ''
+    );
+    if (k && !indexByKey.hasOwnProperty(k)) indexByKey[k] = i;
   }
 
   const toAppend = [];
-  const pendingIndexByCode = {}; // code -> index di toAppend, untuk kode baru yang belum ada di sheet
+  const pendingIndexByKey = {};
+  let updatedCount = 0;
+  let dirtyExisting = false;
+
   rows.forEach(r => {
-    const rowArr = headers.map(h => sanitizeCell(r[h] !== undefined ? r[h] : ''));
-    const code = String(r['Material Code'] || '');
-    if (code && indexByCode[code]) {
-      // Kode sudah ada di sheet -> update baris itu langsung.
-      sh.getRange(indexByCode[code], 1, 1, headers.length).setValues([rowArr]);
-    } else if (code && pendingIndexByCode.hasOwnProperty(code)) {
-      // Kode sama muncul lagi DALAM batch import ini -> timpa entri pending-nya, jangan buat baris duplikat.
-      toAppend[pendingIndexByCode[code]] = rowArr;
+    const rowArr = mapRow(r);
+    const k = masterCompositeKey(r['Material Code'], r['Batch'], r['Lokasi']);
+    if (k && indexByKey.hasOwnProperty(k)) {
+      const idx = indexByKey[k];
+      existing[idx] = rowArr;
+      dirtyExisting = true;
+      updatedCount++;
+    } else if (k && pendingIndexByKey.hasOwnProperty(k)) {
+      toAppend[pendingIndexByKey[k]] = rowArr;
     } else {
-      if (code) pendingIndexByCode[code] = toAppend.length;
+      if (k) pendingIndexByKey[k] = toAppend.length;
       toAppend.push(rowArr);
     }
   });
 
+  if (dirtyExisting && existing.length > 1) {
+    sh.getRange(2, 1, existing.length - 1, headers.length).setValues(existing.slice(1));
+  }
   if (toAppend.length) {
     sh.getRange(sh.getLastRow() + 1, 1, toAppend.length, headers.length).setValues(toAppend);
   }
 
+  appendAuditLog(auth, 'upsertMaster', sheetName, 'rows=' + rows.length + ', updated=' + updatedCount + ', inserted=' + toAppend.length);
+
   return {
     ok: true,
+    mode: 'upsert',
     upserted: rows.length,
+    updated: updatedCount,
+    inserted: toAppend.length,
+    removed: 0,
     sheetName: sheetName,
-    timestamp: new Date().toISOString()
+    timestamp: now
   };
 }
 
@@ -674,6 +912,7 @@ function handleGetMaster(body) {
 function handleLogout(body) {
   const token = body.token;
   if (!token) return { ok: true }; // tidak ada token, anggap sudah logout
+  try { CacheService.getScriptCache().remove('tok_' + String(token)); } catch (e) {}
 
   const sh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
   const data = sh.getDataRange().getValues();
@@ -687,7 +926,7 @@ function handleLogout(body) {
 }
 
 // ---- ADMIN: hapus sesi STO siapapun ----
-function handleAdminDeleteSession(body) {
+function handleAdminDeleteSession(body, auth) {
   const sessionId = body.sessionId;
   if (!sessionId) return { ok: false, error: 'sessionId wajib diisi' };
 
@@ -698,6 +937,8 @@ function handleAdminDeleteSession(body) {
   const ids = lastRow > 1 ? sh.getRange(2, 1, lastRow - 1, 1).getValues() : [];
   for (let i = 0; i < ids.length; i++) {
     if (ids[i][0] === sessionId) {
+      const sheetName = sh.getRange(i + 2, 2).getValue();
+      const owner = sh.getRange(i + 2, 6).getValue();
       sh.deleteRow(i + 2);
       // Sesi di bawah baris ini bergeser naik 1 baris. Cache meta Sesi Bersama (shMeta) menyimpan
       // NOMOR BARIS, jadi buang cache sesi yang terdampak supaya "Selesai" tidak menulis ke baris yang salah.
@@ -705,10 +946,70 @@ function handleAdminDeleteSession(body) {
       for (let j = i + 1; j < ids.length; j++) keys.push('shmeta_' + ids[j][0]);
       const cache = CacheService.getScriptCache();
       for (let k = 0; k < keys.length; k += 100) cache.removeAll(keys.slice(k, k + 100));
+      appendAuditLog(auth, 'adminDeleteSession', String(sheetName || sessionId), 'sessionId=' + sessionId + ', owner=' + owner);
       return { ok: true, deleted: sessionId };
     }
   }
   return { ok: false, error: 'Sesi tidak ditemukan' };
+}
+
+// ---- OPERATOR/ADMIN: batalkan/hapus sesi DRAFT milik sendiri (sesi final & shared dilindungi) ----
+function handleDeleteDraft(body, auth) {
+  const sessionId = String(body.sessionId || '');
+  if (!sessionId) return { ok: false, error: 'sessionId wajib diisi' };
+
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'Sesi tidak ditemukan' };
+
+  const lastRow = sh.getLastRow();
+  const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+  for (let i = 0; i < ids.length; i++) {
+    if (ids[i][0] === sessionId) {
+      const row = i + 2;
+      const sheetName = sh.getRange(row, 2).getValue();
+      const st = sh.getRange(row, 3).getValue();
+      const owner = String(sh.getRange(row, 6).getValue() || '').trim();
+      if (st !== 'draft') {
+        return { ok: false, code: 'BAD_STATE', error: 'Hanya sesi draft yang dapat dibatalkan.' };
+      }
+      if (owner && auth && owner.toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
+        return { ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: hanya pemilik draft atau admin yang boleh membatalkan.' };
+      }
+      sh.deleteRow(row);
+      const keys = ['shmeta_' + sessionId];
+      for (let j = i + 1; j < ids.length; j++) keys.push('shmeta_' + ids[j][0]);
+      const cache = CacheService.getScriptCache();
+      for (let k = 0; k < keys.length; k += 100) cache.removeAll(keys.slice(k, k + 100));
+      appendAuditLog(auth, 'deleteDraft', String(sheetName || sessionId), 'sessionId=' + sessionId + ', owner=' + owner);
+      return { ok: true, deleted: sessionId };
+    }
+  }
+  return { ok: false, error: 'Sesi tidak ditemukan' };
+}
+
+// ---- ADMIN: baca jejak audit aktivitas (_AuditLog) ----
+function handleAdminGetAuditLog(body) {
+  const limit = Math.min(200, Math.max(10, Number(body.limit) || 80));
+  const sh = getSS().getSheetByName(AUDIT_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, logs: [] };
+  const lastRow = sh.getLastRow();
+  const total = lastRow - 1;
+  const startRow = Math.max(2, lastRow - limit + 1);
+  const count = lastRow - startRow + 1;
+  const vals = sh.getRange(startRow, 1, count, AUDIT_HEADERS.length).getValues();
+  const logs = [];
+  for (let i = vals.length - 1; i >= 0; i--) {
+    const r = vals[i];
+    logs.push({
+      timestamp: toIsoSafe(r[0]),
+      actor: String(r[1] || ''),
+      role: String(r[2] || ''),
+      action: String(r[3] || ''),
+      target: String(r[4] || ''),
+      summary: String(r[5] || '')
+    });
+  }
+  return { ok: true, logs: logs, total: total };
 }
 
 // ---- SESSION (progres STO, auto-save & lanjutkan) ----
@@ -748,13 +1049,14 @@ function handleSaveSession(body, auth) {
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const sessionId = body.sessionId || Utilities.getUuid();
   const sheetName = safeSheetName(body.sheetName);
-  const status = body.status || 'draft';
-  const docConfig = JSON.stringify(body.docConfig || {});
+  const status = (body.status === 'final') ? 'final' : 'draft';
+  const cfg = getServerConfig();
+  const rawDocCfg = (body.docConfig && typeof body.docConfig === 'object') ? body.docConfig : {};
   const dataJson = (typeof body.dataJson === 'string') ? body.dataJson : JSON.stringify(body.dataJson || []);
   const operator = (auth && auth.username) || body.operator || '';
   const groupId = body.groupId || '';
   const area = body.area || '';
-  const samplingType = body.samplingType || 'manual';
+  const samplingType = body.samplingType || rawDocCfg.samplingType || 'manual';
   const cloudSynced = body.cloudSynced ? 'yes' : 'no';
   const now = new Date().toISOString();
 
@@ -778,14 +1080,54 @@ function handleSaveSession(body, auth) {
     }
   }
 
-  // Sesi final tidak boleh turun jadi draft (mis. autosave terlambat dari antrean offline).
-  // Kolom status = kolom ke-3 menurut SESSION_HEADERS. Balas ok supaya klien menandainya synced.
-  if (rowIdx > 0 && status !== 'final') {
-    const existingStatus = sh.getRange(rowIdx, 3).getValue();
+  let cutOffAt = rawDocCfg.cutOffAt || now;
+  let sessionTol = resolveTolerance(rawDocCfg.tolerancePercent, cfg.tolerancePercent);
+  let sessionBlind = (rawDocCfg.blindCount !== undefined) ? !!rawDocCfg.blindCount : !!cfg.blindCount;
+  if (rowIdx > 0) {
+    const metaVals = sh.getRange(rowIdx, 3, 1, 9).getValues()[0]; // col 3=status, 4=docConfig, 6=operator, 11=updatedAt
+    const existingStatus = metaVals[0];
+    const existingDocRaw = metaVals[1];
+    const existingOperator = String(metaVals[3] || '').trim();
+    const existingUpdatedAt = toIsoSafe(metaVals[8]);
+    if (existingOperator && auth && existingOperator.toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
+      return { ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: sesi ini milik operator lain (' + existingOperator + ').' };
+    }
+    try {
+      const oldDoc = JSON.parse(existingDocRaw || '{}');
+      if (oldDoc && typeof oldDoc === 'object') {
+        if (oldDoc.cutOffAt) cutOffAt = oldDoc.cutOffAt;
+        if (oldDoc.tolerancePercent !== undefined && oldDoc.tolerancePercent !== null && oldDoc.tolerancePercent !== '') {
+          sessionTol = resolveTolerance(oldDoc.tolerancePercent, cfg.tolerancePercent);
+        }
+        if (oldDoc.blindCount !== undefined) sessionBlind = !!oldDoc.blindCount;
+      }
+    } catch (e) {}
+
+    // Sesi final TERKUNCI PERMANEN (tidak bisa diturunkan jadi draft maupun ditimpa ulang).
     if (existingStatus === 'final') {
-      return { ok: true, ignored: true, status: 'final', sessionId: sessionId, savedAt: now };
+      return {
+        ok: true,
+        already: true,
+        ignored: true,
+        status: 'final',
+        sessionId: sessionId,
+        savedAt: existingUpdatedAt || now
+      };
     }
   }
+
+  const docConfigObj = {
+    company: rawDocCfg.company || cfg.company || '',
+    operator: operator,
+    samplingType: samplingType,
+    tolerancePercent: sessionTol,
+    blindCount: sessionBlind,
+    cutOffAt: cutOffAt
+  };
+  if (rawDocCfg.samplingPercent !== undefined) docConfigObj.samplingPercent = Number(rawDocCfg.samplingPercent) || 0;
+  if (rawDocCfg.totalMasterCount !== undefined) docConfigObj.totalMasterCount = Number(rawDocCfg.totalMasterCount) || 0;
+  if (status === 'final') docConfigObj.finishedAt = now;
+  const docConfig = JSON.stringify(docConfigObj);
 
   const chunks = splitDataJson(dataJson);
   const rowValues = [
@@ -800,11 +1142,16 @@ function handleSaveSession(body, auth) {
     sh.appendRow(rowValues);
   }
 
+  if (status === 'final') {
+    appendAuditLog(auth, 'saveSession:final', sheetName, 'sessionId=' + sessionId + ', tol=' + cfg.tolerancePercent + '%');
+  }
+
   return {
     ok: true,
     sessionId: sessionId,
     cloudSynced: cloudSynced === 'yes',
-    savedAt: now
+    savedAt: now,
+    docConfig: docConfigObj
   };
 }
 
@@ -843,8 +1190,17 @@ function handleLoadSession(body) {
 }
 
 // ---- DASHBOARD & TREND ----
-// Toleransi standar cycle counting manufaktur. Bisa dioverride per-request lewat body.tolerancePercent.
+// Toleransi standar cycle counting manufaktur. Bisa dioverride dari _Config atau docConfig sesi.
 const DEFAULT_TOLERANCE_PERCENT = 2;
+
+function resolveTolerance(val, fallback) {
+  const fb = (fallback !== undefined && fallback !== null && fallback !== '' && isFinite(Number(fallback)) && Number(fallback) >= 0)
+    ? Number(fallback)
+    : DEFAULT_TOLERANCE_PERCENT;
+  if (val === undefined || val === null || val === '') return fb;
+  const n = Number(val);
+  return (isFinite(n) && n >= 0 && n <= 100) ? n : fb;
+}
 
 // Klasifikasi 1 item sesuai standar STO/cycle count profesional manufaktur:
 //  - Match          : fisik = sistem, tidak ada selisih
@@ -853,7 +1209,7 @@ const DEFAULT_TOLERANCE_PERCENT = 2;
 //  - Unrecorded     : sistem = 0 tapi fisik > 0 -> stok tidak tercatat, perlu investigasi
 //  - CriticalShort  : sistem > 0 tapi fisik = 0 -> kehilangan stok total, prioritas tertinggi
 function classifyVariance(fisik, sistem, tolerancePercent) {
-  const tol = tolerancePercent || DEFAULT_TOLERANCE_PERCENT;
+  const tol = resolveTolerance(tolerancePercent, DEFAULT_TOLERANCE_PERCENT);
   const selisih = fisik - sistem;
   if (sistem === 0 && fisik > 0) {
     return { selisih: selisih, variancePercent: null, status: 'unrecorded', needRecount: true };
@@ -864,32 +1220,77 @@ function classifyVariance(fisik, sistem, tolerancePercent) {
   if (selisih === 0) {
     return { selisih: 0, variancePercent: 0, status: 'match', needRecount: false };
   }
-  const variancePercent = sistem !== 0 ? (Math.abs(selisih) / sistem) * 100 : 0;
+  const variancePercent = sistem !== 0 ? (Math.abs(selisih) / Math.abs(sistem)) * 100 : 0;
   const needRecount = variancePercent > tol;
   const status = needRecount ? 'major' : 'minor';
   return { selisih: selisih, variancePercent: variancePercent, status: status, needRecount: needRecount };
 }
 
+function rowGroupKeyBackend(r) {
+  const c = String((r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode)) || '').trim().toLowerCase();
+  const b = String((r && (r['Batch'] !== undefined ? r['Batch'] : r.batch)) || '').trim().toLowerCase();
+  return c + '\u0001' + b;
+}
+
+function hasStokValBackend(v) {
+  return v !== null && v !== undefined && v !== '';
+}
+
+// Diselaraskan dengan evalUnits() di frontend: grup yang disentuh Mode Jalan/Sesi Bersama (walk=true)
+// dinilai sebagai SATU unit per kode+batch (total semua lokasi); baris lain dinilai per baris.
 function computeSessionStats(rows, tolerancePercent) {
+  rows = Array.isArray(rows) ? rows : [];
+  const tol = resolveTolerance(tolerancePercent, DEFAULT_TOLERANCE_PERCENT);
+  const gm = {};
+  rows.forEach(r => {
+    const k = rowGroupKeyBackend(r);
+    if (!gm[k]) gm[k] = { key: k, rows: [], sistem: 0, fisik: 0, counted: false, walk: false };
+    const g = gm[k];
+    g.rows.push(r);
+    g.sistem += Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
+    if (hasStokValBackend(r.stokFisik)) {
+      g.fisik += Number(r.stokFisik) || 0;
+      g.counted = true;
+    }
+    if (r.walk) g.walk = true;
+  });
+
+  const units = [];
+  const seen = {};
+  rows.forEach(r => {
+    const k = rowGroupKeyBackend(r);
+    const g = gm[k];
+    if (g && g.walk) {
+      if (seen[k]) return;
+      seen[k] = true;
+      units.push({ counted: g.counted, fisik: g.fisik, sistem: g.sistem });
+    } else {
+      const has = hasStokValBackend(r.stokFisik);
+      units.push({
+        counted: has,
+        fisik: has ? (Number(r.stokFisik) || 0) : 0,
+        sistem: Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0
+      });
+    }
+  });
+
   const stats = {
-    total: rows.length, pending: 0, match: 0, over: 0, short: 0,
+    total: units.length, pending: 0, match: 0, over: 0, short: 0,
     minor: 0, major: 0, needRecount: 0,
     // IRA = Inventory Record Accuracy. IRA% = (item sesuai + item dalam toleransi) / item dihitung x 100
     ira: 100
   };
   let counted = 0;
   let accurate = 0;
-  rows.forEach(r => {
-    if (r.stokFisik === null || r.stokFisik === undefined || r.stokFisik === '') {
+  units.forEach(u => {
+    if (!u.counted) {
       stats.pending++;
       return;
     }
     counted++;
-    const fisik = Number(r.stokFisik);
-    const sistem = Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']);
-    const c = classifyVariance(fisik, sistem, tolerancePercent);
-    if (fisik === sistem) stats.match++;
-    else if (fisik > sistem) stats.over++;
+    const c = classifyVariance(u.fisik, u.sistem, tol);
+    if (u.fisik === u.sistem) stats.match++;
+    else if (u.fisik > u.sistem) stats.over++;
     else stats.short++;
 
     if (c.status === 'match' || c.status === 'minor') accurate++;
@@ -922,6 +1323,7 @@ function handleListGroupSessions(body) {
   headers.forEach((h, i) => { idx[String(h).trim()] = i; });
   const uCol = idx.updatedAt !== undefined ? idx.updatedAt : SESSION_HEADERS.indexOf('updatedAt'); // header sheet lama/berubah -> pakai posisi kolom
 
+  const serverTol = getServerConfig().tolerancePercent;
   const activeOnly = !!body.activeOnly;
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
@@ -929,6 +1331,10 @@ function handleListGroupSessions(body) {
     if (row[idx.groupId] !== groupId) continue;
     const st = row[idx.status];
     if (activeOnly && st !== 'draft' && st !== 'shared') continue;
+    if (st === 'aborted') continue;
+    let docCfg = {};
+    try { docCfg = JSON.parse(row[idx.docConfig] || '{}'); } catch (e) {}
+    const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
     let rows = [];
     if (st !== 'shared') {
       try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
@@ -941,7 +1347,8 @@ function handleListGroupSessions(body) {
       area: row[idx.area],
       updatedAt: toIsoSafe(row[uCol]),
       cloudSynced: row[idx.cloudSynced] === 'yes',
-      stats: st === 'shared' ? { total: 0, pending: 0, match: 0, over: 0, short: 0, minor: 0, major: 0, needRecount: 0, ira: 100 } : computeSessionStats(rows, body.tolerancePercent)
+      docConfig: docCfg,
+      stats: st === 'shared' ? { total: 0, pending: 0, match: 0, over: 0, short: 0, minor: 0, major: 0, needRecount: 0, ira: 100 } : computeSessionStats(rows, sessionTol)
     });
   }
 
@@ -960,14 +1367,19 @@ function handleGetTrend(body) {
   const headers = data[0];
   const idx = {};
   headers.forEach((h, i) => { idx[h] = i; });
+  const serverTol = getServerConfig().tolerancePercent;
 
   const byDate = {};
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     if (row[idx.groupId] !== groupId) continue;
+    if (row[idx.status] === 'aborted') continue;
+    let docCfg = {};
+    try { docCfg = JSON.parse(row[idx.docConfig] || '{}'); } catch (e) {}
+    const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
     let rows = [];
     try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
-    const stats = computeSessionStats(rows);
+    const stats = computeSessionStats(rows, sessionTol);
     const date = toIsoSafe(row[idx.updatedAt]).slice(0, 10) || 'tanpa-tanggal';
     if (!byDate[date]) byDate[date] = { date: date, match: 0, over: 0, short: 0 };
     byDate[date].match += stats.match;
@@ -1057,7 +1469,15 @@ function shMeta(sessionId) {
   for (let i = 0; i < n; i++) {
     if (ids[i][0] === sessionId) {
       const row = i + 2;
-      const meta = { row: row, sheetName: sh.getRange(row, 2).getValue(), status: sh.getRange(row, 3).getValue(), creator: sh.getRange(row, 6).getValue() };
+      let docConfig = null;
+      try { docConfig = JSON.parse(sh.getRange(row, 4).getValue() || 'null'); } catch (e) {}
+      const meta = {
+        row: row,
+        sheetName: sh.getRange(row, 2).getValue(),
+        status: sh.getRange(row, 3).getValue(),
+        creator: sh.getRange(row, 6).getValue(),
+        docConfig: docConfig
+      };
       if (meta.status !== 'shared' && meta.status !== 'final') return null; // bukan sesi bersama
       if (meta.status === 'final') { try { meta.finishedAt = new Date(sh.getRange(row, 11).getValue()).toISOString(); } catch (e) {} } // v3.5: jam selesai dari server
       cache.put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
@@ -1130,11 +1550,21 @@ function handleSharedStart(body, auth) {
   }
   const sessionId = Utilities.getUuid();
   const now = new Date().toISOString();
-  sh.appendRow([sessionId, sheetName, 'shared', '{}', '[]', auth.username, sheetName, '', 'shared', 'yes', now]);
+  const cfg = getServerConfig();
+  const docCfg = {
+    company: cfg.company || '',
+    operator: auth.username,
+    samplingType: 'shared',
+    tolerancePercent: cfg.tolerancePercent,
+    blindCount: cfg.blindCount,
+    cutOffAt: now
+  };
+  sh.appendRow([sessionId, sheetName, 'shared', JSON.stringify(docCfg), '[]', auth.username, sheetName, '', 'shared', 'yes', now]);
   getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
-  CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username }), SH_CACHE_TTL);
+  CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username, docConfig: docCfg }), SH_CACHE_TTL);
   shAutoCleanupCounts();
-  return { ok: true, sessionId: sessionId, creator: auth.username, existing: false };
+  appendAuditLog(auth, 'sharedStart', sheetName, 'sessionId=' + sessionId + ', tol=' + cfg.tolerancePercent + '%');
+  return { ok: true, sessionId: sessionId, creator: auth.username, existing: false, cutOffAt: now, docConfig: docCfg };
 }
 
 // v3.6 (G1): pembuat/admin menutup sesi terlupa tanpa hasil. Status jadi 'aborted' -> tidak lagi tampil di banner,
@@ -1151,6 +1581,7 @@ function handleSharedAbort(body, auth) {
   sh.getRange(meta.row, 3).setValue('aborted');
   sh.getRange(meta.row, 11).setValue(new Date().toISOString());
   CacheService.getScriptCache().remove('shmeta_' + sessionId);
+  appendAuditLog(auth, 'sharedAbort', String(meta.sheetName || sessionId), 'sessionId=' + sessionId);
   return { ok: true };
 }
 function handleSharedList(body) {
@@ -1181,7 +1612,7 @@ function handleSharedPull(body, auth) {
   const cache = CacheService.getScriptCache();
   const cs = cache.get('shseq_' + sessionId);
   if (cs !== null && Number(cs) <= since) {
-    return { ok: true, changed: false, seq: since, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt };
+    return { ok: true, changed: false, seq: since, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt, docConfig: meta.docConfig || null };
   }
   const entries = [];
   let maxSeq = since;
@@ -1213,7 +1644,7 @@ function handleSharedPull(body, auth) {
       }
     }
   }
-  return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt };
+  return { ok: true, changed: entries.length > 0, entries: entries, seq: maxSeq, status: meta.status, creator: meta.creator, participants: participants, finishedAt: meta.finishedAt, docConfig: meta.docConfig || null };
 }
 
 // Tambah/ubah catatan MILIK SENDIRI (admin boleh mengubah semua).
@@ -1276,7 +1707,153 @@ function handleSharedPush(body, auth) {
   return { ok: true, seq: seq, accepted: accepted, rejected: rejected };
 }
 
-// Tutup sesi (pembuat atau admin). dataJson = hasil gabungan untuk riwayat, laporan, PDF, Excel.
+// Rekonstruksi hasil akhir Sesi Bersama secara otoritatif di server dari Master + _Counts.
+function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
+  const mSh = getSS().getSheetByName(sheetName);
+  const master = mSh ? sheetToObjects(mSh) : [];
+  const norm = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
+  const keyOf = (c, b, l) => norm(c) + '\u0001' + norm(b) + '\u0001' + norm(l);
+
+  const rows = master.map(r => {
+    const out = {};
+    Object.keys(r).forEach(k => { out[k] = r[k]; });
+    out.stokSistem = Number(r['Stok Inventory']) || 0;
+    out.stokFisik = '';
+    out.calcNote = '';
+    return out;
+  });
+
+  const idx = {};
+  const added = {};
+  const codes = {};
+  const opsByIdx = {};
+  const touched = {};
+
+  rows.forEach((r, ri) => {
+    const c = norm(r['Material Code']);
+    if (c) codes[c] = true;
+    const k = keyOf(r['Material Code'], r['Batch'], r['Lokasi']);
+    if (!idx.hasOwnProperty(k)) idx[k] = ri;
+  });
+
+  const cSh = getSS().getSheetByName(COUNTS_SHEET);
+  const entries = [];
+  if (cSh && cSh.getLastRow() > 1) {
+    const vals = cSh.getRange(2, 1, cSh.getLastRow() - 1, 16).getValues();
+    for (let i = 0; i < vals.length; i++) {
+      const v = vals[i];
+      if (v[1] !== sessionId) continue;
+      if (v[13] === 'yes') continue; // deleted
+      const qty = Number(v[10]);
+      if (!isFinite(qty) || qty < 0) continue;
+      entries.push({
+        eid: String(v[0] || ''),
+        seq: Number(v[2]) || 0,
+        code: v[3],
+        name: v[4],
+        spek: v[5],
+        unit: v[6],
+        supplier: v[7],
+        batch: v[8],
+        lokasi: v[9],
+        qty: qty,
+        note: String(v[11] || ''),
+        op: String(v[14] || ''),
+        ts: String(v[15] || '')
+      });
+    }
+  }
+  entries.sort((a, b) => ((a.seq || 1e12) - (b.seq || 1e12)) || (a.eid < b.eid ? -1 : 1));
+
+  entries.forEach(e => {
+    const k = keyOf(e.code, e.batch, e.lokasi);
+    let ri = idx.hasOwnProperty(k) ? idx[k] : (added.hasOwnProperty(k) ? added[k] : -1);
+    if (ri === -1) {
+      const newRow = {
+        'Material Code': e.code,
+        'Material Name': e.name || '',
+        'Spesifikasi': e.spek || '',
+        'Unit': e.unit || '',
+        'Supplier': e.supplier || '',
+        'Batch': e.batch || '',
+        'Lokasi': e.lokasi || '',
+        'Tanggal Kedatangan': '',
+        stokSistem: 0,
+        stokFisik: '',
+        calcNote: '',
+        rakAdded: true
+      };
+      if (!codes[norm(e.code)]) newRow.isNewItem = true;
+      ri = rows.length;
+      rows.push(newRow);
+      added[k] = ri;
+    }
+    const r = rows[ri];
+    r.stokFisik = (hasStokValBackend(r.stokFisik) ? Number(r.stokFisik) : 0) + e.qty;
+    if (!opsByIdx[ri]) opsByIdx[ri] = [];
+    opsByIdx[ri].push({ op: e.op, qty: e.qty, ts: e.ts, note: e.note });
+    touched[rowGroupKeyBackend(r)] = true;
+  });
+
+  Object.keys(opsByIdx).forEach(riStr => {
+    const ri = Number(riStr);
+    const l = opsByIdx[ri];
+    const r = rows[ri];
+    const base = l.length > 1
+      ? 'Sesi bersama: ' + l.map(x => `${x.op} ${x.qty}`).join(' + ')
+      : 'Sesi bersama: ' + (l[0].op || '');
+    const seenNotes = {};
+    const notes = [];
+    l.forEach(x => {
+      const nt = String(x.note || '').trim();
+      if (nt && !seenNotes[nt]) { seenNotes[nt] = true; notes.push(nt); }
+    });
+    r.calcNote = notes.length ? `${base} (${notes.join(' ; ')})` : base;
+    r.operators = l.map(x => ({ op: x.op || '', qty: x.qty, ts: x.ts || '', note: x.note || '' }));
+    const seenOps = {};
+    const opNames = [];
+    let maxTs = '';
+    l.forEach(x => {
+      if (x.op && !seenOps[x.op]) { seenOps[x.op] = true; opNames.push(x.op); }
+      if (x.ts && (!maxTs || x.ts > maxTs)) maxTs = x.ts;
+    });
+    r.countedBy = opNames.join(', ');
+    r.countedAt = maxTs;
+  });
+
+  const gm = {};
+  rows.forEach(r => {
+    const gk = rowGroupKeyBackend(r);
+    if (touched[gk]) r.walk = true;
+    if (!gm[gk]) gm[gk] = { sistem: 0, fisik: 0, counted: false, walk: false };
+    const g = gm[gk];
+    g.sistem += Number(r.stokSistem) || 0;
+    if (hasStokValBackend(r.stokFisik)) { g.fisik += Number(r.stokFisik) || 0; g.counted = true; }
+    if (r.walk) g.walk = true;
+  });
+
+  return rows.map(r => {
+    const gk = rowGroupKeyBackend(r);
+    const g = gm[gk];
+    const wg = !!(g && g.walk);
+    const own = hasStokValBackend(r.stokFisik);
+    if (!own && !(wg && g.counted)) {
+      r.selisih = '';
+      r.variancePercent = '';
+      r.status = 'pending';
+      r.needRecount = false;
+      return r;
+    }
+    const c = wg ? classifyVariance(g.fisik, g.sistem, tolerancePercent) : classifyVariance(Number(r.stokFisik), Number(r.stokSistem), tolerancePercent);
+    r.selisih = wg ? (own ? Number(r.stokFisik) : 0) - (Number(r.stokSistem) || 0) : c.selisih;
+    r.variancePercent = c.variancePercent;
+    r.status = c.status;
+    r.needRecount = c.needRecount;
+    return r;
+  });
+}
+
+// Tutup sesi (pembuat atau admin). Server merekonstruksi hasil final dari Master + _Counts (atau fallback body.dataJson bila master kosong).
 function handleSharedFinish(body, auth) {
   const sessionId = String(body.sessionId || '');
   const meta = shMeta(sessionId);
@@ -1291,13 +1868,48 @@ function handleSharedFinish(body, auth) {
     const maxSeq = shSessionMaxSeq(sessionId);
     if (Number(body.seq) < maxSeq) return { ok: false, code: 'STALE', error: 'Ada hitungan baru masuk. Muat ulang lalu selesaikan lagi.', seq: maxSeq };
   }
-  const dataJson = (typeof body.dataJson === 'string') ? body.dataJson : null;
+
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  let docCfg = {};
+  try { docCfg = JSON.parse(sh.getRange(meta.row, 4).getValue() || '{}'); } catch (e) {}
+  const srvCfg = getServerConfig();
+  const tol = resolveTolerance(docCfg.tolerancePercent, srvCfg.tolerancePercent);
+
+  let finalRows = shBuildAuthoritativeRows(meta.sheetName, sessionId, tol);
+  // Lampirkan anotasi alasan selisih & konfirmasi hitung ulang bila dikirim klien (tidak mengubah angka qty otoritatif).
+  if (Array.isArray(finalRows) && body.rowAnnotations && typeof body.rowAnnotations === 'object') {
+    const ann = body.rowAnnotations;
+    const normA = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
+    finalRows.forEach(r => {
+      const k = normA(r['Material Code']) + '\u0001' + normA(r['Batch']) + '\u0001' + normA(r['Lokasi']);
+      const a = ann[k];
+      if (!a || typeof a !== 'object') return;
+      if (a.reasonCode) r.reasonCode = sanitizeCell(String(a.reasonCode).trim().slice(0, 80));
+      if (a.recounted) {
+        r.recounted = true;
+        r.recountedAt = String(a.recountedAt || '').slice(0, 40);
+        r.recountedBy = sanitizeCell(String(a.recountedBy || auth.username || '').trim().slice(0, 80));
+      }
+    });
+  }
+  let dataJson = JSON.stringify(finalRows);
+  if ((!finalRows || !finalRows.length) && typeof body.dataJson === 'string') {
+    dataJson = body.dataJson;
+    try { finalRows = JSON.parse(dataJson); } catch (e) { finalRows = null; }
+  }
   if (dataJson !== null && dataJson.length > DATAJSON_MAX_CHARS) {
     return { ok: false, code: 'TOO_LARGE', error: 'Hasil sesi terlalu besar (' + dataJson.length + ' karakter, batas ' + DATAJSON_MAX_CHARS + ').' };
   }
-  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+
   const now = new Date().toISOString();
+  docCfg.tolerancePercent = tol;
+  docCfg.blindCount = (docCfg.blindCount !== undefined) ? !!docCfg.blindCount : srvCfg.blindCount;
+  docCfg.finishedAt = now;
+  docCfg.finishedBy = auth.username;
+  if (!docCfg.cutOffAt) docCfg.cutOffAt = now;
+
   sh.getRange(meta.row, 3).setValue('final');
+  sh.getRange(meta.row, 4).setValue(JSON.stringify(docCfg));
   if (dataJson !== null) {
     const chunks = splitDataJson(dataJson);
     sh.getRange(meta.row, 5).setValue(chunks[0]);
@@ -1306,9 +1918,11 @@ function handleSharedFinish(body, auth) {
   sh.getRange(meta.row, 11).setValue(now);
   meta.status = 'final';
   meta.finishedAt = now;
+  meta.docConfig = docCfg;
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
   shAutoCleanupCounts();
-  return { ok: true, savedAt: now };
+  appendAuditLog(auth, 'sharedFinish', String(meta.sheetName || sessionId), 'sessionId=' + sessionId + ', tol=' + tol + '%');
+  return { ok: true, savedAt: now, rows: finalRows, docConfig: docCfg };
 }
 
 // Pembersihan otomatis berbatas (maks 1x/24 jam, hanya bila _Counts > 500 baris, hapus maks 150 baris/eksekusi).
