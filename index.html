@@ -679,6 +679,47 @@ body.dark .btn-green{color:#052016}
 .upload-zone h3{font-size:15px;font-weight:800;margin-bottom:4px;color:var(--tx)}
 .upload-zone p{font-size:12.5px;color:var(--tx3)}
 
+.upload-gap-card{
+  background:var(--warn-lt);border:1px solid rgba(180,83,9,.32);border-radius:var(--r-md);
+  padding:12px 14px;margin-bottom:10px;animation:subReveal .2s var(--ease-out) both
+}
+body.dark .upload-gap-card{border-color:rgba(251,191,36,.32)}
+.upload-gap-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-bottom:8px
+}
+.upload-gap-title{
+  font-size:13px;font-weight:800;color:var(--warn);display:inline-flex;align-items:center;gap:6px
+}
+.upload-gap-sub{font-size:11.5px;font-weight:700;color:var(--tx2)}
+.upload-gap-item{
+  background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-sm);
+  padding:10px 12px;margin-top:8px
+}
+.upload-gap-item-head{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  font-size:12.5px;font-weight:800;color:var(--tx)
+}
+.upload-gap-count{font-size:12px;font-weight:800;color:var(--warn);font-variant-numeric:tabular-nums}
+.upload-gap-desc{font-size:12px;color:var(--tx3);margin-top:3px;line-height:1.4}
+.upload-gap-list{
+  list-style:none;margin-top:7px;padding-top:6px;border-top:1px solid var(--divider);
+  font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums
+}
+.upload-gap-list li{padding:3px 0;line-height:1.4;overflow-wrap:anywhere}
+.upload-gap-list li b{color:var(--tx);font-family:var(--fm);font-weight:700}
+.upload-gap-more{margin-top:6px}
+.upload-gap-more summary{
+  cursor:pointer;font-size:12px;font-weight:700;color:var(--blue);padding:4px 0;
+  user-select:none;list-style:none
+}
+.upload-gap-more summary::-webkit-details-marker{display:none}
+.upload-gap-more[open] summary{margin-bottom:4px}
+.upload-gap-scroll{
+  max-height:180px;overflow-y:auto;padding-right:4px;
+  border-top:1px solid var(--divider);padding-top:4px
+}
+
 /* ===== ACCOUNT BAR / TILE ===== */
 .acc-bar{
   display:flex;align-items:center;gap:12px;background:var(--card);border-radius:var(--r-md);
@@ -1857,6 +1898,7 @@ body.dark .skeleton-line{
           <span class="template-col required">Stok Inventory</span>
           <span class="template-col required">Unit</span>
           <span class="template-col">Spesifikasi</span>
+          <span class="template-col">Tanggal Kedatangan</span>
           <span class="template-col">Batch</span>
           <span class="template-col">Supplier</span>
         </div>
@@ -1935,7 +1977,7 @@ body.dark .skeleton-line{
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.62</div>
+          <div class="list-row-val" id="about-app-version">4.63</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -2042,7 +2084,7 @@ body.dark .skeleton-line{
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8"/></svg></div>
           <div class="list-row-tx">
             <div class="t">Download Template Excel</div>
-            <div class="s">Kolom wajib: Kode, Nama Barang, Lokasi, Stok, Satuan</div>
+            <div class="s">Wajib: Kode, Nama Barang, Lokasi, Stok, Satuan · Pelengkap (Tgl Datang, Supplier, Batch, Spesifikasi) tetap bisa diupload jika kosong</div>
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
@@ -2519,7 +2561,7 @@ body.dark .skeleton-line{
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.62';
+const APP_VERSION = '4.63';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
 const _reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
@@ -11124,17 +11166,51 @@ function handleExcelUpload(event) {
         return;
       }
 
-      // Normalisasi kolom Tanggal Kedatangan ke YYYY-MM-DD supaya tidak muncul "Invalid Date" di kartu/PDF.
-      data.forEach(row => {
-        const raw = row['Tanggal Kedatangan'];
-        if (raw === undefined || raw === null || raw === '') { row['Tanggal Kedatangan'] = ''; return; }
-        const d = parseSafeDate(raw);
-        if (!d) { row['Tanggal Kedatangan'] = ''; return; }
-        const pad = n => String(n).padStart(2, '0');
-        row['Tanggal Kedatangan'] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      // Normalisasi kolom Tanggal Kedatangan ke YYYY-MM-DD, sambil catat baris kosong / tidak terbaca.
+      const hasTglCol = header.includes('Tanggal Kedatangan');
+      const hasSupCol = header.includes('Supplier');
+      const hasBatchCol = header.includes('Batch');
+      const hasSpekCol = header.includes('Spesifikasi');
+      const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingSpekRows = [];
+
+      data.forEach((row, i) => {
+        const n = i + 2;
+        const codeStr = String(row['Material Code'] ?? '').trim() || '-';
+        const nameStr = String(row['Material Name'] ?? '').trim() || '-';
+        const lokStr = String(row['Lokasi'] ?? '').trim() || '-';
+        const rawTgl = row['Tanggal Kedatangan'];
+        const rawTglStr = (rawTgl === undefined || rawTgl === null) ? '' : String(rawTgl).trim();
+        if (!rawTglStr) {
+          row['Tanggal Kedatangan'] = '';
+          missingDateRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+        } else {
+          const d = parseSafeDate(rawTgl);
+          if (!d) {
+            row['Tanggal Kedatangan'] = '';
+            invalidDateRows.push({ n, code: codeStr, name: nameStr, lok: lokStr, raw: rawTglStr });
+          } else {
+            const pad = v => String(v).padStart(2, '0');
+            row['Tanggal Kedatangan'] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+          }
+        }
+        const supStr = String(row['Supplier'] ?? '').trim();
+        if (!supStr) {
+          if (typeof row['Supplier'] === 'string') row['Supplier'] = '';
+          missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+        }
+        const batchStr = String(row['Batch'] ?? '').trim();
+        if (!batchStr) {
+          if (typeof row['Batch'] === 'string') row['Batch'] = '';
+          missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+        }
+        const spekStr = String(row['Spesifikasi'] ?? '').trim();
+        if (!spekStr) {
+          if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = '';
+          missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+        }
       });
 
-      // Validasi SEMUA baris, cek duplikat komposit (Kode+Batch+Lokasi), dan hitung ringkasan master.
+      // Validasi baris wajib, cek duplikat komposit (Kode+Batch+Lokasi), dan hitung ringkasan master.
       const problems = [], zeroRows = [], dupRows = [];
       const seenComposite = new Map();
       const skuSet = new Set(), locSet = new Set();
@@ -11151,7 +11227,7 @@ function handleExcelUpload(event) {
         else {
           const sn = Number(stokStr);
           totalStok += sn;
-          if (sn === 0) zeroRows.push(n);
+          if (sn === 0) zeroRows.push({ n, code: String(row['Material Code'] ?? '').trim() || '-', name: String(row['Material Name'] ?? '').trim() || '-', lok: String(row['Lokasi'] ?? '').trim() || '-' });
         }
         const codeLow = String(row['Material Code'] ?? '').trim().toLowerCase();
         const batchLow = String(row['Batch'] ?? '').trim().toLowerCase();
@@ -11166,26 +11242,123 @@ function handleExcelUpload(event) {
         if (why.length) problems.push({ n, why: why.join(', ') });
       });
 
+      const prevCell = (v) => {
+        const s = String(v ?? '').trim();
+        return s ? escapeHtml(s) : `<span style="color:var(--warn);font-weight:700">Kosong</span>`;
+      };
       const prev = data.slice(0, 5).map(r => `<tr>
         <td class="code">${escapeHtml(r['Material Code'])}</td><td>${escapeHtml(r['Material Name'])}</td>
-        <td>${escapeHtml(r['Lokasi'])}</td><td>${escapeHtml(r['Batch'] || '-')}</td>
+        <td>${escapeHtml(r['Lokasi'])}</td><td>${prevCell(r['Batch'])}</td>
+        <td>${prevCell(r['Tanggal Kedatangan'])}</td><td>${prevCell(r['Supplier'])}</td>
         <td class="num">${escapeHtml(r['Stok Inventory'])}</td><td>${escapeHtml(r['Unit'])}</td></tr>`).join('');
       const table = `<div class="data-table-scroll" style="margin:12px 0"><table class="data-table">
-        <thead><tr><th>Kode</th><th>Nama Material</th><th>Lokasi</th><th>Batch</th><th class="num">Stok</th><th>Unit</th></tr></thead>
+        <thead><tr><th>Kode</th><th>Nama Material</th><th>Lokasi</th><th>Batch</th><th>Tgl Datang</th><th>Supplier</th><th class="num">Stok</th><th>Unit</th></tr></thead>
         <tbody>${prev}</tbody></table></div>`;
 
       let html = `<div class="list-card"><div style="padding:14px 16px">
         <div style="font-weight:700;color:var(--tx)">${escapeHtml(file.name)}</div>
         <div style="font-size:12px;color:var(--tx3)">${data.length} baris · ${skuSet.size} SKU unik · ${locSet.size} lokasi · Total Stok ${fmtNumId(totalStok)} · pratinjau ${Math.min(5, data.length)} baris pertama</div>${table}`;
+
+      let gapItemCount = 0;
       if (problems.length) {
         html += `<div class="error-box" style="margin-bottom:0"><h4>${SVG.warn} ${problems.length} baris bermasalah — perbaiki dulu</h4><ul class="error-list">
           ${problems.slice(0, 10).map(x => `<li>${SVG.error}<span>Baris ${x.n}: ${escapeHtml(x.why)}</span></li>`).join('')}
           ${problems.length > 10 ? `<li><span>dan ${problems.length - 10} baris lain</span></li>` : ''}</ul>
-          <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Perbaiki file di Excel lalu pilih file lagi (file yang sama boleh).</div></div>`;
+          <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Perbaiki kolom wajib di Excel lalu pilih file lagi (file yang sama boleh).</div></div>`;
       } else {
-        if (dupRows.length) html += `<div class="settings-status" style="background:var(--warn-lt);color:var(--warn);margin-bottom:8px">${SVG.warn}<span>Terdeteksi ${dupRows.length} baris dengan Kode+Batch+Lokasi sama (mis. baris ${dupRows[0].dup} sama dengan baris ${dupRows[0].first}: ${escapeHtml(dupRows[0].label)}). Baris terakhir yang akan dipakai.</span></div>`;
-        if (zeroRows.length) html += `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:8px">${SVG.info}<span>${zeroRows.length} baris bernilai stok 0 (baris ${zeroRows.slice(0, 5).join(', ')}${zeroRows.length > 5 ? ', …' : ''}). Stok 0 tetap valid dan dapat diupload.</span></div>`;
-        html += `<div class="settings-status success">${SVG.check}<span>${data.length} baris valid, siap diupload</span></div>`;
+        const renderRowBullets = (items, fmtFn) => {
+          if (!items.length) return '';
+          const headRows = items.slice(0, 5).map(it => `<li>${fmtFn(it)}</li>`).join('');
+          const restRows = items.length > 5 ? items.map(it => `<li>${fmtFn(it)}</li>`).join('') : '';
+          return `<ul class="upload-gap-list">${headRows}</ul>` + (items.length > 5
+            ? `<details class="upload-gap-more"><summary>Lihat semua ${items.length} baris ▾</summary><ul class="upload-gap-list upload-gap-scroll">${restRows}</ul></details>`
+            : '');
+        };
+        const gapCards = [];
+        const addColOrRowGap = (title, colExists, rowsList, missingColDesc, emptyDesc, rowFmt) => {
+          if (!colExists) {
+            gapCards.push(`<div class="upload-gap-item">
+              <div class="upload-gap-item-head"><span>${escapeHtml(title)}</span><span class="upload-gap-count">Semua (${data.length} baris)</span></div>
+              <div class="upload-gap-desc">${escapeHtml(missingColDesc)}</div>
+            </div>`);
+            return;
+          }
+          if (rowsList.length) {
+            gapCards.push(`<div class="upload-gap-item">
+              <div class="upload-gap-item-head"><span>${escapeHtml(title)}</span><span class="upload-gap-count">${rowsList.length} / ${data.length} baris</span></div>
+              <div class="upload-gap-desc">${escapeHtml(emptyDesc)}</div>
+              ${renderRowBullets(rowsList, rowFmt)}
+            </div>`);
+          }
+        };
+        const rowFmtStd = (it) => `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) · Rak ${escapeHtml(it.lok)}`;
+
+        if (invalidDateRows.length) {
+          gapCards.push(`<div class="upload-gap-item">
+            <div class="upload-gap-item-head"><span>Format Tanggal Kedatangan tidak terbaca</span><span class="upload-gap-count">${invalidDateRows.length} baris</span></div>
+            <div class="upload-gap-desc">Nilai tanggal pada baris berikut tidak valid sehingga dianggap kosong saat upload:</div>
+            ${renderRowBullets(invalidDateRows, (it) => `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) — isi asli: “${escapeHtml(it.raw)}”`)}
+          </div>`);
+        }
+        addColOrRowGap(
+          'Tanggal Kedatangan belum terisi',
+          hasTglCol,
+          missingDateRows,
+          'Kolom "Tanggal Kedatangan" tidak ada di file. Umur stok barang akan tampil kosong sampai tanggal dilengkapi.',
+          'Baris berikut belum memiliki Tanggal Kedatangan (umur stok tidak dapat dihitung):',
+          rowFmtStd
+        );
+        addColOrRowGap(
+          'Supplier belum terisi',
+          hasSupCol,
+          missingSupRows,
+          'Kolom "Supplier" tidak ada di file. Informasi pemasok tidak tampil di detail maupun laporan.',
+          'Baris berikut belum memiliki nama Supplier:',
+          rowFmtStd
+        );
+        addColOrRowGap(
+          'Batch belum terisi',
+          hasBatchCol,
+          missingBatchRows,
+          'Kolom "Batch" tidak ada di file. Barang akan dicatat tanpa identitas batch.',
+          'Baris berikut belum memiliki nomor Batch:',
+          rowFmtStd
+        );
+        addColOrRowGap(
+          'Spesifikasi belum terisi',
+          hasSpekCol,
+          missingSpekRows,
+          'Kolom "Spesifikasi" tidak ada di file.',
+          'Baris berikut belum memiliki Spesifikasi:',
+          rowFmtStd
+        );
+        if (dupRows.length) {
+          gapCards.push(`<div class="upload-gap-item">
+            <div class="upload-gap-item-head"><span>Duplikat Kode + Batch + Lokasi</span><span class="upload-gap-count">${dupRows.length} baris</span></div>
+            <div class="upload-gap-desc">Kombinasi sama ditemukan lebih dari sekali — baris paling bawah yang akan dipakai saat simpan:</div>
+            ${renderRowBullets(dupRows, (d) => `Baris ${d.dup} sama dengan Baris ${d.first} · <b>${escapeHtml(d.label)}</b>`)}
+          </div>`);
+        }
+        if (zeroRows.length) {
+          gapCards.push(`<div class="upload-gap-item">
+            <div class="upload-gap-item-head"><span>Stok Inventory bernilai 0</span><span class="upload-gap-count">${zeroRows.length} baris</span></div>
+            <div class="upload-gap-desc">Stok 0 tetap valid dan ikut tersimpan:</div>
+            ${renderRowBullets(zeroRows, rowFmtStd)}
+          </div>`);
+        }
+
+        gapItemCount = gapCards.length;
+        if (gapItemCount) {
+          html += `<div class="upload-gap-card">
+            <div class="upload-gap-head">
+              <span class="upload-gap-title">${SVG.warn} Keterangan Kelengkapan Data</span>
+              <span class="upload-gap-sub">Tetap bisa diupload</span>
+            </div>
+            <div style="font-size:12px;color:var(--tx2);line-height:1.4">Data di bawah ini belum lengkap atau perlu diperhatikan, namun file <b>tetap bisa langsung diupload</b> ke gudang:</div>
+            ${gapCards.join('')}
+          </div>`;
+        }
+        html += `<div class="settings-status success">${SVG.check}<span>${gapItemCount ? `${data.length} baris valid dan siap tetap diupload (${gapItemCount} catatan kelengkapan di atas)` : `${data.length} baris lengkap & valid, siap diupload`}</span></div>`;
       }
       html += `</div></div>`;
       validDiv.innerHTML = html;
@@ -11194,6 +11367,9 @@ function handleExcelUpload(event) {
         appState.excelData = data;
         const upBtn = document.getElementById('upload-btn');
         if (mw) mw.style.display = appState.auth.role === 'admin' ? 'block' : 'none';
+        const btnLabel = gapItemCount ? `Tetap Upload (${data.length} Baris)` : `Simpan Data Barang (${data.length} Baris)`;
+        upBtn.innerHTML = `${SVG.cloud}<span>${btnLabel}</span>`;
+        upBtn.dataset.defaultLabel = btnLabel;
         upBtn.style.display = 'flex';
         upBtn.disabled = appState.auth.role !== 'admin';
       } else if (mw) {
@@ -11265,7 +11441,7 @@ async function confirmAndUploadExcel() {
     vd.insertAdjacentHTML('afterbegin', `<div class="error-box" id="upload-err"><h4>${SVG.warn} Upload gagal</h4><div style="font-size:12px;color:var(--tx2)">${escapeHtml(msg)}</div></div>`);
   }
   btn.disabled = false;
-  btn.innerHTML = `${SVG.cloud}<span>Push ke Cloud & Simpan</span>`;
+  btn.innerHTML = `${SVG.cloud}<span>${escapeHtml(btn.dataset.defaultLabel || 'Simpan Data Barang')}</span>`;
 }
 
 // ====== EXPORT PDF (SAMPLING STO) — Laporan STO standar manufaktur ======
