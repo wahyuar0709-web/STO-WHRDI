@@ -4423,7 +4423,8 @@ function renderQuickRow(i) {
   return `
       <div class="smp-qtagrow">
         <input type="text" id="smp-qtag-${i}" placeholder="No Tag STO${reqTag ? ' *' : ''} (mis. TAG-001)" value="${escapeHtml(r.tagNo || '')}"
-          autocapitalize="characters" autocomplete="off" oninput="updateTagNo(${i}, this.value, this)" onchange="commitTagNo(${i}, this.value, this)">
+          autocapitalize="characters" autocomplete="off" oninput="updateTagNo(${i}, this.value, this)" onchange="commitTagNo(${i}, this.value, this)"
+          onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('smp-qin-${i}')?.focus();}">
       </div>
       <div class="smp-qrow">
         <input type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0" id="smp-qin-${i}" data-qin="1"
@@ -5088,9 +5089,9 @@ function renderWalkLog() {
         const dh = decimalHint(r);
         const canEditMyTag = !appState.shared || (shMine && !shMine.del);
         const myTagVal = appState.shared ? ((shMine && !shMine.del && shMine.tagNo) || '') : (r.tagNo || '');
-        const tagUi = `<div class="wk-tag-edit">${shOthersTags.length ? `<span class="wk-tag-badge">🏷 Tim: ${escapeHtml(shOthersTags.join(', '))}</span>` : ''}${canEditMyTag ? `<input type="text" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO..." autocapitalize="characters" onchange="walkEditTag(${i}, this.value, this)" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">` : (r.tagNo ? `<span class="wk-tag-badge">🏷 ${escapeHtml(r.tagNo)}</span>` : '')}</div>`;
+        const tagUi = `<div class="wk-tag-edit">${shOthersTags.length ? `<span class="wk-tag-badge">🏷 Tim: ${escapeHtml(shOthersTags.join(', '))}</span>` : ''}${canEditMyTag ? `<input type="text" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO..." autocapitalize="characters" onchange="walkEditTag(${i}, this.value, this)" data-wk-tag="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">` : (r.tagNo ? `<span class="wk-tag-badge">🏷 ${escapeHtml(r.tagNo)}</span>` : '')}</div>`;
         return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${tagUi}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this, true)" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this, true)" data-wk-qty="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
           <button type="button" class="wk-calc" onclick="openWalkLogCalc(this)" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
           ${xBtn === '' ? '' : `<button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
@@ -6080,7 +6081,7 @@ function shRebuild() {
     r.countedBy = [...new Set(l.map(x => x.op).filter(Boolean))].join(', ');
     r.countedAt = l.map(x => x.ts).filter(Boolean).sort().pop() || '';
     const sibs = dupSiblings.get(shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']));
-    if (sibs) sibs.forEach(sr => { sr.countedBy = r.countedBy; sr.countedAt = r.countedAt; if (r.tagNo) sr.tagNo = r.tagNo; });
+    if (sibs) sibs.forEach(sr => { sr.countedBy = r.countedBy; sr.countedAt = r.countedAt; });
   });
   rows.forEach(r => {
     if (touched.has(gkey(r))) r.walk = true;
@@ -6744,7 +6745,10 @@ async function sharedFinish(btn) {
   const setBtn = (t) => { if (btn) { btn.disabled = !!t; btn.innerHTML = t ? `${SVG.loader}<span>${t}</span>` : label; } };
   setBtn('Menyinkronkan...');
   try {
-    document.querySelectorAll('#wk-log input[data-cd]').forEach(inp => walkEditQtyFire(inp));
+    document.querySelectorAll('#wk-log input[data-wk-tag]').forEach(inp => {
+      if (formatTagTokens(inp.value) !== formatTagTokens(inp.defaultValue)) walkEditTag(Number(inp.dataset.idx), inp.value, inp);
+    });
+    document.querySelectorAll('#wk-log input[data-wk-qty][data-cd]').forEach(inp => walkEditQtyFire(inp, true));
     for (let n = 0; n < 5 && SH.queue.size; n++) { await shFlush(); if (SH.queue.size) await new Promise(r => setTimeout(r, 1500)); }
     if (SH.queue.size) { showToast('Masih ada hitungan Anda yang belum terkirim. Cek sinyal lalu coba lagi.', 'error'); return; }
     SH.polling = false; await shPoll();
@@ -7004,7 +7008,7 @@ function openWalkEntryCalc() {
 
 function openWalkLogCalc(btn) {
   const line = btn && btn.closest ? btn.closest('.wk-line') : null;
-  const inp = line ? line.querySelector('input[data-cd]') : null;
+  const inp = line ? (line.querySelector('input[data-wk-qty][data-cd]') || line.querySelector('input[type="number"][data-cd]')) : null;
   let idx = appState.shared ? shRowIdxFromEl(inp) : Number(btn?.dataset?.idx);
   if (isNaN(idx) || idx < 0) idx = shRowIdxFromEl(inp);
   const r = appState.rows[idx];
@@ -7392,6 +7396,14 @@ async function finishSampling() {
   const btn = event?.target?.closest('button'); // ambil SEBELUM await: event hilang sesudahnya
   if (appState.shared) return sharedFinish(btn);
   if (!appState.sessionId || !(appState.rows || []).length) return;
+  document.querySelectorAll('#wk-log input[data-wk-tag]').forEach(inp => {
+    if (formatTagTokens(inp.value) !== formatTagTokens(inp.defaultValue)) walkEditTag(Number(inp.dataset.idx), inp.value, inp);
+  });
+  const actEl = document.activeElement;
+  if (actEl && actEl.id && (/^smp-(qtag|tag)-(\d+)$/.test(actEl.id))) {
+    const mIdx = Number(actEl.id.match(/^smp-(?:qtag|tag)-(\d+)$/)[1]);
+    commitTagNo(mIdx, actEl.value, actEl);
+  }
   appState.rows = (appState.rows || []).filter(r => !(r && r.rakAdded && !hasStokValue(r.stokFisik)));
   invalidateGroups();
   const tagChk = validateSessionTagsBeforeFinish();
@@ -7409,13 +7421,17 @@ async function finishSampling() {
     const goFirst = await confirmDialog({
       title: 'No Tag STO Belum Lengkap',
       html: `Mode <b>Wajib No Tag STO</b> aktif. Masih ada <b>${tagChk.missingTagRows.length}</b> item terhitung (> 0) tanpa No Tag:<br><br><b>${missList}</b>${tagChk.missingTagRows.length > 5 ? ' ...' : ''}<br><br>Isi No Tag STO pada semua item yang dihitung.`,
-      okText: 'Cari Item Pertama', cancelText: 'Kembali Hitung'
+      okText: walkMode ? 'Lihat Log Hitungan' : 'Cari Item Pertama', cancelText: 'Kembali Hitung'
     });
     if (goFirst === 'ok') {
-      const sEl = document.getElementById('smp-search');
-      if (sEl && tagChk.missingTagRows[0].code !== '-') {
-        sEl.value = tagChk.missingTagRows[0].code;
-        renderSamplingList();
+      if (walkMode) {
+        try { document.getElementById('wk-log')?.scrollIntoView({ block: 'start', behavior: 'smooth' }); } catch (e) {}
+      } else {
+        const sEl = document.getElementById('smp-search');
+        if (sEl && tagChk.missingTagRows[0].code !== '-') {
+          sEl.value = tagChk.missingTagRows[0].code;
+          renderSamplingList();
+        }
       }
     }
     return;

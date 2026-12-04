@@ -1590,10 +1590,13 @@ function handleSharedStart(body, auth) {
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const last = sh.getLastRow();
   if (last > 1) {
-    const a = sh.getRange(2, 1, last - 1, 3).getValues();
-    const op = sh.getRange(2, 6, last - 1, 1).getValues();
-    for (let i = 0; i < a.length; i++) {
-      if (a[i][1] === sheetName && a[i][2] === 'shared') return { ok: true, sessionId: a[i][0], creator: op[i][0], existing: true };
+    const rows = sh.getRange(2, 1, last - 1, 6).getValues();
+    for (let i = 0; i < rows.length; i++) {
+      if (rows[i][1] === sheetName && rows[i][2] === 'shared') {
+        let existingDocCfg = null;
+        try { existingDocCfg = JSON.parse(rows[i][3] || 'null'); } catch (e) {}
+        return { ok: true, sessionId: rows[i][0], creator: rows[i][5], existing: true, docConfig: existingDocCfg };
+      }
     }
   }
   const sessionId = Utilities.getUuid();
