@@ -154,9 +154,10 @@ main{
   background:var(--card);
   border-top:1px solid var(--bdr);
   display:grid;
-  grid-template-columns:repeat(6,1fr);
+  grid-template-columns:repeat(3,1fr);
+  gap:6px;
   align-items:stretch;
-  padding:6px 4px calc(6px + env(safe-area-inset-bottom));
+  padding:6px 10px calc(6px + env(safe-area-inset-bottom));
   z-index:150;
   box-shadow:0 -4px 16px rgba(15,23,42,.08);
 }
@@ -164,11 +165,12 @@ body.dark .bottom-nav{box-shadow:none;border-top-color:var(--bdr-strong)}
 .rail-head,.rail-foot{display:none}
 .bnav-item{
   background:none;border:none;border-radius:var(--r-sm);
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;
-  color:var(--tx3);font-size:11px;font-weight:600;
-  min-height:48px;padding:6px 2px;min-width:0;
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
+  color:var(--tx3);font-size:11.5px;font-weight:600;
+  min-height:48px;padding:6px 8px;min-width:0;
   transition:background .12s ease,color .12s ease;
 }
+.bnav-item.bnav-rail-only{display:none}
 .bnav-item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
 .bnav-item:hover{background:var(--hover);color:var(--tx)}
 .bnav-item:active{background:var(--blue-lt)}
@@ -245,8 +247,16 @@ body.dark .home-wh-name{color:var(--tx)}
   transition:background .12s ease,border-color .12s ease
 }
 .home-wh-switch:hover{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.5)}
+.home-wh-switch:disabled{opacity:.72;cursor:wait}
 body.dark .home-wh-switch{background:var(--surface2);color:var(--tx);border-color:var(--bdr-strong)}
 body.dark .home-wh-switch:hover{background:var(--hover)}
+.home-wh-actions{
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
+  margin-top:14px;position:relative;z-index:1
+}
+.home-wh-actions .home-wh-switch{
+  width:100%;min-height:42px;justify-content:center;padding:0 10px;font-size:12.5px
+}
 .home-wh-focal{margin-top:16px;position:relative;z-index:1}
 .home-wh-metric{
   font-size:28px;font-weight:800;line-height:1.15;letter-spacing:-.02em;
@@ -702,6 +712,23 @@ body.dark .smp-step.cur{color:#061220}
 .smp-qrow input:focus{outline:none;border-color:var(--blue);background:var(--card);box-shadow:0 0 0 3px var(--blue-lt)}
 .smp-qhint{padding:0 16px 12px;margin-top:-4px;font-size:12px;font-weight:700;color:var(--warn)}
 .smp-qhint:empty{padding:0;margin:0}
+.smp-qtagrow{display:flex;align-items:center;gap:8px;padding:0 16px 8px}
+.smp-qtagrow input{
+  flex:1;min-width:0;min-height:40px;padding:7px 11px;border:1.5px solid var(--bdr);
+  border-radius:var(--r-sm);font-size:13.5px;font-weight:700;font-family:var(--fm);
+  text-transform:uppercase;background:var(--surface2);color:var(--tx)
+}
+.smp-qtagrow input:focus{outline:none;border-color:var(--blue);background:var(--card);box-shadow:0 0 0 3px var(--blue-lt)}
+.wk-tag-badge{
+  display:inline-flex;align-items:center;gap:4px;padding:2px 8px;border-radius:999px;
+  background:var(--blue-lt);color:var(--blue-dk);font-family:var(--fm);font-size:11px;font-weight:800
+}
+.wk-tag-edit{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.wk-tag-edit input{
+  width:136px;max-width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--bdr-strong);
+  border-radius:var(--r-xs);font-size:12px;font-weight:700;font-family:var(--fm);
+  text-transform:uppercase;background:var(--card);color:var(--tx)
+}
 
 .smp-chips{
   display:flex;gap:4px;overflow-x:auto;margin-bottom:10px;padding:4px;
@@ -1281,6 +1308,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
   body.dark .rail-logo{color:#061220}
   .rail-title{display:none}
   .bnav-item{flex:0 0 auto;min-height:54px;padding:8px 4px}
+  .bnav-item.bnav-rail-only{display:flex}
   .rail-foot{
     display:flex;margin-top:auto;padding-top:12px;border-top:1px solid var(--divider);
     flex-direction:column;gap:6px
@@ -1387,11 +1415,11 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v10h12V10"/></svg>
       <span>Home</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-dashboard" onclick="showPage('page-dashboard')">
+    <button type="button" class="bnav-item bnav-rail-only" data-page="page-dashboard" onclick="showPage('page-dashboard')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M21 19H3"/></svg>
       <span>Dasbor</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-accounts" onclick="showPage('page-accounts')">
+    <button type="button" class="bnav-item bnav-rail-only" data-page="page-accounts" onclick="showPage('page-accounts')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
       <span>Gudang</span>
     </button>
@@ -1403,7 +1431,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l4 2"/></svg>
       <span>Riwayat</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-settings" onclick="showPage('page-settings')">
+    <button type="button" class="bnav-item bnav-rail-only" data-page="page-settings" onclick="showPage('page-settings')">
       <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
       <span>Setting</span>
     </button>
@@ -1446,14 +1474,20 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
                 <div class="home-wh-label">Gudang Aktif</div>
                 <div class="home-wh-name" id="home-acc-name">Belum dipilih</div>
               </div>
-              <button type="button" class="home-wh-switch" id="home-acc-badge" onclick="showPage('page-accounts')">
-                <span>Pilih Gudang</span>
-                <svg class="ic" style="width:14px;height:14px" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg>
-              </button>
             </div>
             <div class="home-wh-focal">
               <div class="home-wh-metric" id="home-hero-metric">Siap Mulai STO</div>
               <div class="home-wh-sub" id="home-hero-sub">Pilih gudang lalu mulai hitung stok</div>
+            </div>
+            <div class="home-wh-actions">
+              <button type="button" class="home-wh-switch" id="home-acc-badge" onclick="showPage('page-accounts')">
+                <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
+                <span>Pilih Gudang</span>
+              </button>
+              <button type="button" class="home-wh-switch" id="home-pull-btn" onclick="pullAccountsFromCloud(this)" title="Tarik daftar gudang terbaru dari Google Sheets">
+                <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M12 5v12"/><path d="M7 12.5 12 17.5l5-5"/><path d="M5 4h14"/></svg>
+                <span>Pull Spreadsheet</span>
+              </button>
             </div>
             <div class="home-wh-foot">
               <span id="home-wh-meta-left">Sheet: <strong>-</strong></span>
@@ -1890,6 +1924,10 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
             <input type="checkbox" id="sampling-include-zero" checked style="width:18px;height:18px;flex-shrink:0;accent-color:var(--blue)">
             Sertakan item dengan Qty Sistem = 0
           </label>
+          <label style="display:flex;align-items:center;gap:10px;min-height:42px;font-size:13px;color:var(--tx2);cursor:pointer;margin-top:4px">
+            <input type="checkbox" id="sampling-require-tag" style="width:18px;height:18px;flex-shrink:0;accent-color:var(--blue)">
+            <span>Wajibkan <b>No Tag STO</b> unik saat menghitung <span style="color:var(--tx3);font-size:12px">(anti dobel hitung)</span></span>
+          </label>
 
           <div style="border-top:1px solid var(--divider);margin:14px 0"></div>
           <div style="font-weight:800;font-size:15px;color:var(--tx);margin-bottom:3px">Langkah 3 · Pilih Cara Hitung</div>
@@ -1971,7 +2009,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <span class="wk-sw"><i></i></span>
         </button>
         <div id="smp-filter-row" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <input type="text" id="smp-search" class="field-input" placeholder="Cari kode / nama / spek / batch / lokasi..." oninput="onSamplingSearchInput()" style="flex:1;min-width:180px">
+          <input type="text" id="smp-search" class="field-input" placeholder="Cari kode / nama / spek / batch / lokasi / no tag..." oninput="onSamplingSearchInput()" style="flex:1;min-width:180px">
           <select id="smp-filter-lokasi" class="field-input" onchange="onLokasiChange()" style="width:auto;min-width:130px;max-width:190px">
             <option value="">Semua Lokasi</option>
           </select>
@@ -2109,6 +2147,8 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <input type="text" class="settings-input" id="newitem-lokasi" placeholder="Contoh: Rak-1" style="margin-bottom:14px">
       <label class="settings-label" for="newitem-batch">Batch</label>
       <input type="text" class="settings-input" id="newitem-batch" placeholder="Opsional" style="margin-bottom:14px">
+      <label class="settings-label" for="newitem-tag">No Tag STO</label>
+      <input type="text" class="settings-input" id="newitem-tag" placeholder="Contoh: TAG-001 (tempel stiker tag)" autocapitalize="characters" style="margin-bottom:14px;font-family:var(--fm);text-transform:uppercase">
       <label class="settings-label" for="newitem-fisik">Stok Fisik (hasil hitung) *</label>
       <input type="number" min="0" class="settings-input tnum" id="newitem-fisik" placeholder="0" inputmode="decimal">
       <div id="newitem-status" style="margin-top:10px"></div>
@@ -2478,6 +2518,108 @@ function isSessionBlind() {
   if (dc && dc.blindCount !== undefined && dc.blindCount !== null) return !!dc.blindCount;
   return !!(typeof appState !== 'undefined' && appState.config && appState.config.blindCount);
 }
+function isSessionRequireTag() {
+  const dc = (typeof appState !== 'undefined' && appState.sessionId && appState.sessionDocConfig) ? appState.sessionDocConfig : null;
+  if (dc && dc.requireTag !== undefined && dc.requireTag !== null) return !!dc.requireTag;
+  const shDc = (typeof SH !== 'undefined' && SH && SH.docConfig) ? SH.docConfig : null;
+  if (shDc && shDc.requireTag !== undefined && shDc.requireTag !== null) return !!shDc.requireTag;
+  return !!document.getElementById('sampling-require-tag')?.checked;
+}
+function parseTagTokens(raw) {
+  const parts = String(raw === undefined || raw === null ? '' : raw).split(/[,;\n]+/);
+  const seen = new Set();
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const t = parts[i].trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 40);
+    if (!t) continue;
+    const low = t.toLowerCase();
+    if (!seen.has(low)) {
+      seen.add(low);
+      out.push(t);
+    }
+  }
+  return out;
+}
+function formatTagTokens(raw) {
+  return parseTagTokens(raw).join(', ').slice(0, 120);
+}
+function mergeTagTokens(existingRaw, addedRaw) {
+  const all = [...parseTagTokens(existingRaw), ...parseTagTokens(addedRaw)];
+  return parseTagTokens(all.join(', ')).join(', ').slice(0, 120);
+}
+function findTagConflict(tagRaw, excludeRowIdx, excludeEid) {
+  const tokens = parseTagTokens(tagRaw);
+  if (!tokens.length) return null;
+  const tokMap = new Map(tokens.map(t => [t.toLowerCase(), t]));
+  if (typeof appState !== 'undefined' && appState.shared && typeof SH !== 'undefined' && SH && SH.entries) {
+    for (const e of SH.entries.values()) {
+      if (!e || e.del) continue;
+      if (excludeEid && e.eid === excludeEid) continue;
+      const eToks = parseTagTokens(e.tagNo);
+      for (let j = 0; j < eToks.length; j++) {
+        const low = eToks[j].toLowerCase();
+        if (tokMap.has(low)) {
+          return { tag: tokMap.get(low), code: e.code || '', name: e.name || '', batch: e.batch || '', lokasi: e.lokasi || '', op: e.op || '', eid: e.eid };
+        }
+      }
+    }
+    return null;
+  }
+  const rows = (typeof appState !== 'undefined' && Array.isArray(appState.rows)) ? appState.rows : [];
+  for (let i = 0; i < rows.length; i++) {
+    if (excludeRowIdx !== undefined && excludeRowIdx !== null && i === excludeRowIdx) continue;
+    const r = rows[i];
+    if (!r || !r.tagNo) continue;
+    const rToks = parseTagTokens(r.tagNo);
+    for (let j = 0; j < rToks.length; j++) {
+      const low = rToks[j].toLowerCase();
+      if (tokMap.has(low)) {
+        return { tag: tokMap.get(low), code: r['Material Code'] || '', name: r['Material Name'] || '', batch: r['Batch'] || '', lokasi: r['Lokasi'] || '', op: r.countedBy || '', rowIdx: i };
+      }
+    }
+  }
+  return null;
+}
+function validateSessionTagsBeforeFinish() {
+  const duplicates = [];
+  const missingTagRows = [];
+  const reqTag = isSessionRequireTag();
+  if (typeof appState !== 'undefined' && appState.shared && typeof SH !== 'undefined' && SH && SH.entries) {
+    const tagMap = new Map();
+    SH.entries.forEach(e => {
+      if (!e || e.del) return;
+      const q = Number(e.qty);
+      const toks = parseTagTokens(e.tagNo);
+      if (reqTag && isFinite(q) && q > 0 && !toks.length) {
+        missingTagRows.push({ code: e.code || '-', lokasi: e.lokasi || '-', op: e.op || '' });
+      }
+      toks.forEach(t => {
+        const low = t.toLowerCase();
+        if (!tagMap.has(low)) tagMap.set(low, []);
+        tagMap.get(low).push({ tag: t, code: e.code || '-', lokasi: e.lokasi || '-', op: e.op || '' });
+      });
+    });
+    tagMap.forEach(list => { if (list.length > 1) duplicates.push(list); });
+    return { duplicates, missingTagRows, reqTag };
+  }
+  const rows = (typeof appState !== 'undefined' && Array.isArray(appState.rows)) ? appState.rows : [];
+  const tagMap = new Map();
+  rows.forEach((r, idx) => {
+    if (!r) return;
+    const hasQty = typeof hasStokValue === 'function' ? hasStokValue(r.stokFisik) : (r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null);
+    const toks = parseTagTokens(r.tagNo);
+    if (reqTag && hasQty && Number(r.stokFisik) > 0 && !toks.length) {
+      missingTagRows.push({ idx, code: r['Material Code'] || '-', lokasi: r['Lokasi'] || '-' });
+    }
+    toks.forEach(t => {
+      const low = t.toLowerCase();
+      if (!tagMap.has(low)) tagMap.set(low, []);
+      tagMap.get(low).push({ tag: t, idx, code: r['Material Code'] || '-', lokasi: r['Lokasi'] || '-' });
+    });
+  });
+  tagMap.forEach(list => { if (list.length > 1) duplicates.push(list); });
+  return { duplicates, missingTagRows, reqTag };
+}
 function shuffleFisherYates(arr) {
   const out = Array.isArray(arr) ? arr.slice() : [];
   for (let i = out.length - 1; i > 0; i--) {
@@ -2730,8 +2872,11 @@ async function homeLoadRecentActivity(force) {
   try {
     if (typeof StoLocalDB !== 'undefined' && StoLocalDB && typeof StoLocalDB.getAll === 'function') {
       const all = await StoLocalDB.getAll();
+      const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
       (all || []).forEach(rec => {
         if (!rec || rec.isSharedSnapshot || !rec.payload || rec.payload.sheetName !== sheetName || !rec.payload.dataJson) return;
+        const recUser = String(rec.user || rec.payload.operator || '').toLowerCase();
+        if (myLow && recUser && recUser !== myLow) return;
         try {
           const rows = JSON.parse(rec.payload.dataJson);
           if (!Array.isArray(rows)) return;
@@ -2832,7 +2977,7 @@ function refreshHomeSummary() {
   if (nameEl) nameEl.textContent = acc ? (acc.name || acc.sheetName || 'Gudang Terpilih') : 'Belum dipilih';
   if (badgeEl) {
     const sp = badgeEl.querySelector('span');
-    if (sp) sp.textContent = acc ? 'Ganti' : 'Pilih Gudang';
+    if (sp) sp.textContent = acc ? 'Ganti Gudang' : 'Pilih Gudang';
   }
   if (metaLeftEl) {
     metaLeftEl.innerHTML = acc
@@ -3064,9 +3209,9 @@ function renderAccountsList() {
           <div class="acc-tile-name">${escapeHtml(acc.name)}</div>
           <div class="acc-tile-sheet">${escapeHtml(acc.sheetName)}</div>
         </div>
-        <button type="button" class="btn-icon danger" onclick="deleteAccount('${acc.id}', event)" title="Hapus gudang" aria-label="Hapus gudang ${escapeHtml(acc.name)}">
+        ${isAdmin ? `<button type="button" class="btn-icon danger" onclick="deleteAccount('${acc.id}', event)" title="Hapus gudang" aria-label="Hapus gudang ${escapeHtml(acc.name)}">
           <svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
-        </button>
+        </button>` : ''}
       </div>
       <div class="acc-tile-status">
         <div class="acc-tile-dot" style="background:${isSelected ? 'var(--green)' : 'var(--tx3)'}"></div>
@@ -3366,6 +3511,7 @@ async function startSampling() {
   const zoneRaw = (document.getElementById('sampling-zone-filter')?.value || '').trim();
   const zoneTokens = zoneRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const includeZero = document.getElementById('sampling-include-zero')?.checked !== false;
+  const requireTag = !!document.getElementById('sampling-require-tag')?.checked;
   if (mode === 'zone' && !zoneTokens.length) {
     showToast('Isi nama atau awalan Lokasi yang ingin dihitung', 'error');
     document.getElementById('sampling-zone-filter')?.focus();
@@ -3489,6 +3635,7 @@ async function startSampling() {
     appState.sessionDocConfig = {
       tolerancePercent: getTol(appState.config.tolerancePercent),
       blindCount: !!appState.config.blindCount,
+      requireTag: requireTag,
       cutOffAt: new Date().toISOString(),
       samplingType: sType,
       zoneFilter: mode === 'zone' ? zoneRaw : '',
@@ -3703,7 +3850,11 @@ async function exportHistorySession(sessionId, kind) {
   const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
   if (!res.ok) { if (!res.authExpired) showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
   const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
+  const metaSheet = meta.sheetName || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaAcc = (metaSheet && typeof dashAccountByKey === 'function' ? dashAccountByKey(metaSheet) : null) || appState.currentAccount;
   const exportMeta = {
+    warehouseName: (metaAcc && metaAcc.name) || metaSheet || '-',
+    sheetName: metaSheet || (metaAcc && metaAcc.sheetName) || '-',
     operator: meta.operator || docCfg.operator || '',
     date: res.updatedAt || meta.updatedAt || '',
     cutOffAt: docCfg.cutOffAt || '',
@@ -3835,9 +3986,15 @@ async function showLocalResumeBanner() {
   try {
     const all = await StoLocalDB.getAll();
     const curSid = localStorage.getItem('sto_session_id');
+    const myLow = shMe().toLowerCase();
     const cand = all
-      .filter(r => !r.isSharedSnapshot && r.payload && r.payload.status !== 'final' && !isFinalSid(r.sessionId) && r.payload.dataJson &&
-        r.payload.sheetName === acc.sheetName && (r.sessionId === curSid || !r.synced))
+      .filter(r => {
+        if (!r || r.isSharedSnapshot || !r.payload || r.payload.status === 'final' || isFinalSid(r.sessionId) || !r.payload.dataJson) return false;
+        if (r.payload.sheetName !== acc.sheetName) return false;
+        const recUser = String(r.user || r.payload.operator || '').toLowerCase();
+        if (myLow && recUser && recUser !== myLow) return false;
+        return r.sessionId === curSid || !r.synced;
+      })
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     if (appState.sessionId && (appState.rows || []).length) return; // sementara sudah ada sesi aktif di layar
     if (appState.currentAccount !== acc) return;
@@ -3859,7 +4016,6 @@ async function showLocalResumeBanner() {
           </div>`;
       }
     }
-    const myLow = shMe().toLowerCase();
     const shCand = all
       .filter(r => r.isSharedSnapshot && r.status === 'shared' && r.sheetName === acc.sheetName && r.sid && !isFinalSid(r.sid) &&
         String(r.user || '').toLowerCase() === myLow && Array.isArray(r.master) && r.master.length)
@@ -3951,6 +4107,7 @@ function formatSamplingScope(cfg) {
   else if (st === 'shared') label = 'Sesi Bersama';
   else if (st === 'full') label = 'Full Count';
   if (label && cfg.includeZeroStock === false) label += ' · Tanpa stok 0';
+  if (label && cfg.requireTag) label += ' · Wajib Tag STO';
   return label;
 }
 
@@ -4031,11 +4188,20 @@ function evalUnits(rows, tolOverride) {
     if (g && g.walk) {
       if (seen.has(g.key)) return;
       seen.add(g.key);
-      const view = { ...g.rows[0], 'Lokasi': g.rows.length > 1 ? 'Semua lokasi' : g.rows[0]['Lokasi'], stokSistem: g.sistem, stokFisik: g.counted ? g.fisik : '' };
-      out.push({ r: view, r0: g.rows[0], counted: g.counted, c: g.counted ? classifyVariance(g.fisik, g.sistem, tolOverride) : null });
+      const anyRecounted = g.rows.some(x => !!(x && x.recounted));
+      const grpReason = ((g.rows.find(x => x && x.reasonCode) || {}).reasonCode) || '';
+      const view = {
+        ...g.rows[0],
+        'Lokasi': g.rows.length > 1 ? 'Semua lokasi' : g.rows[0]['Lokasi'],
+        stokSistem: g.sistem,
+        stokFisik: g.counted ? g.fisik : '',
+        recounted: anyRecounted,
+        reasonCode: grpReason
+      };
+      out.push({ r: view, r0: g.rows[0], g, counted: g.counted, c: g.counted ? classifyVariance(g.fisik, g.sistem, tolOverride) : null });
     } else {
       const has = hasStokValue(r.stokFisik);
-      out.push({ r, r0: r, counted: has, c: has ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem), tolOverride) : null });
+      out.push({ r, r0: r, g: null, counted: has, c: has ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem), tolOverride) : null });
     }
   });
   return out;
@@ -4111,7 +4277,7 @@ function getSamplingFilters() {
 function rowMatchesSamplingFilter(r, f) {
   if (!rowInLokasi(r, f.lokasi)) return false;
   if (f.toks.length) {
-    const hay = `${r['Material Code'] || ''} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''} ${r['Batch'] || ''} ${r['Lokasi'] || ''} ${r['Supplier'] || ''}`.toLowerCase();
+    const hay = `${r['Material Code'] || ''} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''} ${r['Batch'] || ''} ${r['Lokasi'] || ''} ${r['Supplier'] || ''} ${r.tagNo || ''}`.toLowerCase();
     if (!f.toks.every(t => hay.includes(t))) return false;
   }
   return true;
@@ -4228,23 +4394,37 @@ function statusColor(c) { return isSessionBlind() ? (c.needRecount ? 'var(--warn
 
 function quickHintHtml(i) {
   const r = appState.rows[i];
-  if (!r || !hasStokValue(r.stokFisik)) return '';
+  if (!r) return '';
+  const hasVal = hasStokValue(r.stokFisik);
+  const tagCf = r.tagNo ? findTagConflict(r.tagNo, i) : null;
+  const tagErr = tagCf
+    ? `<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(tagCf.tag)} sudah dipakai di ${escapeHtml(tagCf.code)}${tagCf.lokasi ? ' (' + escapeHtml(tagCf.lokasi) + ')' : ''}! Cek potensi hitung dobel</span>`
+    : '';
+  if (!hasVal) return tagErr;
   const c = classifyRow(r);
   const dh = decimalHint(r);
   const blind = isSessionBlind();
+  const reqTagWarn = (isSessionRequireTag() && Number(r.stokFisik) > 0 && !parseTagTokens(r.tagNo).length)
+    ? `<span style="color:var(--err);font-weight:700">${SVG.warn} No Tag STO wajib diisi sebelum Selesai STO</span>`
+    : '';
   const bigQty = Number(r.stokFisik) >= 1000000
     ? `<span style="color:var(--err);font-weight:700">${SVG.warn} Qty ${fmtNumId(r.stokFisik)} sangat besar — pastikan bukan kesalahan scan barcode</span>`
     : '';
   const rc = c.needRecount ? (blind ? `${SVG.warn} Hitung ulang` : `${SVG.warn} Hitung ulang — ${describeVariance(c)}`) : '';
   const vrf = (c.needRecount && r.recounted) ? `<span style="color:var(--green);font-weight:700">✓ Sudah dikonfirmasi hitung ulang</span>` : '';
   const rsn = r.reasonCode ? `<span style="color:var(--tx2)">Alasan: <b>${escapeHtml(r.reasonCode)}</b></span>` : '';
-  return [bigQty, rc, vrf, rsn, dh].filter(Boolean).join('<br>');
+  return [tagErr, reqTagWarn, bigQty, rc, vrf, rsn, dh].filter(Boolean).join('<br>');
 }
 
 function renderQuickRow(i) {
   const r = appState.rows[i];
   const unit = r['Unit'] ? escapeHtml(r['Unit']) : '';
+  const reqTag = isSessionRequireTag();
   return `
+      <div class="smp-qtagrow">
+        <input type="text" id="smp-qtag-${i}" placeholder="No Tag STO${reqTag ? ' *' : ''} (mis. TAG-001)" value="${escapeHtml(r.tagNo || '')}"
+          autocapitalize="characters" autocomplete="off" oninput="updateTagNo(${i}, this.value, this)" onchange="commitTagNo(${i}, this.value, this)">
+      </div>
       <div class="smp-qrow">
         <input type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0" id="smp-qin-${i}" data-qin="1"
           placeholder="${unit ? 'Stok fisik (' + unit + ')' : 'Stok fisik'}" value="${hasStokValue(r.stokFisik) ? r.stokFisik : ''}"
@@ -4440,9 +4620,12 @@ function renderWalkEntry() {
     <input type="text" id="wk-batch" class="wk-in" placeholder="Pilih di atas atau ketik batch (kosong = tanpa batch)" autocomplete="off" autocapitalize="characters" oninput="walkBatchHint()">
     <div class="wk-hint" id="wk-bhint"></div>
     <label class="wk-lbl" for="wk-lok">Lokasi / rak</label>
-    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters" oninput="shEntryHint()">
+    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters" oninput="shEntryHint();walkTagHint()">
     <div id="wk-shhint"></div>
     <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
+    <label class="wk-lbl" for="wk-tag">No Tag STO${isSessionRequireTag() ? ' *' : ' (stiker tempel — cegah hitung dobel)'}</label>
+    <input type="text" id="wk-tag" class="wk-in" style="font-family:var(--fm);font-weight:700;text-transform:uppercase" placeholder="Contoh: TAG-001 (pisahkan koma jika >1 palet)" autocomplete="off" autocapitalize="characters" oninput="walkTagHint()" onkeydown="if(event.key==='Enter'){event.preventDefault();$id('wk-qty')?.focus();}">
+    <div class="wk-hint" id="wk-taghint"></div>
     <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
     <div class="wk-qrow">
       <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" oninput="onWalkQtyInput()" onkeydown="if(event.key==='Enter'){event.preventDefault();walkSave();}">
@@ -4456,6 +4639,47 @@ function renderWalkEntry() {
   </div>`;
   if (_walkBatches.length === 1) walkSetBatch(0, true);
   walkBatchHint();
+  walkTagHint();
+}
+
+function walkTagHint() {
+  const h = $id('wk-taghint');
+  if (!h || !walkSel) return;
+  const tagRaw = ($id('wk-tag')?.value || '').trim();
+  const batch = ($id('wk-batch')?.value || '').trim();
+  const lok = ($id('wk-lok')?.value || '').trim();
+  const msgs = [];
+  if (tagRaw) {
+    const cf = findTagConflict(tagRaw);
+    if (cf) {
+      msgs.push(`<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(cf.tag)} sudah dipakai untuk ${escapeHtml(cf.code || '-')}${cf.lokasi ? ' (' + escapeHtml(cf.lokasi) + ')' : ''}${cf.op ? ' oleh ' + escapeHtml(cf.op) : ''} — berisiko hitung dobel!</span>`);
+    } else {
+      msgs.push(`<span style="color:var(--green)">✓ No Tag unik, siap dicatat</span>`);
+    }
+  }
+  if (lok) {
+    if (appState.shared && SH) {
+      const kLoc = shKeyOf(walkSel.code, batch, lok);
+      let sumHere = 0;
+      const tagsHere = [];
+      SH.entries.forEach(e => {
+        if (!e.del && shKeyOf(e.code, e.batch, e.lokasi) === kLoc) {
+          sumHere += Number(e.qty) || 0;
+          parseTagTokens(e.tagNo).forEach(t => { if (!tagsHere.includes(t)) tagsHere.push(t); });
+        }
+      });
+      if (sumHere > 0 || tagsHere.length) {
+        msgs.push(`<span style="color:var(--warn);font-weight:700">⚠ Lokasi ini sudah terhitung (${sumHere}${tagsHere.length ? ' · Tag: ' + escapeHtml(tagsHere.join(', ')) : ''}). Gunakan No Tag baru hanya jika tumpukan/palet berbeda.</span>`);
+      }
+    } else {
+      const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
+      const tgt = (appState.rows || []).find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
+      if (tgt && hasStokValue(tgt.stokFisik)) {
+        msgs.push(`<span style="color:var(--warn);font-weight:700">⚠ Lokasi ini sudah terhitung (${tgt.stokFisik}${tgt.tagNo ? ' · Tag: ' + escapeHtml(tgt.tagNo) : ''}). Gunakan No Tag baru hanya jika tumpukan/palet berbeda.</span>`);
+      }
+    }
+  }
+  h.innerHTML = msgs.join('<br>');
 }
 
 function onWalkQtyInput() {
@@ -4522,8 +4746,8 @@ function walkPickGroup(n) {
 }
 
 function focusWalkNext() {
-  const lok = $id('wk-lok'), qty = $id('wk-qty');
-  setTimeout(() => { try { ((lok && !lok.value.trim()) ? lok : qty)?.focus(); } catch (e) {} }, 50);
+  const lok = $id('wk-lok'), tag = $id('wk-tag'), qty = $id('wk-qty');
+  setTimeout(() => { try { ((lok && !lok.value.trim()) ? lok : (isSessionRequireTag() && tag ? tag : qty))?.focus(); } catch (e) {} }, 50);
 }
 
 function walkClear() {
@@ -4546,11 +4770,12 @@ function walkBatchHint() {
   if (!inp || !h) return;
   const v = wkNorm(inp.value);
   document.querySelectorAll('#wk-entry .wk-chip').forEach((c, n) => c.classList.toggle('on', _walkBatches[n] && wkNorm(_walkBatches[n].label) === v));
-  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; shEntryHint(); return; }
+  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; shEntryHint(); walkTagHint(); return; }
   const known = _walkBatches.some(b => wkNorm(b.label) === v);
   h.innerHTML = known ? `<span style="color:var(--green)">✓ Batch ada di master</span>`
     : `<span style="color:var(--warn)">Batch belum ada di master — dicatat sebagai temuan baru</span>`;
   shEntryHint();
+  walkTagHint();
 }
 
 function walkTouch(code, batch) {
@@ -4564,10 +4789,26 @@ async function walkSave() {
   if (!walkSel) { showError('wk-status', 'Pilih item dulu'); return; }
   const batch = ($id('wk-batch')?.value || '').trim();
   const lok = ($id('wk-lok')?.value || '').trim();
+  const tagNo = formatTagTokens($id('wk-tag')?.value || '');
   const qtyRaw = $id('wk-qty')?.value;
   if (!lok) { showError('wk-status', 'Lokasi wajib diisi'); $id('wk-lok')?.focus(); return; }
   if (qtyRaw === '' || qtyRaw === undefined || isNaN(Number(qtyRaw)) || Number(qtyRaw) < 0) { showError('wk-status', 'Qty fisik wajib angka (boleh 0)'); $id('wk-qty')?.focus(); return; }
   const qty = Number(qtyRaw);
+  if (isSessionRequireTag() && qty > 0 && !tagNo) {
+    showError('wk-status', 'No Tag STO wajib diisi (mode Wajib Tag aktif)');
+    $id('wk-tag')?.focus();
+    return;
+  }
+  if (tagNo) {
+    const tagCf = findTagConflict(tagNo);
+    if (tagCf) {
+      const errMsg = `No Tag ${tagCf.tag} sudah dipakai di ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}${tagCf.op ? ' oleh ' + tagCf.op : ''}. Gunakan No Tag baru agar tidak dobel hitung.`;
+      showError('wk-status', errMsg);
+      showToast(errMsg, 'error');
+      $id('wk-tag')?.focus();
+      return;
+    }
+  }
   if (qty >= 1000000) {
     const okBig = await confirmDialog({
       title: 'Konfirmasi Qty Sangat Besar',
@@ -4577,7 +4818,7 @@ async function walkSave() {
     });
     if (okBig !== 'ok') { $id('wk-qty')?.focus(); return; }
   }
-  if (appState.shared) { shWalkSaveGuarded(batch, lok, qty); return; }
+  if (appState.shared) { shWalkSaveGuarded(batch, lok, qty, tagNo); return; }
   const rows = appState.rows;
   const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
   const tgt = rows.find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
@@ -4585,13 +4826,23 @@ async function walkSave() {
   if (tgt) {
     if (hasStokValue(tgt.stokFisik)) {
       const prev = Number(tgt.stokFisik) || 0;
+      const existingTagTxt = tgt.tagNo ? `<br>Tag sebelumnya: <b>${escapeHtml(tgt.tagNo)}</b>` : '';
+      const okAdd = await confirmDialog({
+        title: 'Item & lokasi ini sudah dihitung',
+        html: `<b>${escapeHtml(walkSel.code)}</b> di lokasi <b>${escapeHtml(lok)}</b> sudah terhitung <b>${prev}</b>.${existingTagTxt}<br><br>${tagNo ? `Anda menempel tag baru <b>${escapeHtml(tagNo)}</b>. Apakah ini palet/tumpukan terpisah yang ingin dijumlahkan?` : 'Anda belum mengisi No Tag baru — pastikan bukan hitung dobel!'}`,
+        okText: 'Ya, Gabungkan Hitungan',
+        cancelText: 'Periksa Lagi'
+      });
+      if (okAdd !== 'ok') return;
       tgt.stokFisik = prev + qty;
-      const notePart = walkCalcNoteDraft ? walkCalcNoteDraft : `+${qty} (tambahan, Mode Jalan)`;
+      if (tagNo) tgt.tagNo = mergeTagTokens(tgt.tagNo, tagNo);
+      const notePart = walkCalcNoteDraft ? walkCalcNoteDraft : `+${qty} (tambahan${tagNo ? ' · Tag ' + tagNo : ''}, Mode Jalan)`;
       tgt.calcNote = (tgt.calcNote ? tgt.calcNote + ' ; ' : '') + notePart;
       stampRowAudit(tgt);
       msg = `Ditambahkan ke hitungan lokasi ini: ${prev} + ${qty} = ${tgt.stokFisik}`;
     } else {
       tgt.stokFisik = qty;
+      if (tagNo) tgt.tagNo = mergeTagTokens(tgt.tagNo, tagNo);
       tgt.calcNote = walkCalcNoteDraft || tgt.calcNote || 'Mode Jalan';
       stampRowAudit(tgt);
       msg = 'Tersimpan';
@@ -4609,6 +4860,7 @@ async function walkSave() {
       'Tanggal Kedatangan': '',
       stokSistem: 0,
       stokFisik: qty,
+      tagNo: tagNo,
       calcNote: walkCalcNoteDraft || 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master',
       rakAdded: true
     };
@@ -4628,7 +4880,7 @@ async function walkSave() {
   renderWalkLog();
   scheduleAutosave();
   scheduleIraRefresh();
-  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
+  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
 }
 
@@ -4662,20 +4914,83 @@ function shRowIdxFromEl(el) {
 function walkEditQty(i, v, el) {
   if (appState.shared) {
     // v4.48 (U8): jangan kirim nilai antara ("1" sebelum "12") — tunggu jeda 800 ms, atau langsung saat blur/Enter (onchange).
-    if (el) { clearTimeout(el._wt); el._wt = setTimeout(() => walkEditQtyFire(el), 800); return; }
+    if (el) { clearTimeout(el._wt); el._wt = setTimeout(() => walkEditQtyFire(el, false), 800); return; }
     if (i >= 0) shEditQty(i, v, null);
     return;
   }
   updateStokFisik(i, v);
 }
-function walkEditQtyFire(el) {
-  if (!el || !appState.shared || !SH) return;
+function walkEditQtyFire(el, fromCommit) {
+  if (!el) return;
+  if (!appState.shared) {
+    const j = Number(el.dataset && el.dataset.idx);
+    const r = (!isNaN(j) && appState.rows) ? appState.rows[j] : null;
+    if (fromCommit && String(el.value || '').trim() === '' && r && r.rakAdded) {
+      walkClearRow(j);
+    }
+    return;
+  }
+  if (!SH) return;
   clearTimeout(el._wt);
   const v = el.value;
   if ((el._last === undefined ? el.defaultValue : el._last) === v) return;
+  if (v === '' && !fromCommit && document.activeElement === el) return;
   el._last = v;
   const j = shRowIdxFromEl(el);
   if (j >= 0) shEditQty(j, v, el);
+}
+
+function walkEditTag(i, rawVal, el) {
+  if (appState.shared && SH) {
+    const j = (el && el.dataset && el.dataset.cd !== undefined) ? shRowIdxFromEl(el) : i;
+    const r = appState.rows[j];
+    if (!r) return;
+    const me = shMe();
+    const myEid = shEid(me, r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+    const cur = SH.entries.get(myEid);
+    if (!cur || cur.del) {
+      if (el) el.value = '';
+      showToast('Anda belum mencatat hitungan di lokasi ini', 'info');
+      return;
+    }
+    const formatted = formatTagTokens(rawVal);
+    if (isSessionRequireTag() && Number(cur.qty) > 0 && !formatted) {
+      if (el) el.value = cur.tagNo || '';
+      showToast('No Tag STO wajib diisi saat mode Wajib Tag aktif', 'error');
+      return;
+    }
+    if (formatted) {
+      const cf = findTagConflict(formatted, j, myEid);
+      if (cf) {
+        if (el) el.value = cur.tagNo || '';
+        showToast(`No Tag ${cf.tag} sudah dipakai untuk ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}${cf.op ? ' oleh ' + cf.op : ''}`, 'error');
+        return;
+      }
+    }
+    if (el) el.value = formatted;
+    shSetMine({ code: cur.code, name: cur.name, spek: cur.spek, unit: cur.unit, supplier: cur.supplier }, cur.batch, cur.lokasi, Number(cur.qty) || 0, 'set', undefined, formatted, true);
+    renderWalkLog();
+    showToast(formatted ? `No Tag disimpan: ${formatted}` : 'No Tag dikosongkan', 'success');
+    return;
+  }
+  const j = (el && el.dataset && el.dataset.idx !== undefined) ? Number(el.dataset.idx) : i;
+  const r = appState.rows[j];
+  if (!r) return;
+  const formatted = formatTagTokens(rawVal);
+  if (formatted) {
+    const cf = findTagConflict(formatted, j);
+    if (cf) {
+      if (el) el.value = r.tagNo || '';
+      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}`, 'error');
+      return;
+    }
+    r.tagNo = formatted;
+  } else {
+    delete r.tagNo;
+  }
+  if (el) el.value = r.tagNo || '';
+  scheduleAutosave();
+  showToast(r.tagNo ? `No Tag disimpan: ${r.tagNo}` : 'No Tag dikosongkan', 'success');
 }
 
 function walkClearRow(i, el) {
@@ -4687,6 +5002,7 @@ function walkClearRow(i, el) {
     appState.rows.splice(i, 1);
   } else {
     r.stokFisik = '';
+    delete r.tagNo;
     delete r.countedBy;
     delete r.countedAt;
     delete r.recounted;
@@ -4752,10 +5068,16 @@ function renderWalkLog() {
         // v4.48 (U6): sesi bersama — rincian per operator; ✕ hanya bila ada hitungan saya
         const shMine = (appState.shared && SH) ? SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '')) : null;
         let shOthersSum = 0;
+        const shOthersTags = [];
         if (appState.shared && SH) {
           const meKey = shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
           const kLoc = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
-          SH.entries.forEach(e => { if (!e.del && e.eid !== meKey && shKeyOf(e.code, e.batch, e.lokasi) === kLoc) shOthersSum += Number(e.qty) || 0; });
+          SH.entries.forEach(e => {
+            if (!e.del && e.eid !== meKey && shKeyOf(e.code, e.batch, e.lokasi) === kLoc) {
+              shOthersSum += Number(e.qty) || 0;
+              parseTagTokens(e.tagNo).forEach(t => { if (!shOthersTags.includes(t)) shOthersTags.push(t); });
+            }
+          });
         }
         const shNote = (appState.shared && SH && r.calcNote) ? `<div style="font-size:11px;color:var(--tx3);font-weight:600">${escapeHtml(r.calcNote)}</div>` : '';
         const shRoleHint = (appState.shared && SH && r.calcNote && r.calcNote.includes('+')) ? `<div style="font-size:10.5px;color:var(--blue);font-weight:700">Total gabungan tim di lokasi ini</div>` : '';
@@ -4764,8 +5086,11 @@ function renderWalkLog() {
           return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
         }
         const dh = decimalHint(r);
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
+        const canEditMyTag = !appState.shared || (shMine && !shMine.del);
+        const myTagVal = appState.shared ? ((shMine && !shMine.del && shMine.tagNo) || '') : (r.tagNo || '');
+        const tagUi = `<div class="wk-tag-edit">${shOthersTags.length ? `<span class="wk-tag-badge">🏷 Tim: ${escapeHtml(shOthersTags.join(', '))}</span>` : ''}${canEditMyTag ? `<input type="text" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO..." autocapitalize="characters" onchange="walkEditTag(${i}, this.value, this)" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">` : (r.tagNo ? `<span class="wk-tag-badge">🏷 ${escapeHtml(r.tagNo)}</span>` : '')}</div>`;
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${tagUi}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
+          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" oninput="walkEditQty(${i}, this.value, this)" onchange="walkEditQtyFire(this, true)" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
           <button type="button" class="wk-calc" onclick="openWalkLogCalc(this)" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
           ${xBtn === '' ? '' : `<button type="button" class="wk-x" onclick="walkClearRow(${i}, this)" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
@@ -4822,16 +5147,21 @@ function renderGroupRow(group, num) {
   const domId = groupDomId(gKey);
   const isMulti = group.length > 1;
   const filled = group.filter(({ r }) => r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null).length;
-  const anyRecount = group.some(({ r }) => {
+  const recountRows = group.filter(({ r }) => {
     if (r.stokFisik === '' || r.stokFisik === undefined || r.stokFisik === null) return false;
     return classifyRow(r).needRecount;
   });
+  const anyRecount = recountRows.length > 0;
+  const allRecountVerified = anyRecount && recountRows.every(({ r }) => !!r.recounted);
   const isOpen = expandedGroups.has(gKey);
 
   let statusClass = '', headBadge;
-  if (anyRecount) {
+  if (anyRecount && !allRecountVerified) {
     statusClass = 'st-warn';
     headBadge = `<span class="smp-status-tx" style="color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
+  } else if (anyRecount && allRecountVerified) {
+    statusClass = 'st-ok';
+    headBadge = `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} Cek Ulang OK</span>`;
   } else if (filled === 0) {
     statusClass = '';
     headBadge = `<span class="smp-status-tx" style="color:var(--tx3)">Belum Diisi</span>`;
@@ -4933,8 +5263,9 @@ function addNewBatchForGroup(anchorIdx) {
 // Barang yang Material Code-nya belum PERNAH ada di data master sama sekali
 // (beda dgn addNewBatchForGroup yg untuk kode yg sudah ada tapi lokasi/batch-nya baru).
 function openNewItemModal() {
-  ['code', 'name', 'spek', 'unit', 'lokasi', 'batch', 'fisik'].forEach(f => {
-    document.getElementById('newitem-' + f).value = '';
+  ['code', 'name', 'spek', 'unit', 'lokasi', 'batch', 'tag', 'fisik'].forEach(f => {
+    const el = document.getElementById('newitem-' + f);
+    if (el) el.value = '';
   });
   document.getElementById('newitem-status').innerHTML = '';
   document.getElementById('modal-new-item').classList.add('open');
@@ -4954,6 +5285,7 @@ function saveNewItem() {
   const unit = document.getElementById('newitem-unit').value.trim();
   const lokasi = document.getElementById('newitem-lokasi').value.trim();
   const batch = document.getElementById('newitem-batch').value.trim();
+  const tagNo = formatTagTokens(document.getElementById('newitem-tag')?.value || '');
   const fisikRaw = document.getElementById('newitem-fisik').value;
 
   if (!code) { showError('newitem-status', 'Material Code wajib diisi'); return; }
@@ -4961,6 +5293,20 @@ function saveNewItem() {
   if (fisikRaw === '' || isNaN(Number(fisikRaw)) || Number(fisikRaw) < 0) {
     showError('newitem-status', 'Stok fisik wajib diisi angka (boleh 0)');
     return;
+  }
+  const qtyNum = Number(fisikRaw);
+  if (isSessionRequireTag() && qtyNum > 0 && !tagNo) {
+    showError('newitem-status', 'No Tag STO wajib diisi (mode Wajib Tag aktif)');
+    document.getElementById('newitem-tag')?.focus();
+    return;
+  }
+  if (tagNo) {
+    const tagCf = findTagConflict(tagNo);
+    if (tagCf) {
+      showError('newitem-status', `No Tag ${tagCf.tag} sudah dipakai untuk ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}. Gunakan No Tag berbeda agar tidak dobel hitung.`);
+      document.getElementById('newitem-tag')?.focus();
+      return;
+    }
   }
 
   const dup = appState.rows.some(r => String(r['Material Code'] || '').trim().toLowerCase() === code.toLowerCase());
@@ -4972,7 +5318,7 @@ function saveNewItem() {
   // v4.47: sesi bersama — layar dibangun ulang dari master + catatan, jadi item baru HARUS jadi catatan (dikirim ke server).
   if (appState.shared && SH) {
     if (!lokasi) { showError('newitem-status', 'Lokasi wajib diisi di sesi bersama'); return; }
-    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, Number(fisikRaw), 'add', 'Item baru');
+    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, qtyNum, 'add', 'Item baru', tagNo);
     try { walkTouch(code, batch); } catch (e) {}
     expandedGroups.add(code.toLowerCase());
     closeNewItemModal();
@@ -4990,7 +5336,8 @@ function saveNewItem() {
     'Lokasi': lokasi,
     'Tanggal Kedatangan': '',
     stokSistem: 0,
-    stokFisik: Number(fisikRaw),
+    stokFisik: qtyNum,
+    tagNo: tagNo,
     calcNote: 'Item baru ditemukan saat STO (belum ada di data master sama sekali)',
     isNewItem: true
   };
@@ -5056,6 +5403,11 @@ function renderItemDetailPanel(i) {
       </div>
 
       <div id="smp-edited-${i}">${editedNoteHtml(r)}</div>
+
+      <label class="smp-fisik-label" for="smp-tag-${i}">No Tag STO ${isSessionRequireTag() ? '<span style="color:var(--err)">*</span>' : '<span style="color:var(--tx3);font-weight:500">(stiker tempel — cegah hitung dobel)</span>'}</label>
+      <input type="text" id="smp-tag-${i}" class="field-input" value="${escapeHtml(r.tagNo || '')}" placeholder="Tempel stiker lalu ketik No Tag..." autocapitalize="characters" autocomplete="off"
+        oninput="updateTagNo(${i}, this.value, this)" onchange="commitTagNo(${i}, this.value, this)"
+        style="margin-bottom:8px;background:var(--card);font-family:var(--fm);font-weight:700;text-transform:uppercase">
 
       <label class="smp-fisik-label" for="smp-input-${i}">Stok Fisik Aktual ${r['Unit'] ? `<span style="color:var(--blue);font-weight:800">(${escapeHtml(r['Unit'])})</span>` : ''}</label>
       <div style="display:flex;align-items:center;gap:8px">
@@ -5189,6 +5541,45 @@ function toggleDetail(idx) {
   if (el) el.style.display = el.style.display === 'none' ? 'block' : 'none';
 }
 
+function syncTagInputs(idx, val) {
+  ['smp-tag-', 'smp-qtag-'].forEach(prefix => {
+    const el = document.getElementById(prefix + idx);
+    if (el && document.activeElement !== el) el.value = val;
+  });
+}
+
+function updateTagNo(idx, rawVal, el) {
+  const r = appState.rows[idx];
+  if (!r) return;
+  const upper = String(rawVal || '').toUpperCase();
+  if (upper.trim()) r.tagNo = upper;
+  else delete r.tagNo;
+  syncTagInputs(idx, upper);
+  const hintEl = document.getElementById(`smp-qhint-${idx}`);
+  if (hintEl) hintEl.innerHTML = quickHintHtml(idx);
+  scheduleAutosave();
+}
+
+function commitTagNo(idx, rawVal, el) {
+  const r = appState.rows[idx];
+  if (!r) return;
+  const formatted = formatTagTokens(rawVal);
+  if (formatted) {
+    const cf = findTagConflict(formatted, idx);
+    if (cf) {
+      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}! Gunakan No Tag unik agar tidak dobel hitung.`, 'error');
+    }
+    r.tagNo = formatted;
+  } else {
+    delete r.tagNo;
+  }
+  if (el) el.value = r.tagNo || '';
+  syncTagInputs(idx, r.tagNo || '');
+  const hintEl = document.getElementById(`smp-qhint-${idx}`);
+  if (hintEl) hintEl.innerHTML = quickHintHtml(idx);
+  scheduleAutosave();
+}
+
 function updateItemField(idx, field, value) {
   const r = appState.rows[idx];
   if (!r) return;
@@ -5317,11 +5708,14 @@ function toggleRowRecounted(idx) {
     }
     if (appState.shared && SH) {
       SH.annotations = SH.annotations || new Map();
-      const k = shKeyOf(row['Material Code'], row['Batch'], row['Lokasi']);
-      const cur = SH.annotations.get(k) || {};
-      if (next) { cur.recounted = true; cur.recountedAt = ts; cur.recountedBy = op; }
-      else { delete cur.recounted; delete cur.recountedAt; delete cur.recountedBy; }
-      if (cur.recounted || cur.reasonCode) SH.annotations.set(k, cur); else SH.annotations.delete(k);
+      const keys = [shKeyOf(row['Material Code'], row['Batch'], row['Lokasi'])];
+      if (row.walk || r.walk) keys.push('grp\u0001' + gk);
+      keys.forEach(k => {
+        const cur = SH.annotations.get(k) || {};
+        if (next) { cur.recounted = true; cur.recountedAt = ts; cur.recountedBy = op; }
+        else { delete cur.recounted; delete cur.recountedAt; delete cur.recountedBy; }
+        if (cur.recounted || cur.reasonCode) SH.annotations.set(k, cur); else SH.annotations.delete(k);
+      });
     }
   });
   if (appState.shared && SH) { shSaveAnn(); renderWalkLog(); }
@@ -5343,10 +5737,13 @@ function setRowReasonCode(idx, val) {
     if (clean) row.reasonCode = clean; else delete row.reasonCode;
     if (appState.shared && SH) {
       SH.annotations = SH.annotations || new Map();
-      const k = shKeyOf(row['Material Code'], row['Batch'], row['Lokasi']);
-      const cur = SH.annotations.get(k) || {};
-      if (clean) cur.reasonCode = clean; else delete cur.reasonCode;
-      if (cur.recounted || cur.reasonCode) SH.annotations.set(k, cur); else SH.annotations.delete(k);
+      const keys = [shKeyOf(row['Material Code'], row['Batch'], row['Lokasi'])];
+      if (row.walk || r.walk) keys.push('grp\u0001' + gk);
+      keys.forEach(k => {
+        const cur = SH.annotations.get(k) || {};
+        if (clean) cur.reasonCode = clean; else delete cur.reasonCode;
+        if (cur.recounted || cur.reasonCode) SH.annotations.set(k, cur); else SH.annotations.delete(k);
+      });
     }
   });
   if (appState.shared && SH) shSaveAnn();
@@ -5499,6 +5896,7 @@ function saveSamplingSession(status, silent, localOnly) {
   const docConfig = Object.assign({}, appState.sessionDocConfig || {}, {
     tolerancePercent: sessTol,
     blindCount: sessBlind,
+    requireTag: isSessionRequireTag(),
     cutOffAt: (appState.sessionDocConfig && appState.sessionDocConfig.cutOffAt) || new Date().toISOString(),
     samplingType: samplingModeVal
   });
@@ -5524,6 +5922,7 @@ function saveSamplingSession(status, silent, localOnly) {
   _payloadRev.set(payload, rev);
   StoLocalDB.put({
     sessionId: appState.sessionId,
+    user: (appState.auth.username || appState.config.username || '').toLowerCase(),
     payload: payload,
     updatedAt: Date.now(),
     rev: rev,
@@ -5590,8 +5989,11 @@ async function flushPendingStoSessions() {
   stoFlushInFlight = true;
   try {
     const pending = await StoLocalDB.getAllPending();
+    const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
     for (const rec of pending) {
       try {
+        const recUser = String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase();
+        if (myLow && recUser && recUser !== myLow && appState.auth.role !== 'admin') continue;
         if (rec.payload && rec.payload.dataJson && rec.payload.dataJson.length > DATAJSON_MAX_CHARS) continue; // pasti ditolak server
         // Sesi yang SEDANG dikerjakan: kirim lewat antrian simpan (diserialkan dgn simpan biasa,
         // memakai data TERBARU), bukan payload lama dari IndexedDB — kalau tidak, dua request bisa
@@ -5640,9 +6042,16 @@ function shKeyOf(code, batch, lok) { return wkNorm(code) + '\u0001' + wkNorm(bat
 function shRebuild() {
   if (!SH) return;
   const rows = SH.master.map(r => ({ ...r, stokFisik: '', calcNote: '' }));
-  const idx = new Map(), added = new Map(), ops = new Map(), touched = new Set();
+  const idx = new Map(), dupSiblings = new Map(), added = new Map(), ops = new Map(), touched = new Set();
   const codes = new Set(rows.map(r => wkNorm(r['Material Code'])));
-  rows.forEach(r => { const k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']); if (!idx.has(k)) idx.set(k, r); });
+  rows.forEach(r => {
+    const k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
+    if (!idx.has(k)) idx.set(k, r);
+    else {
+      if (!dupSiblings.has(k)) dupSiblings.set(k, []);
+      dupSiblings.get(k).push(r);
+    }
+  });
   const list = [...SH.entries.values()].filter(e => !e.del && Number(e.qty) >= 0)
     .sort((a, b) => ((a.seq || 1e12) - (b.seq || 1e12)) || (a.eid < b.eid ? -1 : 1));
   list.forEach(e => {
@@ -5656,24 +6065,31 @@ function shRebuild() {
     }
     r.stokFisik = (hasStokValue(r.stokFisik) ? Number(r.stokFisik) : 0) + (Number(e.qty) || 0);
     if (!ops.has(r)) ops.set(r, []);
-    ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0, ts: e.ts || '', note: e.note || '' });
+    ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0, ts: e.ts || '', note: e.note || '', tagNo: e.tagNo || '' });
     touched.add(wkNorm(e.code) + '\u0001' + wkNorm(e.batch));
+    const sibs = dupSiblings.get(k);
+    if (sibs) sibs.forEach(sr => { if (!hasStokValue(sr.stokFisik)) sr.stokFisik = 0; if (!sr.calcNote) sr.calcNote = 'Digabung ke baris utama (Code+Batch+Lokasi sama)'; });
   });
   ops.forEach((l, r) => {
     const base = l.length > 1 ? 'Sesi bersama: ' + l.map(x => `${x.op} ${x.qty}`).join(' + ') : 'Sesi bersama: ' + (l[0].op || '');
     const notes = [...new Set(l.map(x => String(x.note || '').trim()).filter(Boolean))];
     r.calcNote = notes.length ? `${base} (${notes.join(' ; ')})` : base;
-    r.operators = l.map(x => ({ op: x.op || '', qty: x.qty, ts: x.ts || '', note: x.note || '' }));
+    const mergedTags = mergeTagTokens('', l.map(x => x.tagNo).filter(Boolean).join(', '));
+    if (mergedTags) r.tagNo = mergedTags; else delete r.tagNo;
+    r.operators = l.map(x => ({ op: x.op || '', qty: x.qty, ts: x.ts || '', note: x.note || '', tagNo: x.tagNo || '' }));
     r.countedBy = [...new Set(l.map(x => x.op).filter(Boolean))].join(', ');
     r.countedAt = l.map(x => x.ts).filter(Boolean).sort().pop() || '';
+    const sibs = dupSiblings.get(shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']));
+    if (sibs) sibs.forEach(sr => { sr.countedBy = r.countedBy; sr.countedAt = r.countedAt; if (r.tagNo) sr.tagNo = r.tagNo; });
   });
   rows.forEach(r => {
     if (touched.has(gkey(r))) r.walk = true;
-    const ann = (SH.annotations && SH.annotations.get(shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']))) || null;
-    if (ann) {
-      if (ann.reasonCode) r.reasonCode = ann.reasonCode;
-      if (ann.recounted) { r.recounted = true; r.recountedAt = ann.recountedAt || ''; r.recountedBy = ann.recountedBy || ''; }
-    }
+    const annLoc = SH.annotations && SH.annotations.get(shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']));
+    const annGrp = SH.annotations && SH.annotations.get('grp\u0001' + gkey(r));
+    const reason = (annLoc && annLoc.reasonCode) || (annGrp && annGrp.reasonCode) || '';
+    const rec = (annLoc && annLoc.recounted) ? annLoc : ((annGrp && annGrp.recounted) ? annGrp : null);
+    if (reason) r.reasonCode = reason;
+    if (rec) { r.recounted = true; r.recountedAt = rec.recountedAt || ''; r.recountedBy = rec.recountedBy || ''; }
   });
   appState.rows = rows;
   invalidateGroups();
@@ -5729,20 +6145,24 @@ async function shFlush() {
   const sid = SH.sid;
   const batch = [...SH.queue.values()].slice(0, 100);
   const payload = batch.map(e => ({ eid: e.eid, code: e.code, name: e.name, spek: e.spek, unit: e.unit, supplier: e.supplier,
-    batch: e.batch, lokasi: e.lokasi, qty: e.qty, note: e.note || '', isNew: !!e.isNew, del: !!e.del }));
+    batch: e.batch, lokasi: e.lokasi, qty: e.qty, note: e.note || '', tagNo: formatTagTokens(e.tagNo || ''), isNew: !!e.isNew, del: !!e.del }));
   let d;
   try { d = await callApi('sharedPush', { sessionId: sid, entries: payload }, { timeout: 20000 }); } catch (e) { d = { ok: false, offline: true }; }
   if (!SH || SH.sid !== sid) return;
   SH.pushing = false;
   if (d && d.ok) {
     const acc = new Set(d.accepted || []), rej = new Set(d.rejected || []);
+    let firstReason = '';
     batch.forEach(e => {
       if ((acc.has(e.eid) || rej.has(e.eid)) && SH.queue.get(e.eid) === e) {
         SH.queue.delete(e.eid);
-        if (rej.has(e.eid)) SH.entries.delete(e.eid); // v4.46: yang ditolak server jangan tersisa sebagai angka hantu di layar
+        if (rej.has(e.eid)) {
+          if (!firstReason && d.rejectReasons && d.rejectReasons[e.eid]) firstReason = d.rejectReasons[e.eid];
+          SH.entries.delete(e.eid); // v4.46: yang ditolak server jangan tersisa sebagai angka hantu di layar
+        }
       }
     });
-    if (rej.size) { SH.since = 0; shRebuild(); shApplyChange(); shSchedulePoll(100); showToast(`${rej.size} hitungan ditolak server dan dibatalkan`, 'error'); }
+    if (rej.size) { SH.since = 0; shRebuild(); shApplyChange(); shSchedulePoll(100); showToast(firstReason ? `${rej.size} ditolak server: ${firstReason}` : `${rej.size} hitungan ditolak server dan dibatalkan`, 'error'); }
     SH.lastOk = Date.now(); SH.fail = 0;
     shPersistQueue();
     if (SH.queue.size) shSchedulePush(100);
@@ -5768,8 +6188,8 @@ function shMerge(list) {
   list.forEach(e => {
     if (SH.queue.has(e.eid)) return; // versi lokal menunggu kirim: menang
     const cur = SH.entries.get(e.eid);
-    if (cur && Number(cur.qty) === Number(e.qty) && !!cur.del === !!e.del && String(cur.note || '') === String(e.note || '')) { cur.seq = e.seq; cur.op = e.op; return; }
-    SH.entries.set(e.eid, { ...e, del: !!e.del }); ch = true;
+    if (cur && Number(cur.qty) === Number(e.qty) && !!cur.del === !!e.del && String(cur.note || '') === String(e.note || '') && String(cur.tagNo || '') === String(e.tagNo || '')) { cur.seq = e.seq; cur.op = e.op; return; }
+    SH.entries.set(e.eid, { ...e, tagNo: String(e.tagNo || ''), del: !!e.del }); ch = true;
   });
   return ch;
 }
@@ -5813,18 +6233,28 @@ window.addEventListener('online', () => { if (SH) { shFlush(); shSchedulePoll(20
 document.addEventListener('visibilitychange', () => { if (SH && !document.hidden) { shSchedulePoll(100); shFlush(); } });
 
 // ---- tulis hitungan milik SAYA
-function shSetMine(sel, batch, lok, qty, mode, note) {
+function shSetMine(sel, batch, lok, qty, mode, note, tagRaw, tagReplace) {
   const me = shMe(), eid = shEid(me, sel.code, batch, lok), cur = SH.entries.get(eid);
   const live = cur && !cur.del;
-  const e = live ? { ...cur } : { eid, code: sel.code, name: sel.name || '', spek: sel.spek || '', unit: sel.unit || '', supplier: sel.supplier || '', batch: batch, lokasi: lok, note: '', op: me };
+  const e = live ? { ...cur } : { eid, code: sel.code, name: sel.name || '', spek: sel.spek || '', unit: sel.unit || '', supplier: sel.supplier || '', batch: batch, lokasi: lok, note: '', tagNo: '', op: me };
   e.qty = mode === 'add' ? (live ? Number(cur.qty) || 0 : 0) + qty : qty;
   e.del = mode === 'del';
   if (e.del) {
     e.note = '';
-  } else if (typeof note === 'string') {
-    const cleanNote = note.trim();
-    if (cleanNote) {
-      e.note = (mode === 'add' && live && cur.note && cur.note !== cleanNote) ? (cur.note + ' ; ' + cleanNote).slice(0, 200) : cleanNote.slice(0, 200);
+    e.tagNo = '';
+  } else {
+    if (typeof note === 'string') {
+      const cleanNote = note.trim();
+      if (cleanNote) {
+        e.note = (mode === 'add' && live && cur.note && cur.note !== cleanNote) ? (cur.note + ' ; ' + cleanNote).slice(0, 200) : cleanNote.slice(0, 200);
+      }
+    }
+    if (mode === 'add') {
+      e.tagNo = live ? mergeTagTokens(cur.tagNo, tagRaw) : formatTagTokens(tagRaw);
+    } else if (tagReplace) {
+      e.tagNo = formatTagTokens(tagRaw);
+    } else {
+      e.tagNo = formatTagTokens(live ? (cur.tagNo || tagRaw || '') : (tagRaw || ''));
     }
   }
   e.isNew = !SH.master.some(r => wkNorm(r['Material Code']) === wkNorm(sel.code));
@@ -5838,15 +6268,18 @@ function shSetMine(sel, batch, lok, qty, mode, note) {
 // v4.47: hitungan operator LAIN untuk kode+batch (semua lokasi) dan di lokasi yang sama. Fungsi murni (dites di luar browser).
 function shOthersFor(code, batch, lok, myEid) {
   const kb = wkNorm(code) + '\u0001' + wkNorm(batch), kl = wkNorm(lok);
-  const here = [], all = [];
+  const here = [], all = [], hereTags = [];
   let sumHere = 0, sumAll = 0;
   SH.entries.forEach(e => {
     if (e.del || e.eid === myEid || (wkNorm(e.code) + '\u0001' + wkNorm(e.batch)) !== kb) return;
     const q = Number(e.qty) || 0;
-    all.push({ op: e.op, qty: q, lok: e.lokasi }); sumAll += q;
-    if (wkNorm(e.lokasi) === kl) { here.push({ op: e.op, qty: q }); sumHere += q; }
+    all.push({ op: e.op, qty: q, lok: e.lokasi, tagNo: e.tagNo || '' }); sumAll += q;
+    if (wkNorm(e.lokasi) === kl) {
+      here.push({ op: e.op, qty: q, tagNo: e.tagNo || '' }); sumHere += q;
+      parseTagTokens(e.tagNo).forEach(t => { if (!hereTags.includes(t)) hereTags.push(t); });
+    }
   });
-  return { here, all, sumHere, sumAll };
+  return { here, all, sumHere, sumAll, hereTags };
 }
 
 // Petunjuk di form SEBELUM Simpan: siapa sudah menghitung kode+batch ini (dan di lokasi yang diisi).
@@ -5856,40 +6289,52 @@ function shEntryHint() {
   if (!appState.shared || !SH || !walkSel) { h.innerHTML = ''; return; }
   const batch = ($id('wk-batch')?.value || '').trim(), lok = ($id('wk-lok')?.value || '').trim();
   const o = shOthersFor(walkSel.code, batch, lok, shEid(shMe(), walkSel.code, batch, lok));
-  if (!o.all.length) { h.innerHTML = ''; return; }
+  if (!o.all.length) { h.innerHTML = ''; walkTagHint(); return; }
   const names = [...new Set(o.all.map(x => x.op))].join(', ');
-  const hereTxt = o.here.length ? `<b>${escapeHtml(o.here.map(x => x.op + ' ' + x.qty).join(', '))}</b> sudah dihitung di lokasi ini (akan dijumlahkan). ` : '';
+  const hereTxt = o.here.length ? `<b>${escapeHtml(o.here.map(x => x.op + ' ' + x.qty + (x.tagNo ? ' [Tag: ' + x.tagNo + ']' : '')).join(', '))}</b> sudah dihitung di lokasi ini (akan dijumlahkan). ` : '';
   h.innerHTML = `<div class="wk-hint" style="color:var(--warn);font-weight:700">👥 ${hereTxt}Batch ini di semua lokasi oleh ${escapeHtml(names)}: ${o.sumAll}</div>`;
+  walkTagHint();
 }
 
-// Konfirmasi sekali per kode+batch+lokasi bila operator lain sudah menghitung di lokasi yang sama.
-async function shWalkSaveGuarded(batch, lok, qty) {
+// Konfirmasi sekali per kode+batch+lokasi bila operator lain (atau saya sendiri) sudah menghitung di lokasi yang sama.
+async function shWalkSaveGuarded(batch, lok, qty, tagNo) {
   const sel = walkSel;
   if (!sel || !SH) return;
-  const o = shOthersFor(sel.code, batch, lok, shEid(shMe(), sel.code, batch, lok));
+  const myEid = shEid(shMe(), sel.code, batch, lok);
+  const o = shOthersFor(sel.code, batch, lok, myEid);
+  const myCur = SH.entries.get(myEid);
+  const hasMine = !!(myCur && !myCur.del);
   const k = shKeyOf(sel.code, batch, lok);
   SH.ack = SH.ack || new Set();
-  if (o.here.length && !SH.ack.has(k)) {
-    const ok = await confirmDialog({
-      title: 'Lokasi ini sudah dihitung',
-      html: `${escapeHtml(o.here.map(x => x.op + ' ' + x.qty).join(', '))} sudah menghitung ${escapeHtml(sel.code)} di <b>${escapeHtml(lok)}</b>.<br>Hitungan Anda (${qty}) akan <b>dijumlahkan</b>, bukan menggantikan. Lanjut simpan?`,
-      okText: 'Ya, jumlahkan', cancelText: 'Periksa lagi'
-    });
-    if (ok !== 'ok') return;
-    if (!SH || walkSel !== sel) return; // sesi/pilihan berubah saat dialog terbuka
-    SH.ack.add(k);
+  if (o.here.length || hasMine) {
+    const existingTagParts = [];
+    if (hasMine && myCur.tagNo) existingTagParts.push('Anda: ' + myCur.tagNo);
+    if (o.hereTags && o.hereTags.length) existingTagParts.push('Tim: ' + o.hereTags.join(', '));
+    const whoParts = [];
+    if (hasMine) whoParts.push(`Anda (${Number(myCur.qty) || 0})`);
+    o.here.forEach(x => whoParts.push(`${x.op} ${x.qty}`));
+    if (!SH.ack.has(k) || !tagNo) {
+      const ok = await confirmDialog({
+        title: 'Lokasi ini sudah dihitung',
+        html: `${escapeHtml(whoParts.join(', '))} sudah menghitung ${escapeHtml(sel.code)} di <b>${escapeHtml(lok)}</b>.${existingTagParts.length ? '<br>No Tag tercatat: <b>' + escapeHtml(existingTagParts.join(' · ')) + '</b>' : ''}<br><br>${tagNo ? `Tag baru Anda: <b>${escapeHtml(tagNo)}</b>. Hitungan Anda (${qty}) akan <b>dijumlahkan</b> hanya jika ini palet berbeda.` : `Hitungan Anda (${qty}) akan <b>dijumlahkan</b>. Pastikan bukan hitung dobel!`} Lanjut simpan?`,
+        okText: 'Ya, jumlahkan', cancelText: 'Periksa lagi'
+      });
+      if (ok !== 'ok') return;
+      if (!SH || walkSel !== sel) return; // sesi/pilihan berubah saat dialog terbuka
+      SH.ack.add(k);
+    }
   }
-  shWalkSave(batch, lok, qty);
+  shWalkSave(batch, lok, qty, tagNo);
 }
 
-function shWalkSave(batch, lok, qty) {
+function shWalkSave(batch, lok, qty, tagNo) {
   const sel = walkSel, me = shMe();
   const k = shKeyOf(sel.code, batch, lok);
   const others = [], myEid0 = shEid(me, sel.code, batch, lok);
   SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) others.push(`${e.op} ${e.qty}`); });
   const had = SH.entries.get(shEid(me, sel.code, batch, lok));
   const prev = had && !had.del ? Number(had.qty) || 0 : null;
-  shSetMine(sel, batch, lok, qty, 'add', walkCalcNoteDraft || undefined);
+  shSetMine(sel, batch, lok, qty, 'add', walkCalcNoteDraft || undefined, tagNo);
   walkLok = lok;
   try { localStorage.setItem('sto_walk_lok', lok); } catch (e) {}
   const g = groupMap().get(wkNorm(sel.code) + '\u0001' + wkNorm(batch));
@@ -5898,6 +6343,7 @@ function shWalkSave(batch, lok, qty) {
   walkCalcNoteDraft = '';
   renderWalkEntry(); renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
   let msg = prev !== null ? `Ditambahkan: ${prev} + ${qty} = ${prev + qty}` : 'Tersimpan';
+  if (tagNo) msg += ` · Tag ${tagNo}`;
   if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')} (dijumlahkan)`;
   showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
@@ -5906,10 +6352,29 @@ function shWalkSave(batch, lok, qty) {
 // Edit qty di log = total di lokasi itu. Bagian saya = total - hitungan operator lain.
 function shEditQty(i, v, el, note) {
   const r = appState.rows[i];
-  if (!r || v === '' || isNaN(Number(v)) || Number(v) < 0) return;
+  if (!r) return;
   const me = shMe(), k = shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']);
   let others = 0; const who = [], myEid0 = shEid(me, r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
   SH.entries.forEach(e => { if (!e.del && e.eid !== myEid0 && shKeyOf(e.code, e.batch, e.lokasi) === k) { others += Number(e.qty) || 0; who.push(e.op); } });
+  if (v === '') {
+    const hadMine = SH.entries.get(myEid0);
+    if (!hadMine || hadMine.del) {
+      if (el) { el.value = others || ''; el._last = el.value; }
+      return;
+    }
+    shSetMine({ code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] }, r['Batch'] || '', r['Lokasi'] || '', 0, 'del');
+    if (el && others > 0) { el.value = others; el._last = String(others); }
+    shUpdateStats();
+    renderWalkLog();
+    scheduleIraRefresh();
+    showToast(others > 0 ? `Hitungan Anda dikosongkan · tersisa ${others} dari ${who.join(', ')}` : 'Hitungan dikosongkan', 'info');
+    return;
+  }
+  if (isNaN(Number(v)) || Number(v) < 0) {
+    if (el) { el.value = (el._last !== undefined ? el._last : r.stokFisik) || ''; el._last = el.value; }
+    showToast('Qty harus berupa angka >= 0', 'error');
+    return;
+  }
   if (el && el.dataset && el.dataset.others !== undefined && el.dataset.others !== '') {
     const renderedOthers = Number(el.dataset.others);
     if (!isNaN(renderedOthers) && renderedOthers !== others) {
@@ -6168,7 +6633,8 @@ async function sharedStartOrJoin(knownSid) {
         busy('Menghubungkan...');
         sid = ex.sessionId; creator = ex.creator || '';
       } else {
-        const d = await callApi('sharedStart', { sheetName });
+        const requireTag = !!document.getElementById('sampling-require-tag')?.checked;
+        const d = await callApi('sharedStart', { sheetName, requireTag });
         if (d.authExpired) return;
         if (!d.ok) throw new Error(d.error || 'Gagal memulai sesi bersama');
         sid = d.sessionId; creator = d.creator || '';
@@ -6176,24 +6642,9 @@ async function sharedStartOrJoin(knownSid) {
         if (d.existing) showToast('Sudah ada sesi bersama di gudang ini — Anda bergabung', 'info');
       }
     }
-    busy('Memuat data master...');
-    const m = await callApi('getMaster', { sheetName }, { timeout: 45000 });
-    if (m.authExpired) return;
-    if (!m.ok) throw new Error(m.error || 'Gagal memuat master data');
-    const items = m.rows || [];
-    if (!items.length) { const err = new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.'); err._terminal = true; throw err; }
-    shStop();
-    SH = { sid, creator, master: items.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory']) || 0, stokFisik: '' })),
-      docConfig: startedDocCfg,
-      entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
-    shLoadQueue();
-    appState.shared = true;
-    appState.sessionId = sid;
-    walkReset();
-    walkMode = true;
     busy('Memuat hitungan tim...');
     const d2 = await callApi('sharedPull', { sessionId: sid, since: 0 }, { timeout: 30000 });
-    if (d2.authExpired) { shStop(); appState.sessionId = null; return; }
+    if (d2.authExpired) return;
     if (!d2.ok) {
       if (d2.code === 'NOT_FOUND') shMarkLocalSnapStatus(sid, 'aborted');
       const err = new Error(d2.error || 'Gagal memuat hitungan sesi');
@@ -6206,10 +6657,36 @@ async function sharedStartOrJoin(knownSid) {
       err._terminal = true;
       throw err;
     }
+    const pulledDocCfg = (d2.docConfig && typeof d2.docConfig === 'object') ? d2.docConfig : startedDocCfg;
+    let items = [];
+    if (pulledDocCfg && pulledDocCfg.hasBaseline) {
+      busy('Memuat baseline master...');
+      try {
+        const b = await callApi('loadSession', { sessionId: sid }, { timeout: 45000 });
+        if (b && b.authExpired) return;
+        if (b && b.ok && Array.isArray(b.rows) && b.rows.length) items = b.rows;
+      } catch (e) {}
+    }
+    if (!items.length) {
+      busy('Memuat data master...');
+      const m = await callApi('getMaster', { sheetName }, { timeout: 45000 });
+      if (m.authExpired) return;
+      if (!m.ok) throw new Error(m.error || 'Gagal memuat master data');
+      items = m.rows || [];
+    }
+    if (!items.length) { const err = new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.'); err._terminal = true; throw err; }
+    shStop();
+    SH = { sid, creator, master: items.map(it => ({ ...it, stokSistem: Number(it['Stok Inventory'] !== undefined ? it['Stok Inventory'] : it.stokSistem) || 0, stokFisik: '' })),
+      docConfig: pulledDocCfg,
+      entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
+    shLoadQueue();
+    appState.shared = true;
+    appState.sessionId = sid;
+    walkReset();
+    walkMode = true;
     SH.parts = d2.participants || [];
     SH.creator = d2.creator || SH.creator;
-    if (d2.docConfig && typeof d2.docConfig === 'object') SH.docConfig = d2.docConfig;
-    else if (!SH.docConfig) SH.docConfig = { tolerancePercent: getTol(appState.config.tolerancePercent), blindCount: !!appState.config.blindCount, cutOffAt: new Date().toISOString(), samplingType: 'shared' };
+    if (!SH.docConfig) SH.docConfig = { tolerancePercent: getTol(appState.config.tolerancePercent), blindCount: !!appState.config.blindCount, cutOffAt: new Date().toISOString(), samplingType: 'shared' };
     appState.sessionDocConfig = SH.docConfig;
     if (d2.entries && d2.entries.length) shMerge(d2.entries);
     SH.since = d2.seq || 0;
@@ -6295,17 +6772,37 @@ async function sharedFinish(btn) {
       }
     } catch (e) {}
     const shTol = getTol(SH && SH.docConfig && SH.docConfig.tolerancePercent, appState.config.tolerancePercent);
+    const tagChk = validateSessionTagsBeforeFinish();
+    if (tagChk.duplicates.length) {
+      const exList = tagChk.duplicates.slice(0, 4).map(grp => `<b>${escapeHtml(grp[0].tag)}</b> (${grp.map(x => escapeHtml(x.code)).join(', ')})`).join('<br>');
+      await confirmDialog({
+        title: 'Ada No Tag STO Ganda',
+        html: `Ditemukan <b>${tagChk.duplicates.length}</b> No Tag STO yang dipakai lebih dari 1 kali (berisiko dobel hitung):<br><br>${exList}<br><br>Perbaiki No Tag di Log Mode Jalan sebelum menyelesaikan sesi.`,
+        okText: 'Tutup & Perbaiki', cancelText: 'Kembali'
+      });
+      return;
+    }
+    if (tagChk.reqTag && tagChk.missingTagRows.length) {
+      const missList = tagChk.missingTagRows.slice(0, 5).map(x => `${escapeHtml(x.code)} (${escapeHtml(x.lokasi)})`).join(', ');
+      await confirmDialog({
+        title: 'No Tag STO Belum Lengkap',
+        html: `Mode <b>Wajib No Tag STO</b> aktif. Ada <b>${tagChk.missingTagRows.length}</b> hitungan (> 0) tanpa No Tag:<br><br><b>${missList}</b>${tagChk.missingTagRows.length > 5 ? ' ...' : ''}<br><br>Lengkapi No Tag di kolom log sebelum Selesai STO.`,
+        okText: 'Kembali Lengkapi', cancelText: 'Tutup'
+      });
+      return;
+    }
     const sm = sessionSummary(appState.rows, shTol);
-    const unverifiedRecount = sm.diffs.filter(x => x.c.needRecount && !(x.r && x.r.recounted)).length;
+    const unverifiedRecount = sm.diffs.filter(x => x.c.needRecount && !((x.view && x.view.recounted) || (x.r && x.r.recounted))).length;
     const bigQtyCount = (appState.rows || []).filter(r => hasStokValue(r.stokFisik) && Number(r.stokFisik) >= 1000000).length;
     const act = (SH.parts || []).filter(p => p.ago < 120 && p.u !== me).map(p => p.u);
+    const hasSrvBaseline = !!(SH.docConfig && SH.docConfig.hasBaseline);
     const warnLine = (n, txt) => n > 0 ? `<div style="color:var(--warn);font-weight:700">${n} ${txt}</div>` : '';
     const html = `
       <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px">
         <div class="smp-stat"><div class="smp-stat-label">Total Item</div><div class="smp-stat-value">${sm.total}</div></div>
         <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}</div></div>
       </div>
-      ${masterDrift ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">Catatan cut-off: Master gudang berubah sejak sesi dimulai. Penutupan memakai baseline saat sesi dimulai.</div>` : ''}
+      ${masterDrift ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${hasSrvBaseline ? 'Catatan cut-off: Master gudang berubah sejak sesi dimulai. Penutupan memakai baseline saat sesi dimulai.' : 'Catatan cut-off: Master gudang berubah sejak sesi dimulai dan ukuran master melebihi batas snapshot; penutupan akan memakai master terbaru di server.'}</div>` : ''}
       ${act.length ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${escapeHtml(act.join(', '))} masih aktif. Hitungan mereka yang belum terkirim tidak ikut.</div>` : ''}
       ${warnLine(sm.pending, 'item belum dihitung (tercatat "belum dihitung" di laporan)')}
       ${warnLine(sm.needRecount, 'item perlu hitung ulang')}
@@ -6341,6 +6838,7 @@ async function sharedFinish(btn) {
         samplingType: finCfg.samplingType || 'shared',
         zoneFilter: finCfg.zoneFilter || '',
         includeZeroStock: finCfg.includeZeroStock,
+        requireTag: !!finCfg.requireTag,
         samplingPercent: finCfg.samplingPercent,
         totalMasterCount: finCfg.totalMasterCount,
         tolerancePercent: getTol(finCfg.tolerancePercent, shTol),
@@ -6381,6 +6879,7 @@ function shOnClosedByOther() {
     samplingType: finCfg.samplingType || 'shared',
     zoneFilter: finCfg.zoneFilter || '',
     includeZeroStock: finCfg.includeZeroStock,
+    requireTag: !!finCfg.requireTag,
     samplingPercent: finCfg.samplingPercent,
     totalMasterCount: finCfg.totalMasterCount,
     tolerancePercent: finTol,
@@ -6893,8 +7392,36 @@ async function finishSampling() {
   const btn = event?.target?.closest('button'); // ambil SEBELUM await: event hilang sesudahnya
   if (appState.shared) return sharedFinish(btn);
   if (!appState.sessionId || !(appState.rows || []).length) return;
+  appState.rows = (appState.rows || []).filter(r => !(r && r.rakAdded && !hasStokValue(r.stokFisik)));
+  invalidateGroups();
+  const tagChk = validateSessionTagsBeforeFinish();
+  if (tagChk.duplicates.length) {
+    const exList = tagChk.duplicates.slice(0, 4).map(grp => `<b>${escapeHtml(grp[0].tag)}</b> (${grp.map(x => escapeHtml(x.code)).join(', ')})`).join('<br>');
+    await confirmDialog({
+      title: 'Ada No Tag STO Ganda',
+      html: `Ditemukan <b>${tagChk.duplicates.length}</b> No Tag STO yang dipakai lebih dari 1 item/baris (berisiko hitung dobel):<br><br>${exList}<br><br>Perbaiki No Tag terlebih dahulu sebelum menyelesaikan STO.`,
+      okText: 'Kembali Perbaiki', cancelText: 'Tutup'
+    });
+    return;
+  }
+  if (tagChk.reqTag && tagChk.missingTagRows.length) {
+    const missList = tagChk.missingTagRows.slice(0, 5).map(x => `${escapeHtml(x.code)}${x.lokasi && x.lokasi !== '-' ? ' (' + escapeHtml(x.lokasi) + ')' : ''}`).join(', ');
+    const goFirst = await confirmDialog({
+      title: 'No Tag STO Belum Lengkap',
+      html: `Mode <b>Wajib No Tag STO</b> aktif. Masih ada <b>${tagChk.missingTagRows.length}</b> item terhitung (> 0) tanpa No Tag:<br><br><b>${missList}</b>${tagChk.missingTagRows.length > 5 ? ' ...' : ''}<br><br>Isi No Tag STO pada semua item yang dihitung.`,
+      okText: 'Cari Item Pertama', cancelText: 'Kembali Hitung'
+    });
+    if (goFirst === 'ok') {
+      const sEl = document.getElementById('smp-search');
+      if (sEl && tagChk.missingTagRows[0].code !== '-') {
+        sEl.value = tagChk.missingTagRows[0].code;
+        renderSamplingList();
+      }
+    }
+    return;
+  }
   const sm = sessionSummary(appState.rows);
-  const unverifiedRecount = sm.diffs.filter(x => x.c.needRecount && !(x.r && x.r.recounted)).length;
+  const unverifiedRecount = sm.diffs.filter(x => x.c.needRecount && !((x.view && x.view.recounted) || (x.r && x.r.recounted))).length;
   const bigQtyCount = (appState.rows || []).filter(r => hasStokValue(r.stokFisik) && Number(r.stokFisik) >= 1000000).length;
   const warnLine = (n, txt) => n > 0 ? `<div style="color:var(--warn);font-weight:700">${n} ${txt}</div>` : '';
   const html = `
@@ -6934,6 +7461,7 @@ async function finishSampling() {
       samplingType: finCfg.samplingType || (document.querySelector('input[name="sampling-mode"]:checked')?.value || 'full'),
       zoneFilter: finCfg.zoneFilter || '',
       includeZeroStock: finCfg.includeZeroStock,
+      requireTag: !!finCfg.requireTag,
       samplingPercent: finCfg.samplingPercent,
       totalMasterCount: finCfg.totalMasterCount,
       tolerancePercent: finTol,
@@ -7097,7 +7625,7 @@ function buildStoAuditData(rows, meta) {
       : '';
 
     const hay = [
-      r['Material Code'], r['Material Name'], r['Spesifikasi'], r['Batch'],
+      r['Material Code'], r['Material Name'], r['Spesifikasi'], r['Batch'], r.tagNo,
       lkLabel, r.lokasiAsal, r.batchAsal, r.reasonCode, opNames.join(' '), cleanNote, metaSt.label
     ].filter(Boolean).join(' ').toLowerCase();
 
@@ -7113,6 +7641,7 @@ function buildStoAuditData(rows, meta) {
       nama: String(r['Material Name'] ?? ''),
       spesifikasi: String(r['Spesifikasi'] ?? ''),
       batch: String(r['Batch'] ?? ''),
+      tagNo: String(r.tagNo ?? '').trim(),
       unit: String(r['Unit'] ?? ''),
       supplier: String(r['Supplier'] ?? ''),
       tglDatang,
@@ -7190,6 +7719,7 @@ function buildStoAuditData(rows, meta) {
       samplingType: meta.samplingType || '',
       zoneFilter: meta.zoneFilter || '',
       includeZeroStock: meta.includeZeroStock,
+      requireTag: !!meta.requireTag,
       samplingPercent: meta.samplingPercent,
       totalMasterCount: meta.totalMasterCount,
       scopeLabel,
@@ -7395,6 +7925,7 @@ function paintStoAuditReport(containerId) {
     const metaParts = [];
     if (it.spesifikasi) metaParts.push(esc(it.spesifikasi));
     if (it.batch) metaParts.push(`Batch: ${esc(it.batch)}`);
+    if (it.tagNo) metaParts.push(`<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>`);
     if (it.batchAsal && it.batchAsal !== it.batch) metaParts.push(`Batch asal: ${esc(it.batchAsal)}`);
     if (it.unit) metaParts.push(esc(it.unit));
     if (it.ageDays !== null) metaParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
@@ -7431,7 +7962,7 @@ function paintStoAuditReport(containerId) {
       ? it.ops.map(o => `${o.op}${o.qty !== null ? ' ' + fmtNumId(o.qty) : ''}`).join(' + ')
       : (it.opNames.join(', ') || (it.hasValue ? meta.operator : 'Belum dihitung'));
     const timeTx = it.countedAt ? fmtShortTime(it.countedAt) : '';
-    const extraTx = [it.recounted ? '✓ Hitung ulang' : '', it.reasonCode ? 'Alasan: ' + it.reasonCode : '', it.calcNote || ''].filter(Boolean).join(' · ');
+    const extraTx = [it.tagNo ? 'Tag: ' + it.tagNo : '', it.recounted ? '✓ Hitung ulang' : '', it.reasonCode ? 'Alasan: ' + it.reasonCode : '', it.calcNote || ''].filter(Boolean).join(' · ');
     const icCls = !it.hasValue ? 'idle' : (it.statusKey === 'match' ? 'ok' : (it.statusKey === 'minor' ? 'info' : (it.statusKey === 'criticalShort' ? 'bad' : 'warn')));
     const icSvg = !it.hasValue ? SVG.box : (it.statusKey === 'match' ? SVG.check : (it.statusKey === 'minor' ? SVG.info : SVG.warn));
     return `<div class="mcard-row">
@@ -7734,6 +8265,7 @@ async function dashReadLocalSessionsForWarehouse(sheetName) {
   const localMap = new Map();
   try {
     const all = await StoLocalDB.getAll();
+    const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
     (all || []).forEach(rec => {
       if (!rec) return;
       if (rec.isSharedSnapshot && rec.sheetName === sheetName && Array.isArray(rec.master)) {
@@ -7741,6 +8273,8 @@ async function dashReadLocalSessionsForWarehouse(sheetName) {
       }
       const p = rec.payload;
       if (p && p.sheetName === sheetName && p.dataJson) {
+        const recUser = String(rec.user || p.operator || '').toLowerCase();
+        if (myLow && recUser && recUser !== myLow && appState.auth.role !== 'admin') return;
         try {
           const rows = JSON.parse(p.dataJson);
           if (Array.isArray(rows)) {
@@ -9756,6 +10290,7 @@ function buildStoExportRows(rows, exportMeta) {
       lokasi: r['Lokasi'] || '',
       lokasiAsal: String(r.lokasiAsal || ''),
       batch: r['Batch'] || '',
+      tagNo: String(r.tagNo || '').trim(),
       batchAsal: String(r.batchAsal || ''),
       supplier: r['Supplier'] || '-',
       unit: r['Unit'] || '',
@@ -9770,13 +10305,16 @@ function buildStoExportRows(rows, exportMeta) {
 }
 
 function exportPdf(rowsArg, exportMeta) {
-  if (!appState.currentAccount) {
+  const hasExplicitRows = Array.isArray(rowsArg);
+  const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
+  if (!hasExplicitRows && !appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
     return;
   }
 
-  const rows = Array.isArray(rowsArg) ? rowsArg : (appState.rows || []);
+  const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
   if (!rows.length) {
     showToast('Belum ada data sampling untuk diexport', 'error');
     return;
@@ -9784,7 +10322,8 @@ function exportPdf(rowsArg, exportMeta) {
 
   const { jsPDF } = window.jspdf;
   const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'portrait' });
-  const acc = appState.currentAccount;
+  const whLabelName = metaWhName || '-';
+  const whLabelSheet = metaSheet || '-';
   const pageW = doc.internal.pageSize.getWidth();
   const pageH = doc.internal.pageSize.getHeight();
   const marginX = 14;
@@ -9842,7 +10381,7 @@ function exportPdf(rowsArg, exportMeta) {
   const scopeStr = formatSamplingScope(exportMeta);
   const cutOffStr = (exportMeta && exportMeta.cutOffAt) ? fmtTs(exportMeta.cutOffAt) : '';
   const infoLeft = [
-    ['Gudang', `${acc.name || '-'} (${acc.sheetName || '-'})`],
+    ['Gudang', `${whLabelName} (${whLabelSheet})`],
     ['Operator', metaOp]
   ];
   if (scopeStr) infoLeft.push(['Cakupan', scopeStr + (exportMeta && exportMeta.totalMasterCount ? ` (${total}/${exportMeta.totalMasterCount})` : '')]);
@@ -9960,6 +10499,7 @@ function exportPdf(rowsArg, exportMeta) {
     // Info sekunder (kurang krusial saat hitung fisik) diringkas 1 baris kecil di bawah kolom utama
     const noteParts = [];
     if (r.nama) noteParts.push(`${r.nama}`);
+    if (r.tagNo) noteParts.push(`Tag: ${r.tagNo}`);
     if (r.lokasi) noteParts.push(`Lok: ${r.lokasi}`);
     if (r.lokasiAsal && r.lokasiAsal !== r.lokasi) noteParts.push(`Lok Asal: ${r.lokasiAsal}`);
     if (r.batchAsal && r.batchAsal !== r.batch) noteParts.push(`Batch Asal: ${r.batchAsal}`);
@@ -10092,18 +10632,22 @@ function exportPdf(rowsArg, exportMeta) {
     doc.text(`Halaman ${p} dari ${pageCount} — ${APP_NAME}`, pageW / 2, pageH - 8, { align: 'center' });
   }
 
-  doc.save(`STO_${acc.sheetName}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  const pdfSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
+  doc.save(`STO_${pdfSafeSheet}_${new Date().toISOString().slice(0, 10)}.pdf`);
   showToast('PDF berhasil diexport', 'success');
 }
 
 function exportExcel(rowsArg, exportMeta) {
-  if (!appState.currentAccount) {
+  const hasExplicitRows = Array.isArray(rowsArg);
+  const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
+  if (!hasExplicitRows && !appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
     return;
   }
 
-  const rows = Array.isArray(rowsArg) ? rowsArg : (appState.rows || []);
+  const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
   if (!rows.length) {
     showToast('Belum ada data sampling untuk diexport', 'error');
     return;
@@ -10114,7 +10658,8 @@ function exportExcel(rowsArg, exportMeta) {
     return;
   }
 
-  const acc = appState.currentAccount;
+  const whLabelName = metaWhName || '-';
+  const whLabelSheet = metaSheet || '-';
   const exportTol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
   const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
   const metaDateObj = (exportMeta && exportMeta.date) ? new Date(exportMeta.date) : new Date();
@@ -10145,18 +10690,18 @@ function exportExcel(rowsArg, exportMeta) {
     [appState.config.company || APP_NAME],
     ['Laporan Stock Take Opname (STO)'],
     [],
-    ['Gudang', `${acc.name || '-'} (${acc.sheetName || '-'})`, '', 'Tanggal STO', metaDateStr],
+    ['Gudang', `${whLabelName} (${whLabelSheet})`, '', 'Tanggal STO', metaDateStr],
     ['Operator', metaOp, '', 'Toleransi Selisih', `${exportTol}%`],
     ['Cakupan', scopeStr, '', 'Cut-off Master', cutOffStr],
     [],
-    ['No', 'Kode Material', 'Nama Material', 'Spesifikasi', 'Tgl Kedatangan', 'Umur (Hari)', 'Lokasi', 'Batch', 'Lokasi Asal', 'Batch Asal', 'Supplier', 'Unit', 'Stok Sistem', 'Stok Fisik', 'Selisih', 'Selisih %', 'Cara Hitung', 'Status', 'Alasan Selisih', 'Verifikasi Ulang']
+    ['No', 'Kode Material', 'Nama Material', 'Spesifikasi', 'Tgl Kedatangan', 'Umur (Hari)', 'Lokasi', 'Batch', 'No Tag STO', 'Lokasi Asal', 'Batch Asal', 'Supplier', 'Unit', 'Stok Sistem', 'Stok Fisik', 'Selisih', 'Selisih %', 'Cara Hitung', 'Status', 'Alasan Selisih', 'Verifikasi Ulang']
   ];
 
   enriched.forEach(r => {
     aoa.push([
       r.no, r.kode, r.nama, r.spesifikasi, r.tglDatang,
       r.ageDays !== null && r.ageDays !== undefined ? r.ageDays : '-',
-      r.lokasi, r.batch,
+      r.lokasi, r.batch, r.tagNo || '-',
       r.lokasiAsal || '-', r.batchAsal || '-',
       r.supplier, r.unit,
       r.sistem, r.fisik, r.selisih, r.variancePercent === null ? '-' : r.variancePercent,
@@ -10179,13 +10724,14 @@ function exportExcel(rowsArg, exportMeta) {
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [
     { wch: 5 }, { wch: 16 }, { wch: 28 }, { wch: 18 }, { wch: 14 }, { wch: 11 }, { wch: 12 },
-    { wch: 12 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 11 }, { wch: 11 }, { wch: 10 },
+    { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 11 }, { wch: 11 }, { wch: 10 },
     { wch: 10 }, { wch: 20 }, { wch: 13 }, { wch: 24 }, { wch: 14 }
   ];
 
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'STO');
-  XLSX.writeFile(wb, `STO_${acc.sheetName}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  const xlsSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
+  XLSX.writeFile(wb, `STO_${xlsSafeSheet}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   showToast('Excel berhasil diexport', 'success');
 }
 
@@ -10373,12 +10919,19 @@ async function doLogout() {
       shPend = SH && SH.queue ? SH.queue.size : 0;
     }
   } catch (e) {}
+  const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
   let pending = [];
   try {
-    pending = await StoLocalDB.getAllPending();
+    pending = (await StoLocalDB.getAllPending()).filter(rec => {
+      const recUser = String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase();
+      return !myLow || !recUser || recUser === myLow;
+    });
     if (pending.length && navigator.onLine && appState.auth.token) {
       await flushPendingStoSessions();            // coba kirim dulu
-      pending = await StoLocalDB.getAllPending();
+      pending = (await StoLocalDB.getAllPending()).filter(rec => {
+        const recUser = String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase();
+        return !myLow || !recUser || recUser === myLow;
+      });
     }
   } catch (e) { pending = []; }
   const shWarn = shPend ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${shPend} hitungan Sesi Bersama belum terkirim ke server.</div>Hitungan itu hanya ada di HP ini. Tetap di sini sampai bar menunjukkan "✓ Tersinkron". Bila keluar lalu login dengan AKUN LAIN di HP ini, hitungan tersebut akan ditolak server.<br><br>` : '';
@@ -10400,6 +10953,7 @@ async function doLogout() {
   localStorage.removeItem('sto_auth_token');
   localStorage.removeItem('sto_auth_username');
   localStorage.removeItem('sto_auth_role');
+  localStorage.removeItem('sto_session_id');
   appState.auth = { token: '', username: '', role: '' };
   location.reload();
 }

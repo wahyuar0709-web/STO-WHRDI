@@ -761,11 +761,16 @@ function sanitizeCell(val) {
   return val;
 }
 
+function normKeyText(v) {
+  let s = String(v === undefined || v === null ? '' : v).trim();
+  if (/^'[=+\-@]/.test(s)) s = s.slice(1);
+  return s.toLowerCase();
+}
+
 function masterCompositeKey(code, batch, lokasi) {
-  const norm = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
-  const c = norm(code);
+  const c = normKeyText(code);
   if (!c) return '';
-  return c + '\u0001' + norm(batch) + '\u0001' + norm(lokasi);
+  return c + '\u0001' + normKeyText(batch) + '\u0001' + normKeyText(lokasi);
 }
 
 // ---- MASTER DATA ----
@@ -1116,12 +1121,21 @@ function handleSaveSession(body, auth) {
     }
   }
 
+  let sessionRequireTag = rawDocCfg.requireTag !== undefined ? !!rawDocCfg.requireTag : false;
+  if (rowIdx > 0 && rawDocCfg.requireTag === undefined) {
+    try {
+      const oldDocTag = JSON.parse(sh.getRange(rowIdx, 4).getValue() || '{}');
+      if (oldDocTag && oldDocTag.requireTag !== undefined) sessionRequireTag = !!oldDocTag.requireTag;
+    } catch (e) {}
+  }
+
   const docConfigObj = {
     company: rawDocCfg.company || cfg.company || '',
     operator: operator,
     samplingType: samplingType,
     tolerancePercent: sessionTol,
     blindCount: sessionBlind,
+    requireTag: sessionRequireTag,
     cutOffAt: cutOffAt
   };
   if (rawDocCfg.samplingPercent !== undefined) docConfigObj.samplingPercent = Number(rawDocCfg.samplingPercent) || 0;
@@ -1143,7 +1157,7 @@ function handleSaveSession(body, auth) {
   }
 
   if (status === 'final') {
-    appendAuditLog(auth, 'saveSession:final', sheetName, 'sessionId=' + sessionId + ', tol=' + cfg.tolerancePercent + '%');
+    appendAuditLog(auth, 'saveSession:final', sheetName, 'sessionId=' + sessionId + ', tol=' + sessionTol + '%');
   }
 
   return {
@@ -1227,8 +1241,8 @@ function classifyVariance(fisik, sistem, tolerancePercent) {
 }
 
 function rowGroupKeyBackend(r) {
-  const c = String((r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode)) || '').trim().toLowerCase();
-  const b = String((r && (r['Batch'] !== undefined ? r['Batch'] : r.batch)) || '').trim().toLowerCase();
+  const c = normKeyText(r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode));
+  const b = normKeyText(r && (r['Batch'] !== undefined ? r['Batch'] : r.batch));
   return c + '\u0001' + b;
 }
 
@@ -1336,7 +1350,16 @@ function handleListGroupSessions(body) {
     try { docCfg = JSON.parse(row[idx.docConfig] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
     let rows = [];
-    if (st !== 'shared') {
+    if (st === 'shared') {
+      try {
+        let baseRows = null;
+        if (docCfg && docCfg.hasBaseline) {
+          const parsedBase = JSON.parse(readDataJson(row, idx.dataJson) || '[]');
+          if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
+        }
+        rows = shBuildAuthoritativeRows(row[idx.sheetName], row[idx.sessionId], sessionTol, baseRows);
+      } catch (e) { rows = []; }
+    } else {
       try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
     }
     sessions.push({
@@ -1348,7 +1371,7 @@ function handleListGroupSessions(body) {
       updatedAt: toIsoSafe(row[uCol]),
       cloudSynced: row[idx.cloudSynced] === 'yes',
       docConfig: docCfg,
-      stats: st === 'shared' ? { total: 0, pending: 0, match: 0, over: 0, short: 0, minor: 0, major: 0, needRecount: 0, ira: 100 } : computeSessionStats(rows, sessionTol)
+      stats: computeSessionStats(rows, sessionTol)
     });
   }
 
@@ -1421,7 +1444,7 @@ function CEK_ukuranDataJson() {
 //  Action: sharedStart, sharedList, sharedPull (baca) | sharedPush, sharedFinish (tulis)
 // ============================================================
 const COUNTS_SHEET = '_Counts';
-const COUNT_HEADERS = ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'isNew', 'deleted', 'operator', 'updatedAt'];
+const COUNT_HEADERS = ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'isNew', 'deleted', 'operator', 'updatedAt', 'tagNo'];
 const SH_MAX_PUSH = 100;
 const SH_CACHE_TTL = 21600;      // 6 jam
 const SH_SEQ_OVERLAP = 40;       // baca ulang 40 seq terakhir: kebal terhadap baca di tengah penulisan
@@ -1522,7 +1545,31 @@ function shPresence(sessionId, touchUser) {
   return out;
 }
 
+function parseTagTokensBackend(raw) {
+  const parts = String(raw === undefined || raw === null ? '' : raw).split(/[,;\n]+/);
+  const seen = {};
+  const out = [];
+  for (let i = 0; i < parts.length; i++) {
+    const t = parts[i].trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 40);
+    if (!t) continue;
+    const low = t.toLowerCase();
+    if (!seen[low]) {
+      seen[low] = true;
+      out.push(t);
+    }
+  }
+  return out;
+}
+
+function ensureCountTagColumn(sh) {
+  if (!sh) return;
+  if (sh.getLastColumn() < COUNT_HEADERS.length) {
+    sh.getRange(1, COUNT_HEADERS.length).setValue('tagNo');
+  }
+}
+
 function shRow(eid, sessionId, seq, e, operator, nowIso) {
+  const tagStr = parseTagTokensBackend(e.tagNo).join(', ').slice(0, 120);
   return [eid, sessionId, seq,
     sanitizeCell(String(e.code || '').trim().slice(0, 100)),
     sanitizeCell(String(e.name || '').slice(0, 200)),
@@ -1533,7 +1580,8 @@ function shRow(eid, sessionId, seq, e, operator, nowIso) {
     sanitizeCell(String(e.lokasi || '').trim().slice(0, 100)),
     Number(e.qty) || 0,
     sanitizeCell(String(e.note || '').slice(0, 200)),
-    e.isNew ? 'yes' : '', e.del ? 'yes' : '', operator, nowIso];
+    e.isNew ? 'yes' : '', e.del ? 'yes' : '', operator, nowIso,
+    sanitizeCell(tagStr)];
 }
 
 // Satu sesi bersama aktif per gudang; bila sudah ada, operator lain otomatis bergabung ke sesi itu.
@@ -1551,19 +1599,49 @@ function handleSharedStart(body, auth) {
   const sessionId = Utilities.getUuid();
   const now = new Date().toISOString();
   const cfg = getServerConfig();
+  const mSh = getSS().getSheetByName(sheetName);
+  const rawMaster = mSh ? sheetToObjects(mSh) : [];
+  const compactMaster = rawMaster.map(r => ({
+    'Material Code': r['Material Code'] !== undefined ? r['Material Code'] : '',
+    'Material Name': r['Material Name'] !== undefined ? r['Material Name'] : '',
+    'Spesifikasi': r['Spesifikasi'] !== undefined ? r['Spesifikasi'] : '',
+    'Unit': r['Unit'] !== undefined ? r['Unit'] : '',
+    'Supplier': r['Supplier'] !== undefined ? r['Supplier'] : '',
+    'Batch': r['Batch'] !== undefined ? r['Batch'] : '',
+    'Lokasi': r['Lokasi'] !== undefined ? r['Lokasi'] : '',
+    'Tanggal Kedatangan': r['Tanggal Kedatangan'] !== undefined ? r['Tanggal Kedatangan'] : '',
+    'Stok Inventory': Number(r['Stok Inventory']) || 0
+  }));
+  let baselineJson = '[]';
+  let hasBaseline = false;
+  if (compactMaster.length) {
+    const candidate = JSON.stringify(compactMaster);
+    if (candidate.length <= DATAJSON_MAX_CHARS) {
+      baselineJson = candidate;
+      hasBaseline = true;
+    }
+  }
+  const chunks = splitDataJson(baselineJson);
   const docCfg = {
     company: cfg.company || '',
     operator: auth.username,
     samplingType: 'shared',
     tolerancePercent: cfg.tolerancePercent,
     blindCount: cfg.blindCount,
-    cutOffAt: now
+    requireTag: !!body.requireTag,
+    cutOffAt: now,
+    hasBaseline: hasBaseline,
+    totalMasterCount: compactMaster.length
   };
-  sh.appendRow([sessionId, sheetName, 'shared', JSON.stringify(docCfg), '[]', auth.username, sheetName, '', 'shared', 'yes', now]);
+  sh.appendRow([
+    sessionId, sheetName, 'shared', JSON.stringify(docCfg), chunks[0], auth.username,
+    sheetName, '', 'shared', 'yes', now,
+    chunks[1], chunks[2], chunks[3], chunks[4]
+  ]);
   getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username, docConfig: docCfg }), SH_CACHE_TTL);
   shAutoCleanupCounts();
-  appendAuditLog(auth, 'sharedStart', sheetName, 'sessionId=' + sessionId + ', tol=' + cfg.tolerancePercent + '%');
+  appendAuditLog(auth, 'sharedStart', sheetName, 'sessionId=' + sessionId + ', tol=' + cfg.tolerancePercent + '%, baseline=' + (hasBaseline ? compactMaster.length : 'live'));
   return { ok: true, sessionId: sessionId, creator: auth.username, existing: false, cutOffAt: now, docConfig: docCfg };
 }
 
@@ -1618,7 +1696,8 @@ function handleSharedPull(body, auth) {
   let maxSeq = since;
   const sh = getSS().getSheetByName(COUNTS_SHEET);
   if (sh && sh.getLastRow() > 1) {
-    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, 16).getValues();
+    const colCount = Math.min(COUNT_HEADERS.length, Math.max(16, sh.getLastColumn()));
+    const vals = sh.getRange(2, 1, sh.getLastRow() - 1, colCount).getValues();
     const from = since - SH_SEQ_OVERLAP;
     for (let i = 0; i < vals.length; i++) {
       const v = vals[i];
@@ -1627,7 +1706,8 @@ function handleSharedPull(body, auth) {
       if (seq > maxSeq) maxSeq = seq;
       if (seq <= from) continue;
       entries.push({ eid: v[0], seq: seq, code: v[3], name: v[4], spek: v[5], unit: v[6], supplier: v[7], batch: v[8], lokasi: v[9],
-        qty: Number(v[10]) || 0, note: v[11], isNew: v[12] === 'yes', del: v[13] === 'yes', op: v[14], ts: v[15] });
+        qty: Number(v[10]) || 0, note: v[11], isNew: v[12] === 'yes', del: v[13] === 'yes', op: v[14], ts: v[15],
+        tagNo: colCount >= 17 ? String(v[16] || '') : '' });
     }
   }
   // Backfill cache setelah TTL 6 jam habis / error push agar poll berikutnya tidak scan penuh berulang kali.
@@ -1659,32 +1739,92 @@ function handleSharedPush(body, auth) {
   if (!list.length) return { ok: true, seq: Number(cache.get(seqKey) || 0), accepted: [], rejected: [] };
 
   const sh = getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
+  ensureCountTagColumn(sh);
   const last = sh.getLastRow();
   const idMap = {};
-  if (last > 1) { // v3.4+: baca eid+sessionId bersama (col 1..2) dan operator (col 15) untuk minimalkan round-trip
+  const tagOwners = {}; // tagLower -> { eid, code, op }
+  const eidTags = {};   // eid -> [tagLower, ...]
+  if (last > 1) { // v3.4+: baca kolom utama sekaligus untuk minimalkan round-trip
     const n = last - 1;
-    const ab = sh.getRange(2, 1, n, 2).getValues();
-    const owners = sh.getRange(2, 15, n, 1).getValues();
-    for (let i = 0; i < n; i++) idMap[ab[i][0]] = { row: i + 2, sid: ab[i][1], owner: owners[i][0] };
+    const colCount = Math.min(COUNT_HEADERS.length, Math.max(16, sh.getLastColumn()));
+    const vals = sh.getRange(2, 1, n, colCount).getValues();
+    for (let i = 0; i < n; i++) {
+      const r = vals[i];
+      const rEid = String(r[0] || '');
+      const rSid = r[1];
+      const rOwner = r[14];
+      idMap[rEid] = { row: i + 2, sid: rSid, owner: rOwner };
+      if (rSid === sessionId && r[13] !== 'yes' && colCount >= 17) {
+        const toks = parseTagTokensBackend(r[16]);
+        if (toks.length) {
+          eidTags[rEid] = toks.map(t => t.toLowerCase());
+          toks.forEach(t => {
+            tagOwners[t.toLowerCase()] = { eid: rEid, code: String(r[3] || ''), op: String(rOwner || '') };
+          });
+        }
+      }
+    }
   }
-  const accepted = [], rejected = [], appends = [], updates = [], seen = {};
+  const reqTag = !!(meta.docConfig && meta.docConfig.requireTag);
+  const accepted = [], rejected = [], rejectReasons = {}, appends = [], updates = [], seen = {};
   list.forEach(function (e) {
     const eid = String(e.eid || '');
     const qty = Number(e.qty);
-    if (!/^[A-Za-z0-9_-]{8,64}$/.test(eid) || !String(e.code || '').trim() || !isFinite(qty) || qty < 0) { rejected.push(eid); return; }
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(eid) || !String(e.code || '').trim() || !isFinite(qty) || qty < 0) {
+      rejected.push(eid);
+      rejectReasons[eid] = 'Data hitungan tidak valid';
+      return;
+    }
     if (seen[eid]) { accepted.push(eid); return; }
     seen[eid] = true;
     const hit = idMap[eid];
     if (hit) {
-      if (hit.sid !== sessionId || (String(hit.owner || '').toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin')) { rejected.push(eid); return; }
-      updates.push({ rowNum: hit.row, e: e, eid: eid, owner: hit.owner });
-    } else {
-      appends.push({ e: e, eid: eid });
+      if (hit.sid !== sessionId || (String(hit.owner || '').toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin')) {
+        rejected.push(eid);
+        rejectReasons[eid] = 'Tidak berhak mengubah catatan operator lain';
+        return;
+      }
     }
+    const toks = parseTagTokensBackend(e.tagNo);
+    if (reqTag && !e.del && qty > 0 && !toks.length) {
+      rejected.push(eid);
+      rejectReasons[eid] = 'No Tag STO wajib diisi untuk ' + String(e.code || '');
+      return;
+    }
+    if (!e.del && toks.length) {
+      let conflict = null;
+      for (let ti = 0; ti < toks.length; ti++) {
+        const low = toks[ti].toLowerCase();
+        const ownerHit = tagOwners[low];
+        if (ownerHit && ownerHit.eid !== eid) {
+          conflict = { tag: toks[ti], code: ownerHit.code, op: ownerHit.op };
+          break;
+        }
+      }
+      if (conflict) {
+        rejected.push(eid);
+        rejectReasons[eid] = 'No Tag ' + conflict.tag + ' sudah dipakai untuk ' + (conflict.code || '-') + (conflict.op ? ' oleh ' + conflict.op : '');
+        return;
+      }
+    }
+    // Perbarui indeks tag di memori agar entri berikutnya dalam batch yang sama ikut tervalidasi
+    if (eidTags[eid]) {
+      eidTags[eid].forEach(oldLow => { if (tagOwners[oldLow] && tagOwners[oldLow].eid === eid) delete tagOwners[oldLow]; });
+    }
+    if (!e.del && toks.length) {
+      eidTags[eid] = toks.map(t => t.toLowerCase());
+      toks.forEach(t => {
+        tagOwners[t.toLowerCase()] = { eid: eid, code: String(e.code || ''), op: String((hit && hit.owner) || auth.username || '') };
+      });
+    } else {
+      delete eidTags[eid];
+    }
+    if (hit) updates.push({ rowNum: hit.row, e: e, eid: eid, owner: hit.owner });
+    else appends.push({ e: e, eid: eid });
     accepted.push(eid);
   });
   const total = updates.length + appends.length;
-  if (!total) return { ok: true, seq: Number(cache.get(seqKey) || 0), accepted: accepted, rejected: rejected };
+  if (!total) return { ok: true, seq: Number(cache.get(seqKey) || 0), accepted: accepted, rejected: rejected, rejectReasons: rejectReasons };
   let seq;
   try {
     const base = shNextSeq(total);
@@ -1692,11 +1832,11 @@ function handleSharedPush(body, auth) {
     seq = base;
     updates.forEach(function (u) {
       seq++;
-      sh.getRange(u.rowNum, 1, 1, 16).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
+      sh.getRange(u.rowNum, 1, 1, COUNT_HEADERS.length).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
     });
     if (appends.length) {
       const rows = appends.map(function (a) { seq++; return shRow(a.eid, sessionId, seq, a.e, auth.username, now); });
-      sh.getRange(last + 1, 1, rows.length, 16).setValues(rows);
+      sh.getRange(last + 1, 1, rows.length, COUNT_HEADERS.length).setValues(rows);
     }
   } catch (err) {
     cache.remove(seqKey); // v3.4: tulis gagal di tengah -> paksa pull berikutnya membaca sheet, jangan jawab "tidak berubah"
@@ -1704,42 +1844,50 @@ function handleSharedPush(body, auth) {
   }
   cache.put(seqKey, String(seq), SH_CACHE_TTL); // terakhir: pembaca baru melihat seq baru setelah baris tertulis
   shPresence(sessionId, auth.username);
-  return { ok: true, seq: seq, accepted: accepted, rejected: rejected };
+  return { ok: true, seq: seq, accepted: accepted, rejected: rejected, rejectReasons: rejectReasons };
 }
 
-// Rekonstruksi hasil akhir Sesi Bersama secara otoritatif di server dari Master + _Counts.
-function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
-  const mSh = getSS().getSheetByName(sheetName);
-  const master = mSh ? sheetToObjects(mSh) : [];
-  const norm = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
-  const keyOf = (c, b, l) => norm(c) + '\u0001' + norm(b) + '\u0001' + norm(l);
+// Rekonstruksi hasil akhir Sesi Bersama secara otoritatif di server dari baseline Master (atau Master live) + _Counts.
+function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baselineMaster) {
+  let master = Array.isArray(baselineMaster) && baselineMaster.length ? baselineMaster : null;
+  if (!master) {
+    const mSh = getSS().getSheetByName(sheetName);
+    master = mSh ? sheetToObjects(mSh) : [];
+  }
+  const keyOf = (c, b, l) => normKeyText(c) + '\u0001' + normKeyText(b) + '\u0001' + normKeyText(l);
 
   const rows = master.map(r => {
     const out = {};
     Object.keys(r).forEach(k => { out[k] = r[k]; });
-    out.stokSistem = Number(r['Stok Inventory']) || 0;
+    out.stokSistem = Number(r['Stok Inventory'] !== undefined ? r['Stok Inventory'] : r.stokSistem) || 0;
     out.stokFisik = '';
     out.calcNote = '';
     return out;
   });
 
   const idx = {};
+  const dupSiblings = {};
   const added = {};
   const codes = {};
   const opsByIdx = {};
   const touched = {};
 
   rows.forEach((r, ri) => {
-    const c = norm(r['Material Code']);
+    const c = normKeyText(r['Material Code']);
     if (c) codes[c] = true;
     const k = keyOf(r['Material Code'], r['Batch'], r['Lokasi']);
     if (!idx.hasOwnProperty(k)) idx[k] = ri;
+    else {
+      if (!dupSiblings[k]) dupSiblings[k] = [];
+      dupSiblings[k].push(ri);
+    }
   });
 
   const cSh = getSS().getSheetByName(COUNTS_SHEET);
   const entries = [];
   if (cSh && cSh.getLastRow() > 1) {
-    const vals = cSh.getRange(2, 1, cSh.getLastRow() - 1, 16).getValues();
+    const colCount = Math.min(COUNT_HEADERS.length, Math.max(16, cSh.getLastColumn()));
+    const vals = cSh.getRange(2, 1, cSh.getLastRow() - 1, colCount).getValues();
     for (let i = 0; i < vals.length; i++) {
       const v = vals[i];
       if (v[1] !== sessionId) continue;
@@ -1759,7 +1907,8 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
         qty: qty,
         note: String(v[11] || ''),
         op: String(v[14] || ''),
-        ts: String(v[15] || '')
+        ts: String(v[15] || ''),
+        tagNo: colCount >= 17 ? String(v[16] || '') : ''
       });
     }
   }
@@ -1783,7 +1932,7 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
         calcNote: '',
         rakAdded: true
       };
-      if (!codes[norm(e.code)]) newRow.isNewItem = true;
+      if (!codes[normKeyText(e.code)]) newRow.isNewItem = true;
       ri = rows.length;
       rows.push(newRow);
       added[k] = ri;
@@ -1791,8 +1940,15 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
     const r = rows[ri];
     r.stokFisik = (hasStokValBackend(r.stokFisik) ? Number(r.stokFisik) : 0) + e.qty;
     if (!opsByIdx[ri]) opsByIdx[ri] = [];
-    opsByIdx[ri].push({ op: e.op, qty: e.qty, ts: e.ts, note: e.note });
+    opsByIdx[ri].push({ op: e.op, qty: e.qty, ts: e.ts, note: e.note, tagNo: e.tagNo || '' });
     touched[rowGroupKeyBackend(r)] = true;
+    if (dupSiblings[k]) {
+      dupSiblings[k].forEach(si => {
+        const sr = rows[si];
+        if (!hasStokValBackend(sr.stokFisik)) sr.stokFisik = 0;
+        if (!sr.calcNote) sr.calcNote = 'Digabung ke baris utama (Code+Batch+Lokasi sama)';
+      });
+    }
   });
 
   Object.keys(opsByIdx).forEach(riStr => {
@@ -1809,7 +1965,16 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
       if (nt && !seenNotes[nt]) { seenNotes[nt] = true; notes.push(nt); }
     });
     r.calcNote = notes.length ? `${base} (${notes.join(' ; ')})` : base;
-    r.operators = l.map(x => ({ op: x.op || '', qty: x.qty, ts: x.ts || '', note: x.note || '' }));
+    const tagList = [];
+    const seenTags = {};
+    l.forEach(x => {
+      parseTagTokensBackend(x.tagNo).forEach(t => {
+        const low = t.toLowerCase();
+        if (!seenTags[low]) { seenTags[low] = true; tagList.push(t); }
+      });
+    });
+    if (tagList.length) r.tagNo = tagList.join(', ');
+    r.operators = l.map(x => ({ op: x.op || '', qty: x.qty, ts: x.ts || '', note: x.note || '', tagNo: x.tagNo || '' }));
     const seenOps = {};
     const opNames = [];
     let maxTs = '';
@@ -1819,6 +1984,13 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent) {
     });
     r.countedBy = opNames.join(', ');
     r.countedAt = maxTs;
+    const dk = keyOf(r['Material Code'], r['Batch'], r['Lokasi']);
+    if (dupSiblings[dk]) {
+      dupSiblings[dk].forEach(si => {
+        rows[si].countedBy = r.countedBy;
+        rows[si].countedAt = r.countedAt;
+      });
+    }
   });
 
   const gm = {};
@@ -1871,24 +2043,37 @@ function handleSharedFinish(body, auth) {
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   let docCfg = {};
-  try { docCfg = JSON.parse(sh.getRange(meta.row, 4).getValue() || '{}'); } catch (e) {}
+  let baselineRows = null;
+  try {
+    const sRow = sh.getRange(meta.row, 1, 1, SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1).getValues()[0];
+    docCfg = JSON.parse(sRow[3] || '{}');
+    if (docCfg && docCfg.hasBaseline) {
+      const parsedBase = JSON.parse(readDataJson(sRow, 4) || '[]');
+      if (Array.isArray(parsedBase) && parsedBase.length) baselineRows = parsedBase;
+    }
+  } catch (e) {}
   const srvCfg = getServerConfig();
   const tol = resolveTolerance(docCfg.tolerancePercent, srvCfg.tolerancePercent);
 
-  let finalRows = shBuildAuthoritativeRows(meta.sheetName, sessionId, tol);
+  let finalRows = shBuildAuthoritativeRows(meta.sheetName, sessionId, tol, baselineRows);
   // Lampirkan anotasi alasan selisih & konfirmasi hitung ulang bila dikirim klien (tidak mengubah angka qty otoritatif).
   if (Array.isArray(finalRows) && body.rowAnnotations && typeof body.rowAnnotations === 'object') {
     const ann = body.rowAnnotations;
-    const normA = v => String(v === undefined || v === null ? '' : v).trim().toLowerCase();
     finalRows.forEach(r => {
-      const k = normA(r['Material Code']) + '\u0001' + normA(r['Batch']) + '\u0001' + normA(r['Lokasi']);
-      const a = ann[k];
-      if (!a || typeof a !== 'object') return;
-      if (a.reasonCode) r.reasonCode = sanitizeCell(String(a.reasonCode).trim().slice(0, 80));
-      if (a.recounted) {
+      const k = normKeyText(r['Material Code']) + '\u0001' + normKeyText(r['Batch']) + '\u0001' + normKeyText(r['Lokasi']);
+      const gk = 'grp\u0001' + rowGroupKeyBackend(r);
+      const aLoc = ann[k];
+      const aGrp = ann[gk];
+      const a = (aLoc && typeof aLoc === 'object') ? aLoc : ((aGrp && typeof aGrp === 'object') ? aGrp : null);
+      if (!a) return;
+      const reason = (aLoc && aLoc.reasonCode) || (aGrp && aGrp.reasonCode) || '';
+      const recounted = !!((aLoc && aLoc.recounted) || (aGrp && aGrp.recounted));
+      if (reason) r.reasonCode = sanitizeCell(String(reason).trim().slice(0, 80));
+      if (recounted) {
+        const src = (aLoc && aLoc.recounted) ? aLoc : aGrp;
         r.recounted = true;
-        r.recountedAt = String(a.recountedAt || '').slice(0, 40);
-        r.recountedBy = sanitizeCell(String(a.recountedBy || auth.username || '').trim().slice(0, 80));
+        r.recountedAt = String(src.recountedAt || '').slice(0, 40);
+        r.recountedBy = sanitizeCell(String(src.recountedBy || auth.username || '').trim().slice(0, 80));
       }
     });
   }
@@ -1922,7 +2107,7 @@ function handleSharedFinish(body, auth) {
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
   shAutoCleanupCounts();
   appendAuditLog(auth, 'sharedFinish', String(meta.sheetName || sessionId), 'sessionId=' + sessionId + ', tol=' + tol + '%');
-  return { ok: true, savedAt: now, rows: finalRows, docConfig: docCfg };
+  return { ok: true, savedAt: now, rows: finalRows, docConfig: docCfg, usedLiveMaster: !baselineRows };
 }
 
 // Pembersihan otomatis berbatas (maks 1x/24 jam, hanya bila _Counts > 500 baris, hapus maks 150 baris/eksekusi).
