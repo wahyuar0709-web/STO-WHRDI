@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RDI-STO v4.51 — Warehouse Stock Taking</title>
+<title>RDI-STO — Hitung Stok Gudang</title>
 <meta name="description" content="Aplikasi Stock Take Opname Gudang RDI-STO — dukungan offline & sinkronisasi Google Sheets.">
 <meta name="theme-color" content="#0A5DB0">
 <meta name="mobile-web-app-capable" content="yes">
@@ -50,8 +50,10 @@
   --r-lg:16px;
   --r-xl:18px;
   --sh:0 1px 2px rgba(15,23,42,.04),0 1px 3px rgba(15,23,42,.05);
-  --sh-md:0 6px 20px rgba(15,23,42,.10);
-  --sh-card:0 4px 14px rgba(15,23,42,.08);
+  --sh-md:0 8px 24px rgba(15,23,42,.12);
+  --sh-card:0 6px 20px rgba(6,47,92,.14);
+  --ease-out:cubic-bezier(0.16,1,0.3,1);
+  --ease-spring:cubic-bezier(0.22,1.25,0.36,1);
   --f:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;
   --fm:ui-monospace,'SF Mono','Cascadia Code','Roboto Mono','Courier New',monospace;
 }
@@ -83,8 +85,8 @@ body.dark {
   --bdr-strong:#475569;
   --divider:#232E42;
   --sh:none;
-  --sh-md:0 8px 24px rgba(0,0,0,.45);
-  --sh-card:0 8px 24px rgba(0,0,0,.35);
+  --sh-md:0 10px 28px rgba(0,0,0,.48);
+  --sh-card:0 10px 26px rgba(0,0,0,.38);
 }
 
 *,*::before,*::after{box-sizing:border-box;margin:0;padding:0;min-width:0}
@@ -97,7 +99,8 @@ body{
   font-size:14px;
   line-height:1.45;
   -webkit-font-smoothing:antialiased;
-  transition:background .15s ease,color .15s ease;
+  -webkit-tap-highlight-color:transparent;
+  transition:background .2s ease,color .2s ease;
   padding-top:var(--offline-offset,0px);
 }
 body.modal-open{overflow:hidden}
@@ -117,8 +120,12 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,[t
 .spin{animation:spin .85s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 @keyframes fadeIn{from{opacity:0}to{opacity:1}}
-@keyframes slideUp{from{transform:translateY(24px);opacity:.7}to{transform:translateY(0);opacity:1}}
-@keyframes skelPulse{0%,100%{opacity:.55}50%{opacity:.95}}
+@keyframes pageEnter{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
+@keyframes subReveal{from{opacity:0;transform:translateY(-6px)}to{opacity:1;transform:translateY(0)}}
+@keyframes valPop{0%{transform:scale(1)}40%{transform:scale(1.1)}100%{transform:scale(1)}}
+@keyframes cardFlash{0%{box-shadow:0 0 0 0 rgba(4,120,87,.36)}55%{box-shadow:0 0 0 4px rgba(4,120,87,.16)}100%{box-shadow:var(--sh)}}
+@keyframes barSweep{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}
+@keyframes skelShimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
 
 /* ===== OFFLINE BANNER ===== */
 .offline-banner{
@@ -134,7 +141,14 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,[t
   display:flex;
   flex-direction:column;
   position:relative;
-  background:var(--bg);
+  background:radial-gradient(920px 360px at 85% -6%,rgba(10,93,176,.08),transparent 70%),
+             radial-gradient(640px 300px at 10% 10%,rgba(10,93,176,.04),transparent 65%),
+             var(--bg);
+}
+body.dark .app-wrap{
+  background:radial-gradient(920px 360px at 85% -6%,rgba(59,155,240,.11),transparent 70%),
+             radial-gradient(640px 300px at 10% 10%,rgba(16,185,129,.05),transparent 65%),
+             var(--bg);
 }
 main{
   flex:1;
@@ -146,36 +160,58 @@ main{
   z-index:1;
 }
 .page{display:none}
-.page.active{display:block;animation:fadeIn .14s ease-out}
+.page.active{display:block;animation:pageEnter .22s var(--ease-out) both}
+.page.active .home-desktop-col > *{animation:pageEnter .28s var(--ease-out) both}
+.page.active .home-desktop-col:first-child > *:nth-child(2){animation-delay:45ms}
+.page.active .home-desktop-col:first-child > *:nth-child(3){animation-delay:85ms}
+.page.active .home-desktop-col:last-child > *:nth-child(1){animation-delay:55ms}
+.page.active .home-desktop-col:last-child > *:nth-child(2){animation-delay:95ms}
 
 /* ===== NAVIGATION (MOBILE BOTTOM BAR <-> DESKTOP LEFT RAIL) ===== */
 .bottom-nav{
   position:fixed;bottom:0;left:0;right:0;
-  background:var(--card);
-  border-top:1px solid var(--bdr);
+  background:rgba(255,255,255,.88);
+  -webkit-backdrop-filter:blur(14px);
+  backdrop-filter:blur(14px);
+  border-top:1px solid rgba(213,223,236,.9);
   display:grid;
   grid-template-columns:repeat(3,1fr);
   gap:6px;
   align-items:stretch;
   padding:6px 10px calc(6px + env(safe-area-inset-bottom));
   z-index:150;
-  box-shadow:0 -4px 16px rgba(15,23,42,.08);
+  box-shadow:0 -6px 20px rgba(15,23,42,.07);
 }
-body.dark .bottom-nav{box-shadow:none;border-top-color:var(--bdr-strong)}
+body.dark .bottom-nav{
+  background:rgba(22,30,46,.88);
+  box-shadow:0 -8px 24px rgba(0,0,0,.35);
+  border-top-color:var(--bdr)
+}
 .rail-head,.rail-foot{display:none}
 .bnav-item{
+  position:relative;
   background:none;border:none;border-radius:var(--r-sm);
   display:flex;flex-direction:column;align-items:center;justify-content:center;gap:4px;
   color:var(--tx3);font-size:11.5px;font-weight:600;
   min-height:48px;padding:6px 8px;min-width:0;
-  transition:background .12s ease,color .12s ease;
+  transition:background .16s var(--ease-out),color .16s var(--ease-out),transform .12s var(--ease-out);
 }
 .bnav-item.bnav-rail-only{display:none}
 .bnav-item span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%}
-.bnav-item:hover{background:var(--hover);color:var(--tx)}
-.bnav-item:active{background:var(--blue-lt)}
+.bnav-item .ic{transition:transform .22s var(--ease-spring),stroke-width .15s ease}
+.bnav-item:active{background:var(--blue-lt);transform:scale(.94)}
 .bnav-item.active{background:var(--blue-lt);color:var(--blue);font-weight:700}
-.bnav-item.active .ic{stroke-width:2.2}
+.bnav-item.active .ic{stroke-width:2.2;transform:translateY(-1px) scale(1.06)}
+.bnav-item::after{
+  content:'';position:absolute;top:0;left:28%;right:28%;height:2.5px;border-radius:0 0 3px 3px;
+  background:var(--blue);transform:scaleX(0);opacity:0;
+  transition:transform .22s var(--ease-spring),opacity .16s ease;
+}
+.bnav-item.active::after{transform:scaleX(1);opacity:1}
+@media (hover:hover){
+  .bnav-item:hover{background:var(--hover);color:var(--tx)}
+  .bnav-item:hover .ic{transform:translateY(-1px)}
+}
 
 /* ===== HEADER & HOME OVERVIEW (TAHAP 2) ===== */
 .home-topbar{
@@ -189,26 +225,40 @@ body.dark .bottom-nav{box-shadow:none;border-top-color:var(--bdr-strong)}
   display:flex;align-items:center;justify-content:center;
   font-size:15px;font-weight:800;letter-spacing:.02em;flex-shrink:0
 }
-.home-greet-sub{font-size:12px;font-weight:600;color:var(--tx3);line-height:1.3}
+.home-company-kicker{
+  font-size:11px;font-weight:800;letter-spacing:.04em;color:var(--blue-dk);
+  line-height:1.2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+}
+body.dark .home-company-kicker{color:var(--blue)}
 .home-greet-name{
-  font-size:18px;font-weight:800;color:var(--tx);letter-spacing:-.015em;line-height:1.25;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis
+  font-size:17px;font-weight:800;color:var(--tx);letter-spacing:-.015em;line-height:1.25;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px
+}
+.home-greet-sub{
+  font-size:12px;font-weight:600;color:var(--tx3);line-height:1.3;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:1px
 }
 .home-top-actions{display:flex;align-items:center;gap:8px;flex-shrink:0}
 .home-top-actions .hdr-icon-btn,.home-top-actions .hdr-bell{
   width:44px;height:44px;border-radius:var(--r-sm);
   background:var(--card);border:1px solid var(--bdr-strong);color:var(--tx2);
   display:flex;align-items:center;justify-content:center;flex-shrink:0;
-  transition:background .12s ease,border-color .12s ease,color .12s ease
+  transition:background .15s var(--ease-out),border-color .15s ease,color .15s ease,transform .12s var(--ease-out)
 }
-.home-top-actions .hdr-icon-btn:hover,.home-top-actions .hdr-bell:hover{
-  background:var(--hover);color:var(--tx);border-color:var(--tx3)
+.home-top-actions .hdr-icon-btn:active,.home-top-actions .hdr-bell:active{transform:scale(.94)}
+@media (hover:hover){
+  .home-top-actions .hdr-icon-btn:hover,.home-top-actions .hdr-bell:hover{
+    background:var(--hover);color:var(--tx);border-color:var(--tx3);transform:translateY(-1px)
+  }
+}
+@media (min-width:768px){
+  .hdr-mobile-only{display:none!important}
 }
 
 /* ===== BLUE WAREHOUSE HERO CARD ===== */
 .home-wh-card{
   background:linear-gradient(155deg,#062F5C 0%,#0A5DB0 100%);
-  border:1px solid rgba(255,255,255,.16);
+  border:1px solid rgba(255,255,255,.18);
   border-radius:var(--r-xl);
   padding:20px 20px 18px;
   color:#FFFFFF;
@@ -216,6 +266,11 @@ body.dark .bottom-nav{box-shadow:none;border-top-color:var(--bdr-strong)}
   margin-bottom:14px;
   position:relative;
   overflow:hidden;
+  transition:transform .2s var(--ease-out),box-shadow .2s var(--ease-out);
+}
+.home-wh-card::before{
+  content:'';position:absolute;left:-40px;bottom:-60px;width:180px;height:180px;
+  border-radius:50%;background:radial-gradient(circle,rgba(255,255,255,.10),transparent 70%);pointer-events:none
 }
 .home-wh-card::after{
   content:'';position:absolute;right:-36px;top:-44px;width:168px;height:168px;
@@ -235,72 +290,134 @@ body.dark .home-wh-card{
 }
 body.dark .home-wh-label{color:var(--blue)}
 .home-wh-name{
-  font-size:19px;font-weight:800;color:#FFFFFF;margin-top:3px;line-height:1.25;
+  font-size:20px;font-weight:800;color:#FFFFFF;margin-top:3px;line-height:1.25;
   overflow-wrap:anywhere
 }
 body.dark .home-wh-name{color:var(--tx)}
 .home-wh-switch{
-  flex-shrink:0;min-height:36px;padding:0 12px;border-radius:var(--r-sm);
-  border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.14);
-  color:#FFFFFF;font-size:12px;font-weight:700;
-  display:inline-flex;align-items:center;gap:5px;white-space:nowrap;
-  transition:background .12s ease,border-color .12s ease
+  flex-shrink:0;min-height:38px;padding:0 13px;border-radius:var(--r-sm);
+  border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.15);
+  color:#FFFFFF;font-size:12.5px;font-weight:700;
+  display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
+  transition:background .15s ease,border-color .15s ease,transform .12s var(--ease-out)
 }
+.home-wh-switch:active:not(:disabled){transform:scale(.96)}
 .home-wh-switch:hover{background:rgba(255,255,255,.24);border-color:rgba(255,255,255,.5)}
 .home-wh-switch:disabled{opacity:.72;cursor:wait}
 body.dark .home-wh-switch{background:var(--surface2);color:var(--tx);border-color:var(--bdr-strong)}
 body.dark .home-wh-switch:hover{background:var(--hover)}
-.home-wh-actions{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px;
-  margin-top:14px;position:relative;z-index:1
+.home-wh-focal{
+  margin-top:16px;position:relative;z-index:1;
+  display:flex;align-items:center;justify-content:space-between;gap:14px
 }
-.home-wh-actions .home-wh-switch{
-  width:100%;min-height:42px;justify-content:center;padding:0 10px;font-size:12.5px
-}
-.home-wh-focal{margin-top:16px;position:relative;z-index:1}
 .home-wh-metric{
   font-size:28px;font-weight:800;line-height:1.15;letter-spacing:-.02em;
   color:#FFFFFF;font-variant-numeric:tabular-nums
 }
 body.dark .home-wh-metric{color:var(--tx)}
 .home-wh-sub{
-  font-size:12.5px;color:rgba(255,255,255,.84);margin-top:4px;
+  font-size:12.5px;color:rgba(255,255,255,.86);margin-top:4px;
   font-variant-numeric:tabular-nums;line-height:1.4
 }
 body.dark .home-wh-sub{color:var(--tx2)}
+.home-hero-ring{
+  position:relative;width:60px;height:60px;flex-shrink:0;
+  display:flex;align-items:center;justify-content:center;
+  transition:opacity .2s ease,transform .2s var(--ease-out)
+}
+.home-hero-ring.is-hidden{opacity:0;transform:scale(.88);pointer-events:none;width:0;overflow:hidden;margin:0}
+.home-hero-ring svg{width:60px;height:60px;transform:rotate(-90deg)}
+.home-hero-ring-bg{fill:none;stroke:rgba(255,255,255,.18);stroke-width:5}
+body.dark .home-hero-ring-bg{stroke:rgba(255,255,255,.12)}
+.home-hero-ring-fg{
+  fill:none;stroke:#FFFFFF;stroke-width:5;stroke-linecap:round;
+  transition:stroke-dashoffset .55s var(--ease-out),stroke .25s ease
+}
+.home-hero-ring-fg.ok{stroke:#86EFAC}
+.home-hero-ring-fg.warn{stroke:#FDE68A}
+.home-hero-ring-fg.bad{stroke:#FCA5A5}
+.home-hero-ring-val{
+  position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
+  font-size:12.5px;font-weight:800;line-height:1.05;color:#FFFFFF;font-variant-numeric:tabular-nums
+}
+.home-hero-ring-val small{font-size:9px;font-weight:700;opacity:.82;letter-spacing:.03em;text-transform:uppercase;margin-top:1px}
 .home-wh-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
   margin-top:16px;padding-top:12px;border-top:1px solid rgba(255,255,255,.16);
-  font-size:12px;color:rgba(255,255,255,.84);font-variant-numeric:tabular-nums;
+  font-size:12px;color:rgba(255,255,255,.86);font-variant-numeric:tabular-nums;
   position:relative;z-index:1
 }
 body.dark .home-wh-foot{border-top-color:var(--bdr);color:var(--tx3)}
 .home-wh-foot strong{color:#FFFFFF;font-weight:800}
 body.dark .home-wh-foot strong{color:var(--tx)}
 
-/* ===== 3-SQUARE QUICK ACTIONS ===== */
-.home-quick-grid{
-  display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;
-  margin-top:12px;margin-bottom:6px
+/* ===== HOME RESUME, LIVE MONITOR & ROLE VISIBILITY ===== */
+.home-resume-card{
+  background:var(--card);border:1.5px solid var(--blue);border-radius:var(--r-lg);
+  padding:14px 16px;margin-bottom:14px;box-shadow:var(--sh);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;
+  transition:transform .16s var(--ease-out),box-shadow .16s var(--ease-out)
 }
-.home-qbtn{
+@media (hover:hover){
+  .home-resume-card:hover{transform:translateY(-1px);box-shadow:var(--sh-md)}
+}
+.home-resume-tx{min-width:0;flex:1 1 200px}
+.home-resume-title{font-size:14px;font-weight:800;color:var(--tx)}
+.home-resume-sub{font-size:12px;color:var(--tx3);margin-top:2px;font-variant-numeric:tabular-nums}
+.home-resume-card .btn{width:auto;margin-top:0;min-height:44px;padding:0 16px;flex-shrink:0}
+
+.home-live-card{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
-  padding:13px 8px 12px;min-height:86px;
-  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;
-  color:var(--tx);box-shadow:var(--sh);text-align:center;
-  transition:background .12s ease,border-color .12s ease,transform .1s ease
+  box-shadow:var(--sh);overflow:hidden
 }
-.home-qbtn:hover{background:var(--hover);border-color:var(--bdr-strong)}
-.home-qbtn:active{transform:scale(.98)}
-.home-qbtn-ic{
-  width:40px;height:40px;border-radius:12px;display:flex;align-items:center;justify-content:center;flex-shrink:0
+.home-live-item{padding:14px 16px;border-top:1px solid var(--divider);transition:background .15s ease}
+.home-live-item:first-child{border-top:none}
+@media (hover:hover){
+  .home-live-item:hover{background:var(--surface2)}
 }
-.home-qbtn-ic.blue{background:var(--blue-lt);color:var(--blue)}
-.home-qbtn-ic.green{background:var(--green-lt);color:var(--green)}
-.home-qbtn-ic.violet{background:var(--violet-lt);color:var(--violet)}
-.home-qbtn-lbl{
-  font-size:12.5px;font-weight:700;color:var(--tx);line-height:1.2;
-  white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%
+.home-live-top{display:flex;align-items:flex-start;justify-content:space-between;gap:10px}
+.home-live-title{font-size:14px;font-weight:800;color:var(--tx);line-height:1.3;overflow-wrap:anywhere}
+.home-live-meta{font-size:12px;color:var(--tx3);margin-top:3px;line-height:1.4;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.home-live-meta b,.home-live-meta strong{color:var(--tx2);font-weight:700}
+.home-live-pct{text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
+.home-live-pct b{display:block;font-size:15px;font-weight:800;color:var(--blue)}
+.home-live-pct span{display:block;font-size:11.5px;font-weight:600;color:var(--tx3)}
+.home-live-track{
+  height:6px;width:100%;border-radius:999px;background:var(--surface2);
+  border:1px solid var(--divider);overflow:hidden;margin:10px 0 8px
+}
+.home-live-fill{
+  position:relative;overflow:hidden;
+  height:100%;background:var(--blue);border-radius:999px;transition:width .35s var(--ease-out)
+}
+.home-live-fill::after{
+  content:'';position:absolute;inset:0;width:45%;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);
+  animation:barSweep 2s ease-in-out infinite
+}
+.home-live-foot{
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
+  margin-top:8px
+}
+.home-live-stat{font-size:12px;color:var(--tx2);font-variant-numeric:tabular-nums}
+.home-live-acts{display:flex;align-items:center;gap:8px;flex-wrap:wrap;width:100%}
+.home-live-acts .btn{width:auto;margin-top:0;min-height:44px;flex:1 1 auto;padding:0 12px;font-size:12.5px}
+@media (min-width:520px){
+  .home-live-acts{width:auto}
+  .home-live-acts .btn{flex:0 0 auto}
+}
+.home-live-empty{
+  padding:16px;font-size:12.5px;color:var(--tx3);line-height:1.5;
+  display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap
+}
+
+.admin-only{display:none!important}
+body.is-admin .admin-only{display:revert!important}
+.admin-only-flex{display:none!important}
+body.is-admin .admin-only-flex{display:flex!important}
+body.is-admin .operator-only{display:none!important}
+@media (min-width:768px){
+  .mobile-home-only{display:none!important}
 }
 
 .home-sec-head{
@@ -310,17 +427,25 @@ body.dark .home-wh-foot strong{color:var(--tx)}
 .home-sec-head.first{margin-top:0}
 .home-sec-title{font-size:13.5px;font-weight:800;color:var(--tx);letter-spacing:.01em}
 .home-sec-link{
-  background:none;border:none;padding:6px 8px;min-height:36px;border-radius:var(--r-xs);
+  background:none;border:none;padding:6px 10px;min-height:36px;border-radius:var(--r-xs);
   font-size:12.5px;font-weight:700;color:var(--blue);white-space:nowrap;
-  transition:background .12s ease
+  display:inline-flex;align-items:center;gap:5px;transition:background .12s ease
 }
 .home-sec-link:hover{background:var(--blue-lt)}
-.home-recent-row{width:100%;text-align:left;background:none;border:none;display:block;cursor:pointer;transition:background .12s ease}
-.home-recent-row:hover{background:var(--hover)}
-.home-recent-row:active{background:var(--surface2)}
+.home-recent-row{
+  width:100%;text-align:left;background:none;border:none;display:block;cursor:pointer;
+  transition:background .15s ease,transform .12s var(--ease-out)
+}
+@media (hover:hover){
+  .home-recent-row:hover{background:var(--hover)}
+}
+.home-recent-row:active{background:var(--surface2);transform:scale(.992)}
 
 .home-desktop-grid{display:block}
-.home-cta-hint{text-align:center;font-size:12px;color:var(--tx3);margin-top:8px}
+.home-desktop-col{display:flex;flex-direction:column;gap:16px}
+@media (max-width:767px){
+  .home-desktop-grid{display:flex;flex-direction:column;gap:16px}
+}
 .section-label{font-size:13px;font-weight:800;color:var(--tx2);margin:20px 2px 10px;letter-spacing:.01em}
 .section-label:first-child{margin-top:0}
 
@@ -330,10 +455,10 @@ body.dark .home-wh-foot strong{color:var(--tx)}
   width:auto;max-width:100%;padding:0 14px;min-height:44px;gap:8px;
   background:var(--card);color:var(--tx2);border:1px solid var(--bdr-strong);
   border-radius:var(--r-sm);display:inline-flex;align-items:center;
-  font-size:13px;font-weight:700;transition:background .12s ease,border-color .12s ease;
+  font-size:13px;font-weight:700;transition:background .15s ease,border-color .15s ease,transform .12s var(--ease-out);
 }
 .btn-back:hover{background:var(--hover);color:var(--tx)}
-.btn-back:active{transform:scale(.985)}
+.btn-back:active{transform:scale(.97)}
 .page-title{font-size:20px;font-weight:800;margin-bottom:14px;color:var(--tx);letter-spacing:-.01em}
 
 /* ===== BUTTONS (6 INTERACTIVE STATES) ===== */
@@ -342,14 +467,14 @@ body.dark .home-wh-foot strong{color:var(--tx)}
   width:100%;padding:0 16px;min-height:48px;height:auto;
   border-radius:var(--r-md);max-width:100%;border:1px solid transparent;
   font-size:14px;font-weight:700;line-height:1.25;
-  transition:background .12s ease,border-color .12s ease,color .12s ease,transform .1s ease;
+  transition:background .15s var(--ease-out),border-color .15s ease,color .15s ease,transform .12s var(--ease-out),box-shadow .15s ease;
   margin-top:8px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
 }
-.btn:active:not(:disabled){transform:scale(.985)}
+.btn:active:not(:disabled){transform:scale(.978)}
 .btn:disabled{opacity:.48;cursor:not-allowed;pointer-events:none}
 
 .btn-primary{background:var(--blue);color:#FFFFFF;border-color:var(--blue)}
-.btn-primary:hover:not(:disabled){background:var(--blue-hover);border-color:var(--blue-hover)}
+.btn-primary:hover:not(:disabled){background:var(--blue-hover);border-color:var(--blue-hover);box-shadow:0 4px 12px rgba(10,93,176,.22)}
 body.dark .btn-primary{color:#061220;font-weight:800}
 
 .btn-secondary{background:var(--card);color:var(--tx);border:1px solid var(--bdr-strong)}
@@ -370,10 +495,10 @@ body.dark .btn-green{color:#052016}
   border-radius:var(--r-sm);border:1px solid var(--bdr-strong);
   background:var(--card);color:var(--tx2);
   display:inline-flex;align-items:center;justify-content:center;padding:0;
-  transition:background .12s ease,border-color .12s ease,color .12s ease;
+  transition:background .15s ease,border-color .15s ease,color .15s ease,transform .12s var(--ease-out);
 }
 .btn-icon:hover:not(:disabled){background:var(--hover);color:var(--tx)}
-.btn-icon:active:not(:disabled){transform:scale(.97)}
+.btn-icon:active:not(:disabled){transform:scale(.94)}
 .btn-icon.danger{background:var(--err-lt);color:var(--err);border-color:var(--err)}
 
 .action-row{display:flex;flex-direction:column;gap:8px;margin-top:12px}
@@ -386,15 +511,19 @@ body.dark .btn-green{color:#052016}
 }
 .list-row{
   display:flex;align-items:center;gap:12px;padding:13px 16px;min-height:58px;
-  cursor:pointer;transition:background .12s ease
+  cursor:pointer;transition:background .15s ease,transform .12s var(--ease-out)
 }
-.list-row:hover{background:var(--hover)}
-.list-row:active{background:var(--surface2)}
+@media (hover:hover){
+  .list-row:hover{background:var(--hover)}
+  .list-row:hover .list-row-chev{transform:translateX(2px)}
+}
+.list-row:active{background:var(--surface2);transform:scale(.992)}
 .list-row+.list-row{border-top:1px solid var(--divider)}
 .list-row-ic{
   width:40px;height:40px;border-radius:var(--r-sm);
   background:var(--surface2);border:1px solid var(--bdr);color:var(--blue);
-  display:flex;align-items:center;justify-content:center;flex-shrink:0
+  display:flex;align-items:center;justify-content:center;flex-shrink:0;
+  transition:transform .16s var(--ease-out),background .15s ease
 }
 .list-row-ic.warn{background:var(--warn-lt);color:var(--warn);border-color:transparent}
 .list-row-ic.ok{background:var(--green-lt);color:var(--green);border-color:transparent}
@@ -405,7 +534,7 @@ body.dark .btn-green{color:#052016}
   font-size:12.5px;color:var(--tx2);font-weight:700;flex-shrink:0;
   font-variant-numeric:tabular-nums;max-width:140px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap
 }
-.list-row-chev{color:var(--tx3);flex-shrink:0;display:flex}
+.list-row-chev{color:var(--tx3);flex-shrink:0;display:flex;transition:transform .16s var(--ease-out)}
 .list-row-chip{
   font-size:12px;font-weight:700;padding:4px 10px;border-radius:var(--r-xs);
   flex-shrink:0;white-space:nowrap;border:1px solid transparent
@@ -416,10 +545,10 @@ body.dark .btn-green{color:#052016}
 /* ===== TOGGLE SWITCH ===== */
 .switch{position:relative;display:inline-flex;align-items:center;width:48px;height:44px;flex-shrink:0;justify-content:center}
 .switch input{opacity:0;width:0;height:0;position:absolute}
-.switch-slider{position:relative;width:44px;height:26px;background:var(--bdr-strong);border-radius:999px;transition:background .15s;cursor:pointer}
+.switch-slider{position:relative;width:44px;height:26px;background:var(--bdr-strong);border-radius:999px;transition:background .18s ease;cursor:pointer}
 .switch-slider::before{
   content:'';position:absolute;width:20px;height:20px;left:3px;top:3px;
-  background:#FFFFFF;border-radius:50%;transition:transform .15s;box-shadow:0 1px 2px rgba(0,0,0,.25)
+  background:#FFFFFF;border-radius:50%;transition:transform .22s var(--ease-spring);box-shadow:0 1px 2px rgba(0,0,0,.25)
 }
 .switch input:checked+.switch-slider{background:var(--blue)}
 .switch input:checked+.switch-slider::before{transform:translateX(18px)}
@@ -471,44 +600,65 @@ body.dark .btn-green{color:#052016}
 .template-col.required::after{content:' *';color:var(--err);font-weight:800}
 
 /* ===== MODAL (BOTTOM SHEET ON MOBILE <-> CENTERED DIALOG ON DESKTOP) ===== */
-.modal-overlay{display:none;position:fixed;inset:0;background:rgba(15,23,42,.58);z-index:200;animation:fadeIn .14s ease-out}
-.modal-overlay.open{display:flex;align-items:flex-end}
+.modal-overlay{
+  display:flex;align-items:flex-end;position:fixed;inset:0;
+  background:rgba(15,23,42,.56);-webkit-backdrop-filter:blur(0px);backdrop-filter:blur(0px);
+  z-index:200;opacity:0;visibility:hidden;pointer-events:none;
+  transition:opacity .22s var(--ease-out),visibility .22s,backdrop-filter .22s ease
+}
+.modal-overlay.open{
+  opacity:1;visibility:visible;pointer-events:auto;
+  -webkit-backdrop-filter:blur(5px);backdrop-filter:blur(5px)
+}
 .modal-content{
   width:100%;max-width:540px;margin:0 auto;background:var(--card);
   border-radius:var(--r-xl) var(--r-xl) 0 0;border:1px solid var(--bdr);
-  max-height:90dvh;overflow-y:auto;animation:slideUp .18s ease-out;
-  box-shadow:var(--sh-md)
+  max-height:92dvh;display:flex;flex-direction:column;overflow:hidden;
+  box-shadow:var(--sh-md);
+  transform:translateY(28px);opacity:.7;
+  transition:transform .24s var(--ease-out),opacity .2s var(--ease-out)
 }
+.modal-overlay.open .modal-content{transform:translateY(0);opacity:1}
 .modal-content::before{
   content:'';display:block;width:40px;height:4px;background:var(--bdr-strong);
-  border-radius:4px;margin:10px auto 0
+  border-radius:4px;margin:8px auto 0;flex-shrink:0
 }
+.modal-content.modal-report{
+  max-width:100%;width:100%;height:95dvh;max-height:95dvh;
+  border-radius:var(--r-lg) var(--r-lg) 0 0;border-left:none;border-right:none;border-bottom:none
+}
+.modal-content.modal-report::before{display:none}
 .modal-header{
-  padding:12px 18px 14px;border-bottom:1px solid var(--divider);
+  padding:12px 16px;border-bottom:1px solid var(--divider);
   display:flex;align-items:center;justify-content:space-between;
-  position:sticky;top:0;background:var(--card);z-index:10;gap:10px
+  flex-shrink:0;background:var(--card);z-index:10;gap:10px
 }
-.modal-header h2{font-size:16px;font-weight:800;color:var(--tx)}
+.modal-header h2{font-size:15.5px;font-weight:800;color:var(--tx);min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .modal-close{
   width:44px;height:44px;min-width:44px;min-height:44px;
   border-radius:var(--r-sm);background:var(--surface2);border:1px solid var(--bdr);
   color:var(--tx2);display:flex;align-items:center;justify-content:center;flex-shrink:0;
-  transition:background .12s ease,color .12s ease
+  transition:background .15s ease,color .15s ease,transform .12s var(--ease-out)
 }
 .modal-close:hover{background:var(--hover);color:var(--tx)}
+.modal-close:active{transform:scale(.94)}
 .modal-close.danger{background:var(--err-lt);color:var(--err);border-color:var(--err)}
-.modal-body{padding:16px 18px 22px}
+.modal-body{
+  padding:16px 18px 24px;flex:1;min-height:0;overflow-y:auto;-webkit-overflow-scrolling:touch
+}
+.modal-content.modal-report .modal-body{padding:12px 12px 24px}
 
 /* ===== TOAST ===== */
 .toast{
-  position:fixed;bottom:78px;left:16px;right:16px;
+  position:fixed;bottom:82px;left:16px;right:16px;
   padding:13px 16px;border-radius:var(--r-md);color:#FFFFFF;
   font-size:13px;font-weight:700;display:flex;align-items:center;gap:8px;
-  transform:translateY(140%);opacity:0;pointer-events:none;
-  transition:transform .2s ease,opacity .2s ease;z-index:1000;
-  max-width:460px;margin:0 auto;overflow-wrap:anywhere;box-shadow:var(--sh-md)
+  transform:translateY(28px) scale(.95);opacity:0;pointer-events:none;
+  transition:transform .24s var(--ease-spring),opacity .18s ease;z-index:1000;
+  max-width:460px;margin:0 auto;overflow-wrap:anywhere;box-shadow:var(--sh-md);
+  border:1px solid rgba(255,255,255,.18)
 }
-.toast.show{transform:translateY(0);opacity:1;pointer-events:auto}
+.toast.show{transform:translateY(0) scale(1);opacity:1;pointer-events:auto}
 .toast-success{background:#047857}
 .toast-error{background:#B91C1C}
 .toast-info{background:#0A5DB0}
@@ -518,7 +668,7 @@ body.dark .btn-green{color:#052016}
   border-radius:var(--r-lg);background:var(--surface2);
   border:2px dashed var(--bdr-strong);
   padding:28px 20px;text-align:center;cursor:pointer;
-  transition:border-color .15s ease,background .15s ease
+  transition:border-color .16s ease,background .16s ease,transform .12s var(--ease-out)
 }
 .upload-zone:hover,.upload-zone.is-dragover{background:var(--blue-lt);border-color:var(--blue)}
 .upload-zone:active{transform:scale(.99)}
@@ -543,9 +693,13 @@ body.dark .btn-green{color:#052016}
 .acc-tile{
   border-radius:var(--r-lg);overflow:hidden;cursor:pointer;max-width:100%;
   background:var(--card);box-shadow:var(--sh);position:relative;
-  border:1px solid var(--bdr);transition:border-color .12s ease,background .12s ease
+  border:1px solid var(--bdr);
+  transition:border-color .16s ease,background .16s ease,transform .14s var(--ease-out),box-shadow .16s ease
 }
-.acc-tile:hover{border-color:var(--bdr-strong);background:var(--hover)}
+@media (hover:hover){
+  .acc-tile:hover{border-color:var(--bdr-strong);background:var(--hover);transform:translateY(-1px);box-shadow:var(--sh-md)}
+}
+.acc-tile:active{transform:scale(.99)}
 .acc-tile.selected{border:2px solid var(--blue)}
 .acc-tile-top{padding:14px 16px;display:flex;align-items:center;gap:12px;min-width:0}
 .acc-tile-icon{
@@ -590,7 +744,11 @@ body.dark .smp-step.cur{color:#061220}
 }
 .smp-choice-card{
   background:var(--surface2);border:1px solid var(--bdr);border-radius:var(--r-md);
-  padding:14px 16px;display:flex;flex-direction:column;gap:8px
+  padding:14px 16px;display:flex;flex-direction:column;gap:8px;
+  transition:border-color .16s ease,transform .14s var(--ease-out),box-shadow .16s ease
+}
+@media (hover:hover){
+  .smp-choice-card:hover{border-color:var(--bdr-strong);transform:translateY(-1px);box-shadow:var(--sh)}
 }
 .smp-choice-head{display:flex;align-items:center;gap:10px}
 .smp-choice-ic{
@@ -619,7 +777,8 @@ body.dark .smp-step.cur{color:#061220}
   display:flex;align-items:center;justify-content:center;margin:0 auto 5px
 }
 .smp-stat-label{font-size:11.5px;color:var(--tx3);margin-bottom:2px;font-weight:700}
-.smp-stat-value{font-size:20px;font-weight:800;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.02em}
+.smp-stat-value{font-size:20px;font-weight:800;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.02em;display:inline-block}
+.smp-stat-value.is-popped{animation:valPop .26s var(--ease-spring)}
 .smp-stat.ira-good .smp-stat-value{color:var(--green)}
 .smp-stat.ira-warn .smp-stat-value{color:var(--warn)}
 .smp-stat.ira-bad .smp-stat-value{color:var(--err)}
@@ -633,15 +792,26 @@ body.dark .smp-step.cur{color:#061220}
   border:1px solid var(--divider);overflow:hidden
 }
 .smp-prog-fill{
+  position:relative;overflow:hidden;
   height:100%;width:0%;border-radius:999px;background:var(--blue);
-  transition:width .2s cubic-bezier(.16,1,.3,1)
+  transition:width .32s var(--ease-out),background .25s ease
+}
+.smp-prog-fill:not(.done)::after{
+  content:'';position:absolute;inset:0;width:45%;
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);
+  animation:barSweep 2s ease-in-out infinite
 }
 .smp-prog-fill.done{background:var(--green)}
 
 .smp-group-card{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
-  box-shadow:var(--sh);margin-bottom:10px;overflow:hidden;transition:border-color .12s ease
+  box-shadow:var(--sh);margin-bottom:10px;overflow:hidden;
+  transition:border-color .18s ease,box-shadow .18s ease,transform .14s var(--ease-out)
 }
+@media (hover:hover){
+  .smp-group-card:hover{border-color:var(--bdr-strong)}
+}
+.smp-group-card.just-counted{animation:cardFlash .45s var(--ease-out)}
 .smp-group-card.st-warn{border-color:rgba(217,119,6,.45)}
 .smp-group-head{
   padding:13px 16px;display:flex;align-items:flex-start;justify-content:space-between;gap:10px;
@@ -663,7 +833,10 @@ body.dark .smp-step.cur{color:#061220}
   align-items:center;gap:4px;font-variant-numeric:tabular-nums
 }
 .smp-meta-line{font-size:12px;font-weight:500;color:var(--tx3);margin-top:3px;overflow-wrap:anywhere}
-.smp-group-sub{border-top:1px solid var(--divider);background:var(--surface2);padding:10px 14px 14px}
+.smp-group-sub{
+  border-top:1px solid var(--divider);background:var(--surface2);padding:10px 14px 14px;
+  animation:subReveal .2s var(--ease-out) both
+}
 .smp-detail-row{padding:12px 0}
 .smp-detail-row+.smp-detail-row{border-top:1px solid var(--bdr)}
 .smp-detail-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:10px 0}
@@ -768,10 +941,11 @@ body.dark .smp-step.cur{color:#061220}
   min-height:48px;border-radius:var(--r-sm);border:1px solid var(--bdr-strong);
   background:var(--card);color:var(--tx);font-size:17px;font-weight:800;
   font-variant-numeric:tabular-nums;display:flex;align-items:center;justify-content:center;
-  transition:background .1s ease,transform .08s ease
+  box-shadow:0 1px 0 rgba(15,23,42,.06);
+  transition:background .12s ease,transform .08s var(--ease-out),box-shadow .08s ease
 }
 .calc-key:hover{background:var(--hover)}
-.calc-key:active{transform:scale(.96)}
+.calc-key:active{transform:scale(.94);box-shadow:none}
 .calc-key.op{background:var(--blue-lt);color:var(--blue-dk);border-color:transparent;font-size:18px}
 .calc-key.op:hover{border-color:var(--blue)}
 .calc-key.fn{background:var(--surface2);color:var(--tx2);font-size:15px}
@@ -786,30 +960,34 @@ body.dark .calc-key.eq{color:#061220}
   padding:12px 14px;margin-bottom:12px;border-radius:var(--r-md);
   border:1.5px solid var(--bdr-strong);background:var(--card);color:var(--tx);
   font-size:13.5px;font-weight:800;min-height:52px;text-align:left;
-  transition:background .12s ease,border-color .12s ease
+  transition:background .15s ease,border-color .15s ease,transform .12s var(--ease-out)
 }
 .wk-toggle:hover{background:var(--hover)}
+.wk-toggle:active{transform:scale(.99)}
 .wk-toggle small{display:block;font-size:12px;font-weight:500;color:var(--tx3);margin-top:2px;line-height:1.35}
 .wk-toggle.on{border-color:var(--blue);background:var(--blue-lt);color:var(--blue-dk)}
 .wk-toggle.on small{color:var(--tx2)}
-.wk-sw{width:44px;height:24px;border-radius:999px;background:var(--bdr-strong);position:relative;flex-shrink:0}
-.wk-sw i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#FFFFFF;transition:transform .15s}
+.wk-sw{width:44px;height:24px;border-radius:999px;background:var(--bdr-strong);position:relative;flex-shrink:0;transition:background .18s ease}
+.wk-sw i{position:absolute;top:3px;left:3px;width:18px;height:18px;border-radius:50%;background:#FFFFFF;transition:transform .22s var(--ease-spring)}
 .wk-toggle.on .wk-sw{background:var(--blue)}
 .wk-toggle.on .wk-sw i{transform:translateX(20px)}
 
-.wk-card{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:16px;margin-bottom:12px;box-shadow:var(--sh)}
+.wk-card{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:16px;margin-bottom:12px;box-shadow:var(--sh);animation:pageEnter .2s var(--ease-out) both}
 .wk-h{font-size:12.5px;font-weight:800;color:var(--tx2);margin:0 0 8px;text-transform:uppercase;letter-spacing:.04em}
 .wk-lbl{display:block;font-size:12.5px;font-weight:700;color:var(--tx2);margin:12px 0 6px}
 .wk-in{
   width:100%;min-height:46px;padding:10px 12px;border:1.5px solid var(--bdr-strong);
-  border-radius:var(--r-sm);font-size:16px;background:var(--surface2);color:var(--tx)
+  border-radius:var(--r-sm);font-size:16px;background:var(--surface2);color:var(--tx);
+  transition:border-color .15s ease,background .15s ease,box-shadow .15s ease
 }
 .wk-in:focus{outline:none;border-color:var(--blue);background:var(--card);box-shadow:0 0 0 3px var(--blue-lt)}
 .wk-sug{
   display:block;width:100%;text-align:left;padding:11px 12px;min-height:48px;margin-top:8px;
-  border:1px solid var(--bdr);border-radius:var(--r-sm);background:var(--surface2);color:var(--tx)
+  border:1px solid var(--bdr);border-radius:var(--r-sm);background:var(--surface2);color:var(--tx);
+  transition:background .14s ease,border-color .14s ease,transform .12s var(--ease-out)
 }
 .wk-sug:hover{background:var(--hover);border-color:var(--bdr-strong)}
+.wk-sug:active{transform:scale(.99)}
 .wk-sug b{font-size:14px;overflow-wrap:anywhere}
 .wk-sug span{display:block;font-size:12px;color:var(--tx2);overflow-wrap:anywhere;margin-top:2px}
 .wk-sel{display:flex;gap:10px;align-items:flex-start;justify-content:space-between}
@@ -892,16 +1070,19 @@ body.dark .calc-key.eq{color:#061220}
   background:linear-gradient(155deg,#062F5C 0%,#0A5DB0 100%);
   border:1px solid rgba(255,255,255,.16);
   border-radius:var(--r-lg);
-  padding:20px 22px;
+  padding:15px 15px;
   color:#FFFFFF;
-  margin-bottom:14px
+  margin-bottom:12px
+}
+@media (min-width:768px){
+  .sto-rpt-hero{padding:20px 22px;margin-bottom:14px}
 }
 body.dark .sto-rpt-hero{
   background:linear-gradient(155deg,#10233D 0%,#162A47 100%);
   border-color:#2A3F5F;color:var(--tx)
 }
 .sto-rpt-head-top{
-  display:flex;align-items:flex-start;justify-content:space-between;gap:16px;flex-wrap:wrap
+  display:flex;align-items:flex-start;justify-content:space-between;gap:12px 16px;flex-wrap:wrap
 }
 .sto-rpt-kicker{
   font-size:11.5px;font-weight:800;letter-spacing:.05em;text-transform:uppercase;
@@ -911,19 +1092,24 @@ body.dark .sto-rpt-hero{
 .sto-rpt-kicker.warn{color:#FDE68A}
 body.dark .sto-rpt-kicker{color:var(--green)}
 body.dark .sto-rpt-kicker.warn{color:var(--warn)}
-.sto-rpt-title{font-size:21px;font-weight:800;color:#FFFFFF;letter-spacing:-.015em;line-height:1.25}
+.sto-rpt-title{font-size:18px;font-weight:800;color:#FFFFFF;letter-spacing:-.015em;line-height:1.25;overflow-wrap:anywhere}
+@media (min-width:768px){.sto-rpt-title{font-size:21px}}
 body.dark .sto-rpt-title{color:var(--tx)}
 .sto-rpt-meta{
-  display:flex;flex-wrap:wrap;align-items:center;gap:5px 10px;
-  font-size:12.5px;color:rgba(255,255,255,.84);margin-top:8px;line-height:1.5
+  display:flex;flex-wrap:wrap;align-items:center;gap:4px 8px;
+  font-size:12px;color:rgba(255,255,255,.84);margin-top:6px;line-height:1.45
 }
 .sto-rpt-meta b{color:#FFFFFF}
 .sto-rpt-meta-sep{color:rgba(255,255,255,.45)}
 body.dark .sto-rpt-meta{color:var(--tx2)}
 body.dark .sto-rpt-meta b{color:var(--tx)}
 body.dark .sto-rpt-meta-sep{color:var(--tx3)}
-.sto-rpt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.sto-rpt-actions .btn{width:auto;margin-top:0;min-height:38px;padding:0 13px;font-size:12.5px}
+.sto-rpt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
+.sto-rpt-actions .btn{flex:1 1 130px;width:auto;margin-top:0;min-height:40px;padding:0 12px;font-size:12.5px}
+@media (min-width:768px){
+  .sto-rpt-actions{width:auto}
+  .sto-rpt-actions .btn{flex:0 0 auto;min-height:38px;padding:0 13px}
+}
 .sto-rpt-hero .btn-primary{background:#FFFFFF;color:#062F5C;border-color:#FFFFFF;font-weight:800}
 .sto-rpt-hero .btn-primary:hover:not(:disabled){background:#EEF5FF;border-color:#EEF5FF}
 .sto-rpt-hero .btn-secondary,.sto-rpt-hero .btn-ghost{
@@ -940,21 +1126,22 @@ body.dark .sto-rpt-hero .btn-secondary:hover:not(:disabled),body.dark .sto-rpt-h
   background:var(--hover)
 }
 .sto-rpt-hero-kpis{
-  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px 20px;
-  margin-top:16px;padding-top:16px;border-top:1px solid rgba(255,255,255,.16)
+  display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 14px;
+  margin-top:14px;padding-top:12px;border-top:1px solid rgba(255,255,255,.16)
 }
 body.dark .sto-rpt-hero-kpis{border-top-color:var(--bdr)}
 @media (min-width:768px){
-  .sto-rpt-hero-kpis{grid-template-columns:repeat(4,minmax(0,1fr))}
+  .sto-rpt-hero-kpis{grid-template-columns:repeat(4,minmax(0,1fr));gap:14px 20px;margin-top:16px;padding-top:16px}
 }
+.sto-rpt-kpi{min-width:0}
 .sto-rpt-kpi-lbl{font-size:11.5px;font-weight:700;color:rgba(255,255,255,.78)}
 body.dark .sto-rpt-kpi-lbl{color:var(--tx3)}
 .sto-rpt-kpi-val{
-  font-size:23px;font-weight:800;color:#FFFFFF;margin-top:3px;
-  font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.15
+  font-size:clamp(16px,4.4vw,22px);font-weight:800;color:#FFFFFF;margin-top:3px;
+  font-variant-numeric:tabular-nums;letter-spacing:-.02em;line-height:1.15;overflow-wrap:anywhere
 }
 body.dark .sto-rpt-kpi-val{color:var(--tx)}
-.sto-rpt-kpi-sub{font-size:12px;color:rgba(255,255,255,.82);margin-top:3px;font-variant-numeric:tabular-nums}
+.sto-rpt-kpi-sub{font-size:11.5px;color:rgba(255,255,255,.82);margin-top:3px;font-variant-numeric:tabular-nums;line-height:1.35}
 body.dark .sto-rpt-kpi-sub{color:var(--tx2)}
 .sto-rpt-kpi.ira-good .sto-rpt-kpi-val{color:#86EFAC}
 .sto-rpt-kpi.ira-warn .sto-rpt-kpi-val{color:#FDE68A}
@@ -964,23 +1151,23 @@ body.dark .sto-rpt-kpi.ira-warn .sto-rpt-kpi-val{color:var(--warn)}
 body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
 
 .sto-rpt-panels{
-  display:grid;grid-template-columns:1fr;gap:14px;margin-bottom:14px
+  display:grid;grid-template-columns:1fr;gap:12px;margin-bottom:12px
 }
 .sto-rpt-panel{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
-  overflow:hidden;display:flex;flex-direction:column
+  overflow:hidden;display:flex;flex-direction:column;min-width:0
 }
 .sto-rpt-panel-head{
-  padding:12px 16px;border-bottom:1px solid var(--divider);
-  display:flex;align-items:center;justify-content:space-between;gap:8px
+  padding:11px 14px;border-bottom:1px solid var(--divider);
+  display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap
 }
-.sto-rpt-panel-head h3{font-size:13.5px;font-weight:800;color:var(--tx)}
-.sto-rpt-panel-sub{font-size:12px;color:var(--tx3);font-variant-numeric:tabular-nums}
-.sto-rpt-panel-list{max-height:248px;overflow-y:auto}
+.sto-rpt-panel-head h3{font-size:13px;font-weight:800;color:var(--tx)}
+.sto-rpt-panel-sub{font-size:11.5px;color:var(--tx3);font-variant-numeric:tabular-nums}
+.sto-rpt-panel-list{max-height:220px;overflow-y:auto}
 .sto-rpt-panel-row{
   width:100%;text-align:left;background:none;border:none;border-top:1px solid var(--divider);
-  padding:10px 16px;min-height:48px;display:flex;align-items:center;justify-content:space-between;
-  gap:12px;color:var(--tx);transition:background .12s ease
+  padding:10px 14px;min-height:48px;display:flex;align-items:center;justify-content:space-between;
+  gap:10px;color:var(--tx);transition:background .12s ease
 }
 .sto-rpt-panel-row:first-child{border-top:none}
 .sto-rpt-panel-row:hover{background:var(--hover)}
@@ -988,29 +1175,38 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
 .sto-rpt-panel-row.active .sto-rpt-panel-name{color:var(--blue-dk)}
 .sto-rpt-panel-main{min-width:0;flex:1}
 .sto-rpt-panel-name{font-size:13px;font-weight:700;color:var(--tx);overflow-wrap:anywhere}
-.sto-rpt-panel-detail{font-size:12px;color:var(--tx3);margin-top:2px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
-.sto-rpt-panel-num{text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
-.sto-rpt-panel-num b{display:block;font-size:13px;color:var(--tx)}
-.sto-rpt-panel-num span{display:block;font-size:11.5px;color:var(--tx3);margin-top:1px}
+.sto-rpt-panel-detail{font-size:11.5px;color:var(--tx3);margin-top:2px;overflow-wrap:anywhere;font-variant-numeric:tabular-nums}
+.sto-rpt-panel-num{text-align:right;flex-shrink:0;max-width:44%;font-variant-numeric:tabular-nums}
+.sto-rpt-panel-num b{display:block;font-size:12.5px;color:var(--tx);overflow-wrap:anywhere}
+.sto-rpt-panel-num span{display:block;font-size:11px;color:var(--tx3);margin-top:1px;overflow-wrap:anywhere}
 
 .sto-rpt-toolbar{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
-  padding:12px 16px;margin-bottom:12px;
-  display:flex;flex-direction:column;gap:10px
+  padding:10px 12px;margin-bottom:12px;
+  display:flex;flex-direction:column;gap:8px
 }
 .sto-rpt-tabs{
-  display:flex;flex-wrap:wrap;gap:4px;padding:4px;
-  background:var(--surface2);border:1px solid var(--divider);border-radius:var(--r-sm)
+  display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;
+  gap:4px;padding:4px;background:var(--surface2);border:1px solid var(--divider);border-radius:var(--r-sm)
 }
+.sto-rpt-tabs::-webkit-scrollbar{display:none}
 .sto-rpt-tab{
-  background:none;border:none;border-radius:var(--r-xs);
-  padding:7px 12px;min-height:36px;font-size:12.5px;font-weight:700;
+  background:none;border:none;border-radius:var(--r-xs);flex-shrink:0;
+  padding:7px 11px;min-height:36px;font-size:12px;font-weight:700;
   color:var(--tx2);white-space:nowrap;transition:background .12s ease,color .12s ease
 }
 .sto-rpt-tab:hover{background:var(--hover);color:var(--tx)}
 .sto-rpt-tab.active{background:var(--card);color:var(--blue);box-shadow:0 1px 2px rgba(15,23,42,.06)}
-.sto-rpt-filters{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
-.sto-rpt-filters .field-input{min-height:40px;padding:7px 12px;font-size:13.5px}
+.sto-rpt-filters{display:flex;flex-direction:column;gap:8px;align-items:stretch;width:100%}
+.sto-rpt-filters .field-input{min-height:42px;padding:7px 12px;font-size:13.5px;width:100%;min-width:0}
+@media (min-width:768px){
+  .sto-rpt-toolbar{padding:12px 16px;gap:10px}
+  .sto-rpt-tabs{flex-wrap:wrap;overflow-x:visible}
+  .sto-rpt-tab{font-size:12.5px;padding:7px 12px}
+  .sto-rpt-filters{flex-direction:row;align-items:center;width:auto}
+  .sto-rpt-filters select.field-input{width:auto;min-width:170px;max-width:240px}
+  .sto-rpt-filters input.field-input{width:240px;max-width:100%}
+}
 .sto-rpt-active-bar{
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
   padding:8px 12px;border-radius:var(--r-sm);background:var(--blue-lt);
@@ -1231,10 +1427,10 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
 .mcard-row{padding:13px 14px;border-top:1px solid var(--divider)}
 .mcard-row:first-child{border-top:none}
 .mcard-3col{
-  display:grid;grid-template-columns:36px minmax(0,1fr) auto;gap:10px;align-items:start
+  display:grid;grid-template-columns:34px minmax(0,1fr) minmax(0,auto);gap:10px;align-items:start
 }
 .mcard-ic{
-  width:36px;height:36px;border-radius:var(--r-sm);display:flex;align-items:center;
+  width:34px;height:34px;border-radius:var(--r-sm);display:flex;align-items:center;
   justify-content:center;flex-shrink:0;margin-top:1px
 }
 .mcard-ic.ok{background:var(--green-lt);color:var(--green)}
@@ -1250,11 +1446,11 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
   overflow-wrap:anywhere;font-variant-numeric:tabular-nums
 }
 .mcard-sub strong{color:var(--tx2);font-weight:700}
-.mcard-right{text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
-.mcard-val{font-size:14.5px;font-weight:800;line-height:1.2;white-space:nowrap}
-.mcard-st{font-size:11.5px;font-weight:700;margin-top:2px;white-space:nowrap}
+.mcard-right{text-align:right;flex-shrink:0;max-width:128px;font-variant-numeric:tabular-nums}
+.mcard-val{font-size:14px;font-weight:800;line-height:1.2;overflow-wrap:anywhere}
+.mcard-st{font-size:11.5px;font-weight:700;margin-top:2px;overflow-wrap:anywhere}
 .mcard-acts{
-  display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-left:46px
+  display:flex;flex-wrap:wrap;gap:6px;margin-top:10px;padding-left:44px
 }
 .mcard-acts .btn,.mcard-acts .dash-row-btn{width:auto;margin-top:0}
 
@@ -1282,9 +1478,18 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
 .skeleton-stack{display:flex;flex-direction:column;gap:10px}
 .skeleton-card{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
-  padding:14px 16px;animation:skelPulse 1.4s ease-in-out infinite
+  padding:14px 16px
 }
-.skeleton-line{height:12px;border-radius:6px;background:var(--divider);margin-bottom:8px}
+.skeleton-line{
+  height:12px;border-radius:6px;margin-bottom:8px;
+  background:linear-gradient(90deg,var(--divider) 25%,var(--surface2) 50%,var(--divider) 75%);
+  background-size:200% 100%;
+  animation:skelShimmer 1.35s linear infinite
+}
+body.dark .skeleton-line{
+  background:linear-gradient(90deg,var(--surface2) 25%,#26344A 50%,var(--surface2) 75%);
+  background-size:200% 100%
+}
 .skeleton-line.w-60{width:60%}.skeleton-line.w-40{width:40%}.skeleton-line.w-80{width:80%;margin-bottom:0}
 
 /* ===== TABLET / DESKTOP ADAPTIVE SHELL (>= 768px) ===== */
@@ -1295,7 +1500,8 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
     height:100vh;width:82px;flex-shrink:0;
     display:flex;flex-direction:column;justify-content:flex-start;gap:4px;
     padding:16px 8px;border-top:none;border-right:1px solid var(--bdr);
-    box-shadow:none;background:var(--card)
+    box-shadow:none;background:var(--card);
+    -webkit-backdrop-filter:none;backdrop-filter:none
   }
   .rail-head{
     display:flex;align-items:center;justify-content:center;gap:10px;
@@ -1303,11 +1509,20 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
   }
   .rail-logo{
     width:36px;height:36px;border-radius:var(--r-sm);background:var(--blue);color:#FFFFFF;
-    display:flex;align-items:center;justify-content:center;flex-shrink:0
+    display:flex;align-items:center;justify-content:center;flex-shrink:0;
+    box-shadow:0 3px 10px rgba(10,93,176,.22)
   }
   body.dark .rail-logo{color:#061220}
   .rail-title{display:none}
   .bnav-item{flex:0 0 auto;min-height:54px;padding:8px 4px}
+  .bnav-item::after{display:none}
+  .bnav-item::before{
+    content:'';position:absolute;left:0;top:22%;bottom:22%;width:3px;border-radius:0 3px 3px 0;
+    background:var(--blue);transform:scaleY(0);opacity:0;
+    transition:transform .2s var(--ease-spring),opacity .15s ease
+  }
+  .bnav-item.active::before{transform:scaleY(1);opacity:1}
+  .bnav-item.active .ic{transform:none}
   .bnav-item.bnav-rail-only{display:flex}
   .rail-foot{
     display:flex;margin-top:auto;padding-top:12px;border-top:1px solid var(--divider);
@@ -1316,9 +1531,11 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
   .rail-theme-btn{
     width:100%;min-height:44px;border-radius:var(--r-sm);border:1px solid var(--bdr);
     background:var(--surface2);color:var(--tx2);font-size:12px;font-weight:700;
-    display:flex;align-items:center;justify-content:center;gap:8px;padding:8px
+    display:flex;align-items:center;justify-content:center;gap:8px;padding:8px;
+    transition:background .15s ease,color .15s ease,transform .12s var(--ease-out)
   }
   .rail-theme-btn:hover{background:var(--hover);color:var(--tx)}
+  .rail-theme-btn:active{transform:scale(.96)}
   .rail-theme-label{display:none}
 
   main{padding:24px 28px 48px}
@@ -1328,17 +1545,23 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
   .action-row{flex-direction:row;flex-wrap:wrap}
   .action-row .btn{flex:1;min-width:160px}
 
-  .sto-rpt-panels{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .sto-rpt-panels{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
   .sto-rpt-toolbar{flex-direction:row;align-items:center;justify-content:space-between}
 
   .desktop-table-wrap{display:block}
   .mobile-cards-wrap{display:none}
 
-  .modal-overlay.open{align-items:center;padding:24px}
-  .modal-content{border-radius:var(--r-lg);max-height:86vh;animation:fadeIn .14s ease-out}
+  .modal-overlay{align-items:center;padding:24px}
+  .modal-content{
+    border-radius:var(--r-lg);max-height:88vh;
+    transform:scale(.96) translateY(8px);opacity:0
+  }
+  .modal-overlay.open .modal-content{transform:scale(1) translateY(0);opacity:1}
   .modal-content::before{display:none}
   .modal-content.modal-wide{max-width:780px}
-  .modal-content.modal-report{max-width:min(1440px,96vw);width:100%;max-height:92vh}
+  .modal-content.modal-report{max-width:min(1360px,95vw);width:100%;height:90vh;max-height:90vh;border:1px solid var(--bdr);border-radius:var(--r-lg)}
+  .modal-content.modal-report .modal-header{padding:14px 20px}
+  .modal-content.modal-report .modal-body{padding:20px 24px 28px}
   .toast{bottom:24px;left:auto;right:24px;margin:0}
 }
 
@@ -1361,6 +1584,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
 
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
+  .home-live-fill::after,.smp-prog-fill::after{display:none!important}
 }
 </style>
 </head>
@@ -1409,11 +1633,11 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <div class="rail-logo" aria-hidden="true">
         <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
       </div>
-      <div class="rail-title">RDI-STO<small>v4.51 · STO Gudang</small></div>
+      <div class="rail-title">RDI-STO<small>PT RAYARD DELI INDONESIA</small></div>
     </div>
     <button type="button" class="bnav-item active" data-page="page-home" onclick="showPage('page-home')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v10h12V10"/></svg>
-      <span>Home</span>
+      <span>Beranda</span>
     </button>
     <button type="button" class="bnav-item bnav-rail-only" data-page="page-dashboard" onclick="showPage('page-dashboard')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M21 19H3"/></svg>
@@ -1425,15 +1649,15 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
     </button>
     <button type="button" class="bnav-item" data-page="page-sampling" onclick="showPage('page-sampling')">
       <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9z"/><path d="M8.5 11h7M8.5 14.5h7M8.5 18h4"/></svg>
-      <span>Mulai STO</span>
+      <span>Hitung</span>
     </button>
     <button type="button" class="bnav-item" data-page="page-history" onclick="showPage('page-history')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l4 2"/></svg>
       <span>Riwayat</span>
     </button>
     <button type="button" class="bnav-item bnav-rail-only" data-page="page-settings" onclick="showPage('page-settings')">
-      <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg>
-      <span>Setting</span>
+      <svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
+      <span>Pengaturan</span>
     </button>
     <div class="rail-foot">
       <button type="button" class="rail-theme-btn" id="rail-theme-btn" onclick="setDarkMode(!document.body.classList.contains('dark'))" aria-pressed="false">
@@ -1451,114 +1675,135 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
         <div class="home-user">
           <div class="home-avatar" id="home-avatar" aria-hidden="true">RD</div>
           <div style="min-width:0;flex:1">
-            <div class="home-greet-sub" id="home-greet-time">Selamat datang</div>
+            <div class="home-company-kicker" id="home-company-name">PT RAYARD DELI INDONESIA</div>
             <div class="home-greet-name" id="home-greet">RDI-STO</div>
+            <div class="home-greet-sub" id="home-greet-time">Selamat datang</div>
           </div>
         </div>
         <div class="home-top-actions">
-          <button type="button" class="hdr-icon-btn" id="hdr-theme-btn" onclick="setDarkMode(!document.body.classList.contains('dark'))" title="Mode Malam / Terang" aria-label="Mode Malam / Terang" aria-pressed="false">
+          <button type="button" class="hdr-icon-btn" id="home-refresh-btn" onclick="homeRefreshAll(this)" title="Perbarui Status Live" aria-label="Perbarui Status Live">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>
+          </button>
+          <button type="button" class="hdr-icon-btn hdr-mobile-only" id="hdr-theme-btn" onclick="setDarkMode(!document.body.classList.contains('dark'))" title="Mode Malam / Terang" aria-label="Mode Malam / Terang" aria-pressed="false">
             <svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg>
           </button>
-          <button type="button" class="hdr-bell" onclick="toggleSettingsMenu()" title="Menu Cepat" aria-label="Menu Cepat">
-            <svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M18.4 5.6l-1.8 1.8M7.4 16.6l-1.8 1.8"/></svg>
+          <button type="button" class="hdr-bell hdr-mobile-only" onclick="showPage('page-settings')" title="Pengaturan &amp; Akun" aria-label="Pengaturan &amp; Akun">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           </button>
         </div>
       </header>
 
       <div class="home-desktop-grid">
-        <div>
+        <div class="home-desktop-col">
           <!-- BLUE WAREHOUSE FOCAL HERO CARD -->
-          <div class="home-wh-card">
+          <div class="home-wh-card" style="margin-bottom:0">
             <div class="home-wh-top">
               <div style="min-width:0;flex:1">
                 <div class="home-wh-label">Gudang Aktif</div>
                 <div class="home-wh-name" id="home-acc-name">Belum dipilih</div>
               </div>
-            </div>
-            <div class="home-wh-focal">
-              <div class="home-wh-metric" id="home-hero-metric">Siap Mulai STO</div>
-              <div class="home-wh-sub" id="home-hero-sub">Pilih gudang lalu mulai hitung stok</div>
-            </div>
-            <div class="home-wh-actions">
               <button type="button" class="home-wh-switch" id="home-acc-badge" onclick="showPage('page-accounts')">
                 <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
                 <span>Pilih Gudang</span>
               </button>
-              <button type="button" class="home-wh-switch" id="home-pull-btn" onclick="pullAccountsFromCloud(this)" title="Tarik daftar gudang terbaru dari Google Sheets">
-                <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M12 5v12"/><path d="M7 12.5 12 17.5l5-5"/><path d="M5 4h14"/></svg>
-                <span>Pull Spreadsheet</span>
-              </button>
+            </div>
+            <div class="home-wh-focal">
+              <div style="min-width:0;flex:1">
+                <div class="home-wh-metric" id="home-hero-metric">Siap Hitung Stok</div>
+                <div class="home-wh-sub" id="home-hero-sub">Gunakan menu Hitung di navigasi untuk memulai STO</div>
+              </div>
+              <div class="home-hero-ring is-hidden" id="home-hero-ring" aria-hidden="true">
+                <svg viewBox="0 0 60 60">
+                  <circle class="home-hero-ring-bg" cx="30" cy="30" r="24"/>
+                  <circle class="home-hero-ring-fg" id="home-hero-ring-fg" cx="30" cy="30" r="24" stroke-dasharray="150.8" stroke-dashoffset="150.8"/>
+                </svg>
+                <div class="home-hero-ring-val" id="home-hero-ring-val"><span>0%</span><small>IRA</small></div>
+              </div>
             </div>
             <div class="home-wh-foot">
-              <span id="home-wh-meta-left">Sheet: <strong>-</strong></span>
-              <span id="home-sync-status">Cloud: Belum diatur</span>
+              <span id="home-wh-meta-left"><strong>0</strong> gudang terdaftar</span>
+              <span id="home-sync-status">Sinkron: Siap</span>
             </div>
           </div>
 
-          <button type="button" class="btn btn-primary" id="home-primary-cta" onclick="showPage('page-sampling')">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></svg><span id="home-primary-cta-tx">Mulai Hitung Stok (STO)</span>
-          </button>
+          <!-- LANJUTKAN HITUNGAN LOKAL (Hanya tampil jika HP ini sedang punya sesi berjalan) -->
+          <div id="home-resume-slot"></div>
 
-          <!-- 3-SQUARE QUICK ACTIONS -->
-          <div class="home-quick-grid" aria-label="Aksi cepat STO">
-            <button type="button" class="home-qbtn" onclick="homeQuickStart('solo')">
-              <span class="home-qbtn-ic blue" aria-hidden="true">
-                <svg class="ic ic-lg" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9z"/><path d="M8.5 11.5h7M8.5 15.5h5"/></svg>
-              </span>
-              <span class="home-qbtn-lbl">Hitung Sendiri</span>
-            </button>
-            <button type="button" class="home-qbtn" onclick="homeQuickStart('shared')">
-              <span class="home-qbtn-ic green" aria-hidden="true">
-                <svg class="ic ic-lg" viewBox="0 0 24 24"><circle cx="9" cy="8.5" r="3"/><path d="M3 19c0-3 2.7-4.8 6-4.8s6 1.8 6 4.8"/><path d="M16.5 6a2.6 2.6 0 0 1 0 5"/><path d="M21 19c0-2.3-1.4-3.8-3.3-4.4"/></svg>
-              </span>
-              <span class="home-qbtn-lbl">Sesi Bersama</span>
-            </button>
-            <button type="button" class="home-qbtn" onclick="showPage('page-dashboard')">
-              <span class="home-qbtn-ic violet" aria-hidden="true">
-                <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/></svg>
-              </span>
-              <span class="home-qbtn-lbl">Dashboard</span>
-            </button>
+          <!-- PEMANTAUAN STO SEDANG BERJALAN (LIVE) -->
+          <div id="home-live-section">
+            <div class="home-sec-head first">
+              <span class="home-sec-title" id="home-live-title">STO Sedang Berjalan</span>
+              <button type="button" class="home-sec-link" onclick="homeRefreshAll(this)">Perbarui</button>
+            </div>
+            <div id="home-live-list"></div>
           </div>
-          <div class="home-cta-hint" id="home-cta-hint">1 HP hitung sendiri · 2+ HP gunakan Sesi Bersama</div>
         </div>
 
-        <div>
+        <div class="home-desktop-col">
           <!-- AKTIVITAS TERAKHIR + LIHAT SEMUA -->
-          <div class="home-sec-head first">
-            <span class="home-sec-title">Aktivitas Terakhir</span>
-            <button type="button" class="home-sec-link" onclick="showPage('page-history')">Lihat Semua</button>
+          <div>
+            <div class="home-sec-head first">
+              <span class="home-sec-title">Riwayat Sesi Terakhir</span>
+              <button type="button" class="home-sec-link" onclick="showPage('page-history')">Lihat Semua</button>
+            </div>
+            <div id="home-recent-list"></div>
           </div>
-          <div id="home-recent-list"></div>
 
-          <!-- KELOLA & PENGATURAN -->
-          <div class="home-sec-head">
-            <span class="home-sec-title">Kelola &amp; Pengaturan</span>
+          <!-- MENU ADMIN -->
+          <div class="admin-only">
+            <div class="home-sec-head first">
+              <span class="home-sec-title">Kelola Data (Admin)</span>
+            </div>
+            <div class="list-card">
+              <div class="list-row mobile-home-only" onclick="showPage('page-dashboard')">
+                <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/></svg></div>
+                <div class="list-row-tx">
+                  <div class="t">Dasbor Analitik Stok</div>
+                  <div class="s">Tren akurasi IRA, umur stok, &amp; ringkasan selisih</div>
+                </div>
+                <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
+              </div>
+              <div class="list-row" onclick="showPage('page-upload')">
+                <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+                <div class="list-row-tx">
+                  <div class="t">Upload Data Barang</div>
+                  <div class="s">Tambah atau perbarui master stok dari file Excel</div>
+                </div>
+                <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
+              </div>
+              <div class="list-row mobile-home-only" onclick="showPage('page-accounts')">
+                <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M4 21h16"/><path d="M9 21v-7h6v7"/></svg></div>
+                <div class="list-row-tx">
+                  <div class="t">Kelola Gudang</div>
+                  <div class="s">Tambah atau ambil daftar gudang dari spreadsheet</div>
+                </div>
+                <span class="list-row-chip off tnum" id="home-accounts-chip">0 gudang</span>
+              </div>
+              <div class="list-row mobile-home-only" onclick="showPage('page-settings')">
+                <div class="list-row-ic warn" id="home-cloud-banner-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
+                <div class="list-row-tx">
+                  <div class="t" id="home-cloud-banner-title">Pengaturan &amp; Sinkronisasi</div>
+                  <div class="s" id="home-cloud-banner-sub">Atur batas selisih, akun operator, &amp; koneksi</div>
+                </div>
+                <span class="list-row-chip off" id="home-cloud-chip">Belum diatur</span>
+              </div>
+            </div>
           </div>
-          <div class="list-card">
-            <div class="list-row" onclick="showPage('page-accounts')">
-              <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M4 21h16"/><path d="M9 21v-7h6v7"/></svg></div>
-              <div class="list-row-tx">
-                <div class="t">Kelola Gudang</div>
-                <div class="s">Pilih gudang aktif atau tarik dari spreadsheet</div>
-              </div>
-              <span class="list-row-chip off tnum" id="home-accounts-chip">0 gudang</span>
+
+          <!-- MENU OPERATOR (Mobile saja — di desktop sudah ada di bilah kiri & Hero) -->
+          <div class="operator-only mobile-home-only">
+            <div class="home-sec-head first">
+              <span class="home-sec-title">Akun &amp; Aplikasi</span>
             </div>
-            <div class="list-row" onclick="showPage('page-upload')">
-              <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
-              <div class="list-row-tx">
-                <div class="t">Upload Master Data</div>
-                <div class="s">Impor data stok dari file Excel</div>
+            <div class="list-card">
+              <div class="list-row" onclick="showPage('page-settings')">
+                <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
+                <div class="list-row-tx">
+                  <div class="t">Akun &amp; Pengaturan</div>
+                  <div class="s" id="home-op-account-sub">Profil, pasang aplikasi, atau keluar akun</div>
+                </div>
+                <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
               </div>
-              <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-            </div>
-            <div class="list-row" onclick="showPage('page-settings')">
-              <div class="list-row-ic warn" id="home-cloud-banner-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
-              <div class="list-row-tx">
-                <div class="t" id="home-cloud-banner-title">Pengaturan &amp; Cloud Sync</div>
-                <div class="s" id="home-cloud-banner-sub">Konfigurasi sinkronisasi spreadsheet &amp; toleransi</div>
-              </div>
-              <span class="list-row-chip off" id="home-cloud-chip">Belum diatur</span>
             </div>
           </div>
         </div>
@@ -1579,57 +1824,61 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <div id="cloud-sync-status" style="display:none"></div>
 
       <!-- TEST KONEKSI sebagai list-row -->
-      <div class="section-label" style="margin-top:0">Koneksi</div>
+      <div class="section-label" style="margin-top:0">Koneksi Server</div>
       <div class="list-card">
         <div class="list-row" onclick="testCloudConnection()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></div>
           <div class="list-row-tx">
-            <div class="t">Test Koneksi Cloud</div>
-            <div class="s">Periksa status Google Apps Script</div>
+            <div class="t">Cek Koneksi Server</div>
+            <div class="s">Pastikan aplikasi terhubung ke Google Sheets</div>
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
       </div>
       <div id="cloud-test-result" style="margin-top:10px"></div>
 
-      <!-- TEMPLATE -->
-      <div class="section-label">Template Data</div>
-      <div class="list-card">
-        <div class="list-row" onclick="downloadTemplate()">
-          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
-          <div class="list-row-tx">
-            <div class="t">Download Template Excel</div>
-            <div class="s">Format kolom standar RDI-STO</div>
+      <!-- TEMPLATE (Admin) -->
+      <div class="admin-only">
+        <div class="section-label">Template Data Barang</div>
+        <div class="list-card">
+          <div class="list-row" onclick="downloadTemplate()">
+            <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
+            <div class="list-row-tx">
+              <div class="t">Download Template Excel</div>
+              <div class="s">Format kolom standar untuk upload stok barang</div>
+            </div>
+            <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
           </div>
-          <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
-      </div>
-      <div class="template-columns">
-        <span class="template-col required">Material Code</span>
-        <span class="template-col required">Material Name</span>
-        <span class="template-col required">Lokasi</span>
-        <span class="template-col required">Stok Inventory</span>
-        <span class="template-col required">Unit</span>
-        <span class="template-col">Spesifikasi</span>
-        <span class="template-col">Batch</span>
-        <span class="template-col">Supplier</span>
+        <div class="template-columns">
+          <span class="template-col required">Material Code</span>
+          <span class="template-col required">Material Name</span>
+          <span class="template-col required">Lokasi</span>
+          <span class="template-col required">Stok Inventory</span>
+          <span class="template-col required">Unit</span>
+          <span class="template-col">Spesifikasi</span>
+          <span class="template-col">Batch</span>
+          <span class="template-col">Supplier</span>
+        </div>
       </div>
 
-      <!-- BACKUP MANUAL -->
-      <div class="section-label">Backup Manual</div>
-      <div class="settings-section">
-        <div class="settings-hint" style="display:block;margin-top:0;margin-bottom:12px">
-          Push akan menyamakan daftar gudang lokal ke spreadsheet. Pull akan mengambil daftar sheet gudang yang sudah ada di spreadsheet.
+      <!-- SINKRON GUDANG (Admin) -->
+      <div class="admin-only">
+        <div class="section-label">Sinkronisasi Daftar Gudang</div>
+        <div class="settings-section">
+          <div class="settings-hint" style="display:block;margin-top:0;margin-bottom:12px">
+            Kirim daftar gudang ke Google Sheets atau ambil daftar gudang terbaru dari Spreadsheet.
+          </div>
+          <div class="action-row" style="margin-top:0">
+            <button type="button" id="backup-manual-push-btn" class="btn btn-primary btn-sm" onclick="pushAccountsToCloud()">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="M6.5 10.5 12 5l5.5 5.5"/><path d="M5 19h14"/></svg>Kirim Daftar Gudang
+            </button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="pullAccountsFromCloud(this)">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M6.5 13.5 12 19l5.5-5.5"/><path d="M5 5h14"/></svg>Ambil dari Spreadsheet
+            </button>
+          </div>
+          <div id="backup-manual-status" style="margin-top:10px"></div>
         </div>
-        <div class="action-row" style="margin-top:0">
-          <button type="button" id="backup-manual-push-btn" class="btn btn-primary btn-sm" onclick="pushAccountsToCloud()">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M12 19V5"/><path d="M6.5 10.5 12 5l5.5 5.5"/><path d="M5 19h14"/></svg>Push Gudang ke Spreadsheet
-          </button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="pullAccountsFromCloud(this)">
-            <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M6.5 13.5 12 19l5.5-5.5"/><path d="M5 5h14"/></svg>Pull Gudang dari Spreadsheet
-          </button>
-        </div>
-        <div id="backup-manual-status" style="margin-top:10px"></div>
       </div>
 
       <!-- GENERAL SETTINGS -->
@@ -1645,16 +1894,16 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <input type="text" id="config-username" class="settings-input" placeholder="Nama Anda" value="">
         </div>
         <div class="settings-field">
-          <label class="settings-label" for="config-tolerance">Toleransi Selisih STO (%)</label>
+          <label class="settings-label" for="config-tolerance">Batas Wajar Selisih (%)</label>
           <input type="number" id="config-tolerance" class="settings-input" placeholder="2" min="0" max="100" step="0.1" value="2" inputmode="decimal">
           <div id="tolerance-err"></div>
-          <span class="settings-hint">Selisih di bawah/sama dengan toleransi dianggap wajar. Di atasnya wajib hitung ulang sebelum sesi ditutup. Isi 0–100 (default 2%). Diatur oleh Admin.</span>
+          <span class="settings-hint">Selisih di bawah batas ini dianggap masih wajar. Jika lebih besar, barang wajib dicek ulang sebelum sesi selesai (default 2%). Diatur oleh Admin.</span>
         </div>
         <div class="settings-field">
           <label class="settings-label" for="config-blind" style="display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:0">
-            <input type="checkbox" id="config-blind" style="width:22px;height:22px;flex-shrink:0"> Mode hitung buta
+            <input type="checkbox" id="config-blind" style="width:22px;height:22px;flex-shrink:0"> Sembunyikan angka sistem saat hitung
           </label>
-          <span class="settings-hint">Sembunyikan Qty Sistem di kartu saat menghitung agar tidak bias.</span>
+          <span class="settings-hint">Agar petugas menghitung fisik apa adanya tanpa melihat angka catatan sistem.</span>
         </div>
         <button type="button" class="btn btn-primary btn-sm" onclick="saveGeneralSettings()">
           <svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5Z"/><path d="M8 4v5h7V4"/><path d="M8 14h8v6H8Z"/></svg>Simpan Pengaturan
@@ -1670,7 +1919,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
         </div>
         <div class="list-row" id="account-admin-row" style="display:none" onclick="showPage('page-admin-users'); loadAdminUsers()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2 19c0-3 3-5 7-5s7 2 7 5"/><path d="M16 4.5c1.5.3 2.5 1.5 2.5 3S17.5 10.2 16 10.5"/><path d="M22 19c0-2.5-1.5-4-3.5-4.7"/></svg></div>
-          <div class="list-row-tx"><div class="t">Kelola Operator</div><div class="s">Tambah/nonaktifkan akun operator</div></div>
+          <div class="list-row-tx"><div class="t">Kelola Operator</div><div class="s">Tambah atau nonaktifkan akun petugas</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
         <div class="list-row" onclick="doLogout()">
@@ -1686,7 +1935,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.51</div>
+          <div class="list-row-val" id="about-app-version">4.62</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -1753,19 +2002,19 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
       </div>
-      <div class="page-title">Kelola Gudang</div>
+      <div class="page-title">Pilih &amp; Kelola Gudang</div>
       <div id="accounts-list"></div>
       <div id="accounts-pull-status" style="margin-bottom:10px"></div>
       <div id="accounts-admin-note" style="margin-bottom:10px"></div>
       <div class="action-row">
         <button type="button" class="btn btn-primary" onclick="pullAccountsFromCloud(this)">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M6.5 13.5 12 19l5.5-5.5"/><path d="M5 5h14"/></svg>Pull dari Spreadsheet
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14"/><path d="M6.5 13.5 12 19l5.5-5.5"/><path d="M5 5h14"/></svg>Ambil Daftar dari Spreadsheet
         </button>
-        <button type="button" id="btn-new-account" class="btn btn-secondary" onclick="openNewAccountModal()">
+        <button type="button" id="btn-new-account" class="btn btn-secondary admin-only-flex" onclick="openNewAccountModal()">
           <svg class="ic" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></svg>Tambah Gudang
         </button>
-        <button type="button" id="btn-go-upload" class="btn btn-secondary" onclick="showPage('page-upload')">
-          <svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Upload Data Master (Excel)
+        <button type="button" id="btn-go-upload" class="btn btn-secondary admin-only-flex" onclick="showPage('page-upload')">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>Upload Data Barang (Excel)
         </button>
       </div>
     </div>
@@ -1777,7 +2026,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
       </div>
-      <div class="page-title">Upload Master Data</div>
+      <div class="page-title">Upload Data Barang</div>
       <div id="upload-admin-note" style="margin-bottom:10px"></div>
 
       <div class="acc-bar" id="upload-account-bar">
@@ -1793,7 +2042,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8"/></svg></div>
           <div class="list-row-tx">
             <div class="t">Download Template Excel</div>
-            <div class="s">Wajib: Material Code, Name, Lokasi, Stok, Unit</div>
+            <div class="s">Kolom wajib: Kode, Nama Barang, Lokasi, Stok, Satuan</div>
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
@@ -1811,19 +2060,19 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
       <div id="upload-validation" style="margin-top:16px"></div>
       <div id="upload-mode-wrap" class="list-card" style="display:none;margin:12px 0">
         <div style="padding:14px 16px">
-          <div style="font-weight:800;font-size:13.5px;color:var(--tx);margin-bottom:8px">Mode Upload ke Gudang</div>
+          <div style="font-weight:800;font-size:13.5px;color:var(--tx);margin-bottom:8px">Cara Simpan ke Gudang</div>
           <label style="display:flex;align-items:flex-start;gap:10px;min-height:40px;font-size:13px;color:var(--tx);cursor:pointer;margin-bottom:6px">
             <input type="radio" name="upload-mode" value="upsert" checked style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
-            <span><b>Gabung / Update (Upsert)</b> — perbarui baris yang cocok, tambah baris baru, data lama tetap dipertahankan.</span>
+            <span><b>Tambah / Perbarui Data</b> — perbarui barang yang cocok dan tambahkan barang baru. Data lain tetap ada.</span>
           </label>
           <label style="display:flex;align-items:flex-start;gap:10px;min-height:40px;font-size:13px;color:var(--tx);cursor:pointer">
             <input type="radio" name="upload-mode" value="replace" style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
-            <span><b>Ganti Total Snapshot Gudang (Replace)</b> — timpa seluruh data master gudang ini dengan file baru (riwayat STO lama tetap aman).</span>
+            <span><b>Ganti Semua Data Barang</b> — hapus daftar barang lama di gudang ini dan ganti dengan file baru (riwayat hitung lama tetap aman).</span>
           </label>
         </div>
       </div>
       <button type="button" class="btn btn-primary" id="upload-btn" style="display:none" onclick="confirmAndUploadExcel()">
-        <svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg>Push ke Cloud &amp; Simpan
+        <svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg>Simpan Data Barang
       </button>
     </div>
 
@@ -1834,7 +2083,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
       </div>
-      <div class="page-title">Dashboard Analitik STO</div>
+      <div class="page-title">Dasbor Stok</div>
       <div id="dashboard-root"></div>
     </div>
 
@@ -2051,7 +2300,7 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
     <div class="modal-body">
       <div class="list-card">
         <div class="list-row" onclick="showPage('page-settings');toggleSettingsMenu()">
-          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3.2"/><path d="M12 3v3M12 18v3M3 12h3M18 12h3M5.6 5.6l2.1 2.1M16.3 16.3l2.1 2.1M18.4 5.6l-2.1 2.1M7.7 16.3l-2.1 2.1"/></svg></div>
+          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></div>
           <div class="list-row-tx"><div class="t">Pengaturan</div><div class="s">Cloud Sync URL &amp; Konfigurasi</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </div>
@@ -2270,7 +2519,31 @@ body.dark .dash-hero-m-sub{color:var(--tx3)}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.51';
+const APP_VERSION = '4.62';
+const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
+
+const _reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
+function prefersReducedMotion() {
+  return !!(_reducedMotionQuery && _reducedMotionQuery.matches);
+}
+function hapticTap(ms = 8) {
+  if (prefersReducedMotion()) return;
+  try {
+    if (navigator.vibrate) navigator.vibrate(ms);
+  } catch (e) {}
+}
+function triggerPop(el, cls = 'is-popped') {
+  if (!el || prefersReducedMotion()) return;
+  el.classList.remove(cls);
+  void el.offsetWidth;
+  el.classList.add(cls);
+}
+function flashCardEl(el) {
+  if (!el || prefersReducedMotion()) return;
+  el.classList.remove('just-counted');
+  void el.offsetWidth;
+  el.classList.add('just-counted');
+}
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -2665,7 +2938,7 @@ function markFinalSid(sid) {
 const appState = {
   config: {
     cloudSyncUrl: localStorage.getItem('sto_cloud_sync_url') || CLOUD_URL,
-    company: localStorage.getItem('sto_company') || '',
+    company: (localStorage.getItem('sto_company') || '').trim() || DEFAULT_COMPANY,
     username: localStorage.getItem('sto_username') || localStorage.getItem('sto_auth_username') || '',
     tolerancePercent: getTol(localStorage.getItem('sto_tolerance_percent'), 2),
     blindCount: localStorage.getItem('sto_blind_count') === '1',
@@ -2689,6 +2962,8 @@ function resetModalScroll(modalId) {
   const m = document.getElementById(modalId);
   const c = m ? m.querySelector('.modal-content') : null;
   if (c) c.scrollTop = 0;
+  const b = m ? m.querySelector('.modal-body') : null;
+  if (b) b.scrollTop = 0;
 }
 
 function syncDesktopReportWidth() {
@@ -2708,7 +2983,8 @@ function showPage(pageId) {
   document.getElementById(pageId)?.classList.add('active');
   document.querySelectorAll('.bnav-item').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
   if (pageId !== 'page-sampling') stopSamplingVisibilityRefresh();
-  if (pageId === 'page-home') refreshHomeSummary();
+  if (pageId !== 'page-home') stopHomeLivePoll();
+  if (pageId === 'page-home') { refreshHomeSummary(); startHomeLivePoll(); }
   if (pageId === 'page-dashboard') enterDashboardPage();
   if (pageId === 'page-accounts') renderAccountsList();
   if (pageId === 'page-upload' || pageId === 'page-sampling') updateAccountBars();
@@ -2727,9 +3003,40 @@ function toggleSettingsMenu() {
   syncBodyModalLock();
 }
 
-// ====== HOME SUMMARY CARD & AKTIVITAS TERAKHIR (TAHAP 2) ======
+// ====== HOME SUMMARY CARD, PEMANTAUAN LIVE, & AKTIVITAS TERAKHIR ======
 let _homeRecentSeq = 0;
 let _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
+let _homeLiveSeq = 0;
+let _homeLiveCache = { ts: 0, items: [] };
+let _homeLivePollTimer = null;
+
+function homeIsActivePage() {
+  return !!document.getElementById('page-home')?.classList.contains('active');
+}
+
+function stopHomeLivePoll() {
+  if (_homeLivePollTimer) { clearTimeout(_homeLivePollTimer); _homeLivePollTimer = null; }
+}
+
+function startHomeLivePoll() {
+  stopHomeLivePoll();
+  if (!homeIsActivePage() || document.hidden || !appState.auth.token) return;
+  _homeLivePollTimer = setTimeout(() => {
+    if (!homeIsActivePage() || document.hidden || !appState.auth.token) return;
+    homeLoadLiveSessions(true).finally(() => {
+      if (homeIsActivePage() && !document.hidden) startHomeLivePoll();
+    });
+  }, 15000);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopHomeLivePoll();
+  } else if (homeIsActivePage() && appState.auth.token) {
+    homeLoadLiveSessions(true);
+    startHomeLivePoll();
+  }
+});
 
 function homeTimeGreeting() {
   const h = new Date().getHours();
@@ -2765,10 +3072,362 @@ function homeQuickStart(mode) {
   }
 }
 
-function homeOpenRecentSession(sessionId, status) {
+function homeSwitchAccountBySheet(sheetName) {
+  if (!sheetName) return;
+  const hit = (appState.accounts || []).find(a => a && a.sheetName === sheetName);
+  if (hit && (!appState.currentAccount || appState.currentAccount.sheetName !== hit.sheetName)) {
+    appState.currentAccount = hit;
+    persistCurrentAccount();
+  }
+}
+
+function homeJoinSharedSession(sessionId, sheetName) {
   if (!sessionId) return;
-  if (status === 'draft') continueHistorySession(sessionId);
-  else openSessionDetail(sessionId);
+  if (sheetName) homeSwitchAccountBySheet(sheetName);
+  showPage('page-sampling');
+  setTimeout(() => sharedStartOrJoin(sessionId), 80);
+}
+
+function homeContinueOwnDraft(sessionId, sheetName) {
+  if (!sessionId) return;
+  if (sheetName) homeSwitchAccountBySheet(sheetName);
+  continueHistorySession(sessionId);
+}
+
+function homeOpenRecentSession(sessionId, status, sheetName) {
+  if (!sessionId) return;
+  const resolvedSheet = sheetName || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  openSessionDetail(sessionId, { sheetName: resolvedSheet, live: status === 'draft' || status === 'shared' });
+}
+
+function homeWarehouseDisplayName(sheetName, fallbackName) {
+  if (fallbackName) return fallbackName;
+  const acc = (appState.accounts || []).find(a => a && a.sheetName === sheetName);
+  return (acc && (acc.name || acc.sheetName)) || sheetName || 'Gudang';
+}
+
+async function renderHomeResumeSlot() {
+  const slot = document.getElementById('home-resume-slot');
+  if (!slot) return;
+  const myUser = String(appState.auth.username || appState.config.username || '').trim();
+  let candidate = null;
+
+  if (appState.sessionId && !isFinalSid(appState.sessionId) && Array.isArray(appState.rows) && appState.rows.length) {
+    const filled = appState.rows.filter(r => hasStokValue(r.stokFisik)).length;
+    candidate = {
+      sessionId: appState.sessionId,
+      sheetName: appState.currentAccount ? appState.currentAccount.sheetName : '',
+      warehouseName: appState.currentAccount ? (appState.currentAccount.name || appState.currentAccount.sheetName) : 'Gudang Aktif',
+      filled,
+      total: appState.rows.length,
+      isShared: !!(typeof SH !== 'undefined' && SH && SH.sid === appState.sessionId),
+      isDirectActive: true
+    };
+  } else if (typeof StoLocalDB !== 'undefined' && StoLocalDB && typeof StoLocalDB.getAll === 'function') {
+    try {
+      const all = await StoLocalDB.getAll();
+      const myLow = myUser.toLowerCase();
+      const drafts = (all || []).filter(rec => {
+        if (!rec || rec.isSharedSnapshot || !rec.payload || !rec.payload.dataJson) return false;
+        if (rec.payload.status === 'final' || isFinalSid(rec.sessionId)) return false;
+        const recUser = String(rec.user || rec.payload.operator || '').toLowerCase();
+        if (myLow && recUser && recUser !== myLow) return false;
+        return true;
+      }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
+      if (drafts.length) {
+        const d = drafts[0];
+        const rows = JSON.parse(d.payload.dataJson);
+        if (Array.isArray(rows) && rows.length) {
+          candidate = {
+            sessionId: d.sessionId,
+            sheetName: d.payload.sheetName || '',
+            warehouseName: homeWarehouseDisplayName(d.payload.sheetName || ''),
+            filled: rows.filter(r => hasStokValue(r.stokFisik)).length,
+            total: rows.length,
+            isShared: false,
+            unsynced: !d.synced,
+            isDirectActive: false
+          };
+        }
+      }
+    } catch (e) {}
+  }
+
+  if (!candidate) {
+    slot.innerHTML = '';
+    return;
+  }
+  const pct = candidate.total > 0 ? Math.round((candidate.filled / candidate.total) * 100) : 0;
+  const actionJs = candidate.isDirectActive
+    ? `showPage('page-sampling')`
+    : `homeContinueOwnDraft('${escapeHtml(candidate.sessionId)}','${escapeHtml(candidate.sheetName || '')}')`;
+  slot.innerHTML = `
+    <div class="home-resume-card">
+      <div class="home-resume-main">
+        <div class="home-resume-title">Sesi Hitung Anda Sedang Aktif</div>
+        <div class="home-resume-sub">${escapeHtml(candidate.warehouseName)} · <b>${candidate.filled}/${candidate.total}</b> barang (${pct}%)${candidate.isShared ? ' · Hitung Bersama' : ''}${candidate.unsynced ? ' · Menunggu sinkron' : ''}</div>
+      </div>
+      <button type="button" class="btn btn-primary btn-sm" onclick="${actionJs}">Lanjutkan Hitung</button>
+    </div>`;
+}
+
+async function homeCollectLocalActiveSessions() {
+  const out = [];
+  const myUser = appState.auth.username || appState.config.username || 'Anda';
+  const myLow = String(myUser).toLowerCase();
+  const tol = getTol(appState.config.tolerancePercent);
+
+  if (appState.sessionId && !isFinalSid(appState.sessionId) && Array.isArray(appState.rows) && appState.rows.length) {
+    const sm = sessionSummary(appState.rows, tol);
+    const total = appState.rows.length;
+    const counted = sm.counted || 0;
+    const accurate = (sm.match || 0) + (sm.minor || 0);
+    const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
+    const sheetName = appState.currentAccount ? appState.currentAccount.sheetName : '';
+    const isShared = !!(typeof SH !== 'undefined' && SH && SH.sid === appState.sessionId);
+    out.push({
+      sessionId: appState.sessionId,
+      sheetName,
+      warehouseName: homeWarehouseDisplayName(sheetName),
+      status: isShared ? 'shared' : 'draft',
+      mode: isShared ? 'shared' : 'solo',
+      operator: myUser,
+      participants: isShared && SH && Array.isArray(SH.parts) && SH.parts.length ? SH.parts.map(p => p.user || p).filter(Boolean) : [myUser],
+      updatedAt: new Date().toISOString(),
+      isLocalOnThisDevice: true,
+      stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, ira, needRecount: sm.recount || 0 }
+    });
+  }
+
+  try {
+    if (typeof StoLocalDB !== 'undefined' && StoLocalDB && typeof StoLocalDB.getAll === 'function') {
+      const all = await StoLocalDB.getAll();
+      (all || []).forEach(rec => {
+        if (!rec || rec.isSharedSnapshot || !rec.payload || !rec.payload.dataJson) return;
+        if (rec.payload.status === 'final' || isFinalSid(rec.sessionId)) return;
+        const recUser = String(rec.user || rec.payload.operator || '').trim();
+        if (myLow && recUser && recUser.toLowerCase() !== myLow) return;
+        if (out.some(x => x.sessionId === rec.sessionId)) return;
+        try {
+          const rows = JSON.parse(rec.payload.dataJson);
+          if (!Array.isArray(rows) || !rows.length) return;
+          const sm = sessionSummary(rows, tol);
+          const total = rows.length;
+          const counted = sm.counted || 0;
+          const accurate = (sm.match || 0) + (sm.minor || 0);
+          const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
+          const sheetName = rec.payload.sheetName || '';
+          out.push({
+            sessionId: rec.sessionId,
+            sheetName,
+            warehouseName: homeWarehouseDisplayName(sheetName),
+            status: 'draft',
+            mode: 'solo',
+            operator: recUser || myUser,
+            participants: [recUser || myUser],
+            updatedAt: new Date(rec.updatedAt || Date.now()).toISOString(),
+            isLocalOnly: !rec.synced,
+            isLocalOnThisDevice: true,
+            stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, ira, needRecount: sm.recount || 0 }
+          });
+        } catch (e) {}
+      });
+    }
+  } catch (e) {}
+  return out;
+}
+
+async function homeFetchActiveSessionsFromCloud() {
+  const tol = getTol(appState.config.tolerancePercent);
+  const res = await callApi('listActiveSessions', { tolerancePercent: tol }, { timeout: 15000 });
+  if (res && res.ok && Array.isArray(res.sessions)) {
+    return res.sessions.map(s => ({
+      ...s,
+      warehouseName: homeWarehouseDisplayName(s.sheetName, s.warehouseName),
+      updatedAt: resolveSessionTs(s)
+    }));
+  }
+  // Fallback kompatibilitas jika Code.gs lama belum di-deploy ulang
+  if (res && res.error && /unknown action/i.test(String(res.error))) {
+    const accountsToCheck = appState.auth.role === 'admin' && Array.isArray(appState.accounts) && appState.accounts.length
+      ? appState.accounts.slice(0, 6)
+      : (appState.currentAccount ? [appState.currentAccount] : []);
+    const collected = [];
+    const results = await Promise.all(accountsToCheck.map(acc =>
+      callApi('listGroupSessions', { groupId: acc.sheetName, tolerancePercent: tol }, { timeout: 12000 }).catch(() => null)
+    ));
+    results.forEach((r, idx) => {
+      const acc = accountsToCheck[idx];
+      if (!r || !r.ok || !Array.isArray(r.sessions)) return;
+      r.sessions.forEach(s => {
+        if (!s || (s.status !== 'draft' && s.status !== 'shared')) return;
+        collected.push({
+          ...s,
+          sheetName: s.sheetName || acc.sheetName,
+          warehouseName: homeWarehouseDisplayName(acc.sheetName, acc.name),
+          mode: s.status === 'shared' ? 'shared' : 'solo',
+          participants: Array.isArray(s.participants) && s.participants.length ? s.participants : (s.operator ? [s.operator] : []),
+          updatedAt: resolveSessionTs(s)
+        });
+      });
+    });
+    return collected;
+  }
+  return null;
+}
+
+function homeMergeLiveSessions(localList, cloudList) {
+  const map = new Map();
+  (cloudList || []).forEach(s => {
+    if (!s || !s.sessionId || s.status === 'final' || s.status === 'aborted' || isFinalSid(s.sessionId)) return;
+    map.set(s.sessionId, { ...s, updatedAt: resolveSessionTs(s) });
+  });
+  (localList || []).forEach(loc => {
+    if (!loc || !loc.sessionId || isFinalSid(loc.sessionId)) return;
+    const prev = map.get(loc.sessionId);
+    if (!prev) {
+      map.set(loc.sessionId, loc);
+    } else if (loc.isLocalOnly || loc.isLocalOnThisDevice) {
+      const locDone = loc.stats ? ((loc.stats.match || 0) + (loc.stats.over || 0) + (loc.stats.short || 0)) : 0;
+      const prevDone = prev.stats ? ((prev.stats.match || 0) + (prev.stats.over || 0) + (prev.stats.short || 0)) : 0;
+      if (loc.mode === 'solo' && (loc.isLocalOnly || locDone >= prevDone)) {
+        map.set(loc.sessionId, { ...prev, ...loc, warehouseName: prev.warehouseName || loc.warehouseName });
+      } else {
+        map.set(loc.sessionId, { ...prev, isLocalOnThisDevice: true });
+      }
+    }
+  });
+  return [...map.values()].sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
+}
+
+function renderHomeLiveList(sessions, opts) {
+  const box = document.getElementById('home-live-list');
+  const titleEl = document.getElementById('home-live-title');
+  if (!box) return;
+  const o = opts || {};
+  const isAdmin = appState.auth.role === 'admin';
+  if (titleEl) {
+    titleEl.textContent = (isAdmin && (appState.accounts || []).length > 1)
+      ? 'STO Sedang Berjalan (Semua Gudang)'
+      : 'STO Sedang Berjalan';
+  }
+  if (o.loading && (!sessions || !sessions.length)) {
+    box.innerHTML = renderSkeletonCards(2);
+    return;
+  }
+  if (!sessions || !sessions.length) {
+    const emptyDesc = isAdmin
+      ? 'Saat operator mulai menghitung stok di gudang mana pun, progres barang per item akan muncul otomatis di sini.'
+      : 'Belum ada tim atau draf STO yang aktif. Mulai dari menu Hitung di navigasi saat siap bertugas.';
+    box.innerHTML = `<div class="home-live-empty">
+      <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada STO yang sedang berjalan</div>
+      <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">${escapeHtml(emptyDesc)}</div>
+    </div>`;
+    return;
+  }
+
+  const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+  const rowsHtml = sessions.map(s => {
+    const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
+    const total = st.total || 0;
+    const done = (st.match || 0) + (st.over || 0) + (st.short || 0);
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
+    const diff = (st.over || 0) + (st.short || 0);
+    const isShared = s.mode === 'shared' || s.status === 'shared';
+    const modeTx = isShared ? 'Hitung Bersama' : 'Hitung Sendiri';
+    const parts = Array.isArray(s.participants) && s.participants.length
+      ? s.participants
+      : (s.operator ? [s.operator] : ['Petugas']);
+    const whoTx = parts.join(', ');
+    const ts = resolveSessionTs(s);
+    const timeTx = fmtShortTime(ts);
+    const agoTx = shAgo(ts);
+    const whenTx = agoTx && agoTx !== '-' ? `${agoTx}${timeTx ? ' (' + timeTx + ')' : ''}` : fmtTs(ts);
+    const activeDevTx = isShared && s.activeNow ? ` · ${s.activeNow} HP aktif` : '';
+    const whLabel = homeWarehouseDisplayName(s.sheetName, s.warehouseName);
+    const isOwnDraft = !isShared && (s.isLocalOnThisDevice || (myLow && String(s.operator || '').toLowerCase() === myLow));
+
+    return `<div class="home-live-item">
+      <div class="home-live-top">
+        <div style="min-width:0;flex:1">
+          <div class="home-live-title">${escapeHtml(whLabel)}</div>
+          <div class="home-live-meta">${escapeHtml(modeTx)}${escapeHtml(activeDevTx)} · Oleh: <b>${escapeHtml(whoTx)}</b></div>
+          <div class="home-live-meta">Update: ${escapeHtml(whenTx)}</div>
+        </div>
+        <div class="home-live-pct">
+          <b>${pct}%</b>
+          <span>${done}/${total} item</span>
+        </div>
+      </div>
+      <div class="home-live-track" aria-hidden="true"><div class="home-live-fill" style="width:${pct}%"></div></div>
+      <div class="home-live-foot">
+        <div class="home-live-stat"><b>${st.match || 0}</b> sesuai · <b>${diff}</b> selisih · Akurasi ${iraLabel(st.ira, done)}</div>
+        <div class="home-live-acts">
+          <button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="openSessionDetail(this.dataset.sid,{live:true,sheetName:this.dataset.sheet})">Pantau Live</button>
+          ${isShared ? `<button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeJoinSharedSession(this.dataset.sid,this.dataset.sheet)">Gabung Hitung</button>` : ''}
+          ${isOwnDraft ? `<button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeContinueOwnDraft(this.dataset.sid,this.dataset.sheet)">Lanjutkan</button>` : ''}
+        </div>
+      </div>
+    </div>`;
+  }).join('');
+  box.innerHTML = `<div class="home-live-card">${rowsHtml}</div>`;
+}
+
+async function homeLoadLiveSessions(force) {
+  const seq = ++_homeLiveSeq;
+  const localActive = await homeCollectLocalActiveSessions();
+  if (seq !== _homeLiveSeq) return;
+
+  const hasFreshCache = !force && _homeLiveCache.ts > 0 && (Date.now() - _homeLiveCache.ts < 12000);
+  if (hasFreshCache) {
+    renderHomeLiveList(homeMergeLiveSessions(localActive, _homeLiveCache.items));
+    return;
+  }
+
+  if (localActive.length) {
+    renderHomeLiveList(localActive);
+  } else if (_homeLiveCache.items.length) {
+    renderHomeLiveList(_homeLiveCache.items);
+  } else if (appState.config.cloudSyncUrl && navigator.onLine !== false && appState.auth.token) {
+    renderHomeLiveList([], { loading: true });
+  } else {
+    renderHomeLiveList([]);
+  }
+
+  if (!appState.config.cloudSyncUrl || navigator.onLine === false || !appState.auth.token) return;
+  try {
+    const cloud = await homeFetchActiveSessionsFromCloud();
+    if (seq !== _homeLiveSeq) return;
+    if (cloud !== null) {
+      _homeLiveCache = { ts: Date.now(), items: cloud };
+      renderHomeLiveList(homeMergeLiveSessions(localActive, cloud));
+    } else if (!localActive.length && !_homeLiveCache.items.length) {
+      renderHomeLiveList([]);
+    }
+  } catch (e) {
+    if (seq !== _homeLiveSeq) return;
+    if (!localActive.length && !_homeLiveCache.items.length) renderHomeLiveList([]);
+  }
+}
+
+async function homeRefreshAll(btn) {
+  const icon = btn ? btn.querySelector('svg') : null;
+  if (btn) {
+    btn.disabled = true;
+    hapticTap(8);
+  }
+  if (icon) icon.style.animation = 'spin 1s linear infinite';
+  try {
+    await Promise.all([
+      homeLoadLiveSessions(true),
+      homeLoadRecentActivity(true)
+    ]);
+    await renderHomeResumeSlot();
+    if (btn) showToast('Status live diperbarui', 'info');
+  } finally {
+    if (icon) icon.style.animation = '';
+    if (btn) btn.disabled = false;
+  }
 }
 
 function renderHomeRecentList(sessions, opts) {
@@ -2779,7 +3438,7 @@ function renderHomeRecentList(sessions, opts) {
   if (!acc) {
     box.innerHTML = `<div class="list-card" style="padding:18px 16px;text-align:center">
       <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada gudang dipilih</div>
-      <div style="font-size:12px;color:var(--tx3);margin-top:4px;margin-bottom:12px">Pilih gudang terlebih dahulu untuk melihat aktivitas sesi STO.</div>
+      <div style="font-size:12px;color:var(--tx3);margin-top:4px;margin-bottom:12px">Pilih gudang terlebih dahulu untuk melihat riwayat STO.</div>
       <button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin:0 auto" onclick="showPage('page-accounts')">Pilih Gudang</button>
     </div>`;
     return;
@@ -2790,42 +3449,63 @@ function renderHomeRecentList(sessions, opts) {
   }
   if (!sessions || !sessions.length) {
     box.innerHTML = `<div class="list-card" style="padding:18px 16px;text-align:center">
-      <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada aktivitas STO</div>
-      <div style="font-size:12px;color:var(--tx3);margin-top:4px;margin-bottom:12px">Riwayat sesi hitungan untuk gudang <b>${escapeHtml(acc.name || acc.sheetName)}</b> akan muncul di sini.</div>
-      <button type="button" class="btn btn-primary btn-sm" style="width:auto;margin:0 auto" onclick="showPage('page-sampling')">Mulai STO Pertama</button>
+      <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada riwayat STO</div>
+      <div style="font-size:12px;color:var(--tx3);margin-top:4px">Riwayat hitungan untuk gudang <b>${escapeHtml(acc.name || acc.sheetName)}</b> akan muncul di sini.</div>
     </div>`;
     return;
   }
 
-  const top = sessions.slice(0, 4);
+  const top = sessions.slice(0, 3);
   const rowsHtml = top.map(s => {
-    const isDraft = s.status === 'draft';
+    const isDraft = s.status === 'draft' || s.status === 'shared';
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
     const done = (st.match || 0) + (st.over || 0) + (st.short || 0);
-    const dk = dashDateKey(s.updatedAt);
+    const ts = resolveSessionTs(s);
+    const dk = dashDateKey(ts);
     const dateTx = dk ? dashDateGroupLabel(dk) : '';
-    const timeTx = fmtShortTime(s.updatedAt);
-    const whenTx = [dateTx, timeTx].filter(Boolean).join(' · ') || fmtTs(s.updatedAt);
+    const timeTx = fmtShortTime(ts);
+    const whenTx = [dateTx, timeTx].filter(Boolean).join(' ') || fmtTs(ts);
     const icCls = isDraft ? 'warn' : 'ok';
     const icSvg = isDraft ? SVG.warn : SVG.check;
     const stColor = isDraft ? 'var(--warn)' : 'var(--green)';
-    const stLabel = isDraft ? (s.isLocalOnly ? 'Draft Lokal' : 'Draft') : 'Selesai';
+    const stLabel = s.status === 'shared' ? 'Berjalan' : (isDraft ? (s.isLocalOnly ? 'Belum Terkirim' : 'Belum Selesai') : 'Selesai');
+    const opLabel = Array.isArray(s.participants) && s.participants.length > 1
+      ? s.participants.join(', ')
+      : (s.operator || 'Petugas');
     return `
-      <button type="button" class="mcard-row home-recent-row" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" onclick="homeOpenRecentSession(this.dataset.sid, this.dataset.st)">
+      <button type="button" class="mcard-row home-recent-row" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(s.sheetName || acc.sheetName || '')}" onclick="homeOpenRecentSession(this.dataset.sid, this.dataset.st, this.dataset.sheet)">
         <div class="mcard-3col">
           <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
           <div class="mcard-main">
-            <div class="mcard-title">${escapeHtml(s.operator || 'Operator')}</div>
-            <div class="mcard-sub">${escapeHtml(whenTx)} · Terisi <strong>${done}/${st.total}</strong>${st.needRecount ? ` · ${st.needRecount} ulang` : ''}</div>
+            <div class="mcard-title">${escapeHtml(opLabel)}</div>
+            <div class="mcard-sub">${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang${st.needRecount ? ` · ${st.needRecount} perlu cek` : ''}</div>
           </div>
           <div class="mcard-right">
-            <div class="mcard-val" style="color:${stColor}">${st.ira}% IRA</div>
+            <div class="mcard-val" style="color:${stColor}">${st.ira}% Sesuai</div>
             <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
           </div>
         </div>
       </button>`;
   }).join('');
   box.innerHTML = `<div class="list-card">${rowsHtml}</div>`;
+}
+
+function updateHomeHeroRing(pct, tone, label) {
+  const ringEl = document.getElementById('home-hero-ring');
+  const fgEl = document.getElementById('home-hero-ring-fg');
+  const valEl = document.getElementById('home-hero-ring-val');
+  if (!ringEl || !fgEl || !valEl) return;
+  if (pct === null || pct === undefined || isNaN(Number(pct))) {
+    ringEl.classList.add('is-hidden');
+    return;
+  }
+  const p = Math.max(0, Math.min(100, Number(pct)));
+  const circ = 150.8;
+  ringEl.classList.remove('is-hidden');
+  fgEl.setAttribute('class', 'home-hero-ring-fg' + (tone ? ' ' + tone : ''));
+  fgEl.style.strokeDashoffset = (circ * (1 - p / 100)).toFixed(1);
+  const rounded = Math.round(p * 10) / 10;
+  valEl.innerHTML = `<span>${rounded}%</span><small>${escapeHtml(label || 'IRA')}</small>`;
 }
 
 function updateHomeHeroMetricFromSessions(sessions) {
@@ -2835,28 +3515,39 @@ function updateHomeHeroMetricFromSessions(sessions) {
   const acc = appState.currentAccount;
   if (!acc) {
     metricEl.textContent = 'Belum Pilih Gudang';
-    subEl.textContent = 'Pilih gudang dari daftar untuk memulai STO';
+    subEl.textContent = _pullAccountsInFlight
+      ? 'Mengambil daftar gudang dari spreadsheet...'
+      : 'Pilih gudang dulu untuk mulai menghitung stok';
+    updateHomeHeroRing(null);
     return;
   }
   if (appState.sessionId && !isFinalSid(appState.sessionId) && Array.isArray(appState.rows) && appState.rows.length) {
     const filled = appState.rows.filter(r => hasStokValue(r.stokFisik)).length;
     const total = appState.rows.length;
-    metricEl.textContent = `${filled} / ${total} Item`;
-    subEl.textContent = 'Sesi STO sedang berjalan · ketuk Lanjutkan untuk melanjutkan';
+    const p = total > 0 ? Math.round((filled / total) * 100) : 0;
+    metricEl.textContent = `${filled} / ${total} Barang`;
+    subEl.textContent = 'Hitungan di HP ini sedang berjalan · ketuk Lanjutkan Hitung di bawah';
+    updateHomeHeroRing(p, p >= 100 ? 'ok' : '', 'PROGRES');
     return;
   }
   const latest = (sessions && sessions[0]) || null;
   if (latest && latest.stats) {
     const st = latest.stats;
     const done = (st.match || 0) + (st.over || 0) + (st.short || 0);
-    const dk = dashDateKey(latest.updatedAt);
-    const whenTx = dk ? dashDateGroupLabel(dk) : fmtTs(latest.updatedAt);
-    metricEl.textContent = `${st.ira}% IRA Terakhir`;
-    subEl.textContent = `${done}/${st.total} item · ${whenTx}${latest.operator ? ' · ' + latest.operator : ''}${latest.status === 'draft' ? ' (Draft)' : ''}`;
+    const diff = (st.over || 0) + (st.short || 0);
+    const ts = resolveSessionTs(latest);
+    const dk = dashDateKey(ts);
+    const whenTx = dk ? dashDateGroupLabel(dk) : fmtTs(ts);
+    const ira = Number(st.ira) || 0;
+    const tone = ira >= 98 ? 'ok' : (ira >= 90 ? 'warn' : 'bad');
+    metricEl.textContent = `${st.ira}% Sesuai`;
+    subEl.textContent = `${st.match || 0} sesuai${diff ? ` · ${diff} selisih` : ''} · ${done}/${st.total} barang · ${whenTx}${latest.status === 'draft' || latest.status === 'shared' ? ' (Sedang berjalan)' : ''}`;
+    updateHomeHeroRing(ira, tone, 'IRA');
     return;
   }
-  metricEl.textContent = 'Siap Mulai STO';
-  subEl.textContent = 'Belum ada riwayat STO tercatat · ketuk tombol di bawah untuk mulai';
+  metricEl.textContent = 'Siap Hitung Stok';
+  subEl.textContent = 'Gunakan menu Hitung di navigasi untuk memulai STO';
+  updateHomeHeroRing(null);
 }
 
 async function homeLoadRecentActivity(force) {
@@ -2888,6 +3579,7 @@ async function homeLoadRecentActivity(force) {
           const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
           localSessions.push({
             sessionId: rec.sessionId,
+            sheetName,
             status: rec.payload.status || (isFinalSid(rec.sessionId) ? 'final' : 'draft'),
             operator: rec.payload.operator || appState.auth.username || appState.config.username || '-',
             updatedAt: new Date(rec.updatedAt || Date.now()).toISOString(),
@@ -2909,7 +3601,7 @@ async function homeLoadRecentActivity(force) {
   }
 
   if (localSessions.length) {
-    const localSorted = localSessions.slice().sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+    const localSorted = localSessions.slice().sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
     updateHomeHeroMetricFromSessions(localSorted);
     renderHomeRecentList(localSorted);
   } else if (appState.config.cloudSyncUrl && navigator.onLine !== false && appState.auth.token) {
@@ -2924,7 +3616,11 @@ async function homeLoadRecentActivity(force) {
     const res = await callApi('listGroupSessions', { groupId: sheetName, tolerancePercent: appState.config.tolerancePercent }, { timeout: 15000 });
     if (seq !== _homeRecentSeq) return;
     if (res && res.ok) {
-      const cloud = Array.isArray(res.sessions) ? res.sessions : [];
+      const cloud = (Array.isArray(res.sessions) ? res.sessions : []).map(s => ({
+        ...s,
+        sheetName: s.sheetName || sheetName,
+        updatedAt: resolveSessionTs(s)
+      }));
       _homeRecentCache = { sheetName, ts: Date.now(), sessions: cloud };
       const merged = homeMergeRecent(localSessions, cloud);
       updateHomeHeroMetricFromSessions(merged);
@@ -2939,40 +3635,56 @@ async function homeLoadRecentActivity(force) {
 function homeMergeRecent(localList, cloudList) {
   const map = new Map();
   (cloudList || []).forEach(s => {
-    if (s && s.sessionId && s.status !== 'aborted') map.set(s.sessionId, s);
+    if (s && s.sessionId && s.status !== 'aborted') {
+      map.set(s.sessionId, { ...s, updatedAt: resolveSessionTs(s) });
+    }
   });
   (localList || []).forEach(loc => {
     if (!loc || !loc.sessionId) return;
     const prev = map.get(loc.sessionId);
-    if (!prev || loc.isLocalOnly) map.set(loc.sessionId, loc);
+    if (!prev || loc.isLocalOnly) {
+      map.set(loc.sessionId, loc);
+    } else if (!prev.updatedAt && loc.updatedAt) {
+      map.set(loc.sessionId, { ...prev, updatedAt: loc.updatedAt });
+    }
   });
-  return [...map.values()].sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+  return [...map.values()].sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
+}
+
+function syncRoleBodyClass() {
+  const isAdmin = appState.auth.role === 'admin';
+  document.body.classList.toggle('is-admin', isAdmin);
+  document.body.classList.toggle('is-operator', !isAdmin);
 }
 
 function refreshHomeSummary() {
+  syncRoleBodyClass();
   const nameEl = document.getElementById('home-acc-name');
   const badgeEl = document.getElementById('home-acc-badge');
   const syncEl = document.getElementById('home-sync-status');
   const metaLeftEl = document.getElementById('home-wh-meta-left');
   const accChipEl = document.getElementById('home-accounts-chip');
+  const accChipOpEl = document.getElementById('home-accounts-chip-op');
   const cloudChipEl = document.getElementById('home-cloud-chip');
   const aboutChip = document.getElementById('about-sync-chip');
   const bannerIc = document.getElementById('home-cloud-banner-ic');
   const avatarEl = document.getElementById('home-avatar');
+  const companyEl = document.getElementById('home-company-name');
   const greetTimeEl = document.getElementById('home-greet-time');
   const greetEl = document.getElementById('home-greet');
-  const ctaTxEl = document.getElementById('home-primary-cta-tx');
+  const opAccSub = document.getElementById('home-op-account-sub');
 
   const rawUser = appState.auth.username || appState.config.username || 'Operator';
   const roleTx = appState.auth.role === 'admin' ? 'Admin' : 'Operator';
-  const companyTx = String(appState.config.company || '').trim();
+  const companyTx = String(appState.config.company || '').trim() || DEFAULT_COMPANY;
   if (avatarEl) avatarEl.textContent = homeInitials(rawUser);
-  if (greetTimeEl) greetTimeEl.textContent = `${homeTimeGreeting()} · ${[roleTx, companyTx].filter(Boolean).join(' · ')}`;
+  if (companyEl) companyEl.textContent = companyTx;
   if (greetEl) greetEl.textContent = rawUser;
+  if (greetTimeEl) greetTimeEl.textContent = `${homeTimeGreeting()} · ${roleTx}`;
+  if (opAccSub) opAccSub.textContent = `Masuk sebagai ${rawUser} (${roleTx})`;
 
   const acc = appState.currentAccount;
   const accCount = (appState.accounts || []).length;
-  const tolTx = getTol(appState.config.tolerancePercent);
 
   if (nameEl) nameEl.textContent = acc ? (acc.name || acc.sheetName || 'Gudang Terpilih') : 'Belum dipilih';
   if (badgeEl) {
@@ -2980,30 +3692,28 @@ function refreshHomeSummary() {
     if (sp) sp.textContent = acc ? 'Ganti Gudang' : 'Pilih Gudang';
   }
   if (metaLeftEl) {
-    metaLeftEl.innerHTML = acc
-      ? `Sheet: <strong>${escapeHtml(acc.sheetName || '-')}</strong> · Tol. <strong>${escapeHtml(tolTx)}%</strong> · ${accCount} gudang`
-      : `<strong>${accCount}</strong> gudang terdaftar · Tol. <strong>${escapeHtml(tolTx)}%</strong>`;
+    metaLeftEl.innerHTML = accCount
+      ? `<strong>${accCount}</strong> gudang tersedia`
+      : (_pullAccountsInFlight ? 'Memuat dari spreadsheet...' : 'Belum ada gudang');
   }
-
-  const hasActiveSession = !!(appState.sessionId && !isFinalSid(appState.sessionId) && Array.isArray(appState.rows) && appState.rows.length);
-  if (ctaTxEl) ctaTxEl.textContent = hasActiveSession ? 'Lanjutkan Sesi STO Aktif' : 'Mulai Hitung Stok (STO)';
 
   if (bannerIc) {
     bannerIc.classList.toggle('ok', _cloudState === 'ok');
     bannerIc.classList.toggle('warn', _cloudState !== 'ok');
   }
   if (accChipEl) accChipEl.textContent = `${accCount} gudang`;
+  if (accChipOpEl) accChipOpEl.textContent = `${accCount} gudang`;
 
   if (appState.config.cloudSyncUrl) {
     const ok = _cloudState === 'ok', fail = _cloudState === 'fail';
-    const lbl = ok ? 'Tersambung' : (fail ? 'Offline / Gagal' : 'Siap');
-    if (syncEl) syncEl.textContent = `Cloud: ${lbl}`;
-    const chip = ok ? 'Aktif' : (fail ? 'Gagal' : 'Terisi');
+    const lbl = ok ? 'Sinkron aktif' : (fail ? 'Offline · Simpan di HP' : 'Sinkron siap');
+    if (syncEl) syncEl.textContent = lbl;
+    const chip = ok ? 'Aktif' : (fail ? 'Offline' : 'Siap');
     const cls = ok ? 'list-row-chip on' : 'list-row-chip off';
     if (aboutChip) { aboutChip.textContent = chip; aboutChip.className = cls; }
     if (cloudChipEl) { cloudChipEl.textContent = chip; cloudChipEl.className = cls; }
   } else {
-    if (syncEl) syncEl.textContent = 'Cloud: Belum diatur';
+    if (syncEl) syncEl.textContent = 'Sinkron belum diatur';
     if (aboutChip) { aboutChip.textContent = 'Belum diatur'; aboutChip.className = 'list-row-chip off'; }
     if (cloudChipEl) { cloudChipEl.textContent = 'Belum diatur'; cloudChipEl.className = 'list-row-chip off'; }
   }
@@ -3012,14 +3722,16 @@ function refreshHomeSummary() {
   const bannerSub = document.getElementById('home-cloud-banner-sub');
   if (bannerTitle && bannerSub) {
     if (appState.config.cloudSyncUrl) {
-      bannerTitle.textContent = _cloudState === 'ok' ? 'Cloud Sync Aktif' : (_cloudState === 'fail' ? 'Cloud Tidak Terjangkau' : 'Pengaturan & Cloud Sync');
-      bannerSub.textContent = _cloudState === 'ok' ? 'Terhubung ke spreadsheet · ketuk untuk pengaturan' : (_cloudState === 'fail' ? 'Progres disimpan lokal dan dikirim otomatis saat online' : 'Konfigurasi sinkronisasi spreadsheet & toleransi');
+      bannerTitle.textContent = _cloudState === 'ok' ? 'Pengaturan & Sinkronisasi' : (_cloudState === 'fail' ? 'Server Tidak Terjangkau' : 'Pengaturan & Sinkronisasi');
+      bannerSub.textContent = _cloudState === 'ok' ? 'Terhubung ke Google Sheets · ketuk untuk atur' : (_cloudState === 'fail' ? 'Data disimpan di HP & dikirim otomatis saat online' : 'Atur batas selisih, akun operator, & koneksi');
     } else {
-      bannerTitle.textContent = 'Belum atur Cloud Sync URL';
-      bannerSub.textContent = 'Wajib diisi sebelum upload data master';
+      bannerTitle.textContent = 'Pengaturan Koneksi';
+      bannerSub.textContent = 'Wajib diatur sebelum upload data barang';
     }
   }
 
+  renderHomeResumeSlot();
+  homeLoadLiveSessions(false);
   homeLoadRecentActivity(false);
 }
 
@@ -3179,21 +3891,20 @@ async function deleteAccount(id, evt) {
 function renderAccountsList() {
   const el = document.getElementById('accounts-list');
   if (!el) return;
+  syncRoleBodyClass();
   const isAdmin = appState.auth.role === 'admin';
   const newAccBtn = document.getElementById('btn-new-account');
   const goUpBtn = document.getElementById('btn-go-upload');
   const admNote = document.getElementById('accounts-admin-note');
   if (newAccBtn) newAccBtn.disabled = !isAdmin;
   if (goUpBtn) goUpBtn.disabled = !isAdmin;
-  if (admNote) {
-    admNote.innerHTML = isAdmin ? '' : `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.info}<span>Menambah gudang &amp; unggah master data dikelola oleh Admin. Anda dapat memilih atau menarik daftar gudang dari spreadsheet.</span></div>`;
-  }
+  if (admNote) admNote.innerHTML = '';
 
   if (!appState.accounts.length) {
     el.innerHTML = renderEmptyState({
       title: 'Belum ada gudang',
-      desc: 'Tarik daftar gudang dari spreadsheet atau tambahkan gudang baru sebelum memulai STO.',
-      btnText: 'Pull dari Spreadsheet',
+      desc: 'Ambil daftar gudang dari spreadsheet atau tambahkan gudang baru sebelum mulai menghitung stok.',
+      btnText: 'Ambil dari Spreadsheet',
       onclick: 'pullAccountsFromCloud(this)'
     });
     return;
@@ -3445,12 +4156,13 @@ function refreshSamplingVisibility() {
     const localBn = document.getElementById('sampling-local-banner');
     if (myDraft && localBn && localBn.dataset.sid === myDraft.sessionId) localBn.innerHTML = ''; // satu banner saja untuk sesi yang sama
     if (myDraft) {
+      const myDraftTs = resolveSessionTs(myDraft);
       banner.innerHTML = `
         <div class="list-card" style="margin-bottom:16px;border-color:var(--blue)">
           <div style="padding:14px 16px">
             <div style="font-weight:700;color:var(--tx);margin-bottom:4px">Ada sesi STO Anda belum selesai</div>
             <div style="font-size:12px;color:var(--tx3);margin-bottom:10px">
-              Progress: ${myDraft.stats.match + myDraft.stats.over + myDraft.stats.short}/${myDraft.stats.total} item · Terakhir: ${fmtTs(myDraft.updatedAt)}
+              Progress: ${myDraft.stats.match + myDraft.stats.over + myDraft.stats.short}/${myDraft.stats.total} item · Terakhir: ${fmtTs(myDraftTs)}
             </div>
             <div style="display:flex;gap:8px;align-items:stretch">
               <button type="button" class="btn btn-primary btn-sm" style="flex:1;width:auto" onclick="resumeSampling('${myDraft.sessionId}')">Lanjutkan Sesi Ini</button>
@@ -3476,8 +4188,9 @@ function refreshSamplingVisibility() {
           ${others.map(s => {
             const done = s.stats.match + s.stats.over + s.stats.short;
             const pct = s.stats.total ? Math.round((done / s.stats.total) * 100) : 0;
-            const mins = Math.max(0, Math.round((Date.now() - new Date(s.updatedAt).getTime()) / 60000) || 0);
-            const agoTx = mins < 1 ? 'baru saja' : (mins < 60 ? `${mins} menit lalu` : `${Math.round(mins / 60)} jam lalu`);
+            const othDate = parseSafeDate(resolveSessionTs(s));
+            const mins = othDate ? Math.max(0, Math.round((Date.now() - othDate.getTime()) / 60000)) : null;
+            const agoTx = mins === null ? 'baru-baru ini' : (mins < 1 ? 'baru saja' : (mins < 60 ? `${mins} menit lalu` : `${Math.round(mins / 60)} jam lalu`));
             return `<div style="padding:8px 0;border-top:1px solid var(--divider);display:flex;align-items:center;justify-content:space-between;gap:8px">
               <div style="min-width:0">
                 <div style="font-size:13.5px;font-weight:700;color:var(--tx)">${escapeHtml(s.operator || 'Operator')}</div>
@@ -3687,7 +4400,7 @@ function enterHistoryPage() {
           <button type="button" class="btn btn-secondary btn-sm" style="width:auto" onclick="enterHistoryPage()">Coba Lagi</button></div>`;
         return;
       }
-      historySessions = res.sessions || [];
+      historySessions = (res.sessions || []).map(s => ({ ...s, updatedAt: resolveSessionTs(s) }));
       renderHistoryList();
     });
 }
@@ -3697,8 +4410,9 @@ function renderHistoryList() {
   const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
   const filtered = historySessions.filter(s => {
     if (!q) return true;
-    const dk = dashDateKey(s.updatedAt);
-    const hay = `${fmtTs(s.updatedAt)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${s.operator || ''} ${s.status}`.toLowerCase();
+    const ts = resolveSessionTs(s);
+    const dk = dashDateKey(ts);
+    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${s.operator || ''} ${s.status}`.toLowerCase();
     return hay.includes(q);
   });
   if (!filtered.length) {
@@ -3711,7 +4425,8 @@ function renderHistoryList() {
 
   const groupMapHist = new Map();
   filtered.forEach(s => {
-    const dk = dashDateKey(s.updatedAt) || 'tanpa-tanggal';
+    const ts = resolveSessionTs(s);
+    const dk = dashDateKey(ts) || 'tanpa-tanggal';
     let grp = groupMapHist.get(dk);
     if (!grp) {
       const lbl = dk === 'tanpa-tanggal' ? 'Tanpa Tanggal' : dashDateGroupLabel(dk);
@@ -3737,30 +4452,37 @@ function renderHistoryList() {
     metaParts.push(`${grp.sessions.length} sesi`);
     if (grp.draftCount) metaParts.push(`${grp.draftCount} draft`);
     const cardsHtml = grp.sessions.map(s => {
+      const isShared = s.status === 'shared';
       const isDraft = s.status === 'draft';
+      const isLive = isShared || isDraft;
+      const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || localStorage.getItem('sto_session_id') === s.sessionId);
       const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
       const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
       const done = (st.match || 0) + (st.over || 0) + (st.short || 0);
-      const timeTx = fmtShortTime(s.updatedAt) || fmtTs(s.updatedAt);
-      const icCls = isDraft ? 'warn' : 'ok';
-      const icSvg = isDraft ? SVG.warn : SVG.check;
-      const stColor = isDraft ? 'var(--warn)' : 'var(--green)';
+      const ts = resolveSessionTs(s);
+      const timeTx = fmtShortTime(ts) || fmtTs(ts);
+      const icCls = isLive ? 'warn' : 'ok';
+      const icSvg = isLive ? SVG.warn : SVG.check;
+      const stColor = isLive ? 'var(--warn)' : 'var(--green)';
+      const stLabel = isShared ? 'Berjalan' : (isDraft ? 'Draft' : 'Selesai');
+      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || 'Operator');
       return `
       <div class="mcard-row">
         <div class="mcard-3col">
           <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
           <div class="mcard-main">
-            <div class="mcard-title">${escapeHtml(s.operator || 'Operator')}</div>
+            <div class="mcard-title">${escapeHtml(opLabel)}</div>
             <div class="mcard-sub">${escapeHtml(timeTx)} · Terisi <strong>${done}/${st.total}</strong> item · Perlu Ulang <strong>${st.needRecount}</strong></div>
           </div>
           <div class="mcard-right">
             <div class="mcard-val" style="color:${stColor}">${st.ira}% IRA</div>
-            <div class="mcard-st" style="color:${stColor}">${isDraft ? 'Draft' : 'Selesai'}</div>
+            <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
           </div>
         </div>
         <div class="mcard-acts">
-          ${isDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}')">Lihat</button>
+          ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
+          ${isShared ? `<button type="button" class="btn btn-primary btn-sm" onclick="homeJoinSharedSession('${escapeHtml(s.sessionId)}','${escapeHtml(s.sheetName || '')}')">Gabung</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}',{live:${isLive ? 'true' : 'false'},sheetName:'${escapeHtml(s.sheetName || '')}'})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionPdf('${escapeHtml(s.sessionId)}')">PDF</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionExcel('${escapeHtml(s.sessionId)}')">Excel</button>
           ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" onclick="deleteDraftSession('${escapeHtml(s.sessionId)}')">Batalkan Draft</button>` : ''}
@@ -3782,21 +4504,28 @@ function renderHistoryList() {
     if (grp.draftCount) metaParts.push(`${grp.draftCount} draft`);
     const hdrRow = `<tr class="hist-group-row"><td colspan="7"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${escapeHtml(grp.label)}</span><span class="hist-group-meta-right">${escapeHtml(metaParts.join(' · '))}</span></div></td></tr>`;
     const bodyRows = grp.sessions.map(s => {
+      const isShared = s.status === 'shared';
       const isDraft = s.status === 'draft';
+      const isLive = isShared || isDraft;
+      const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || localStorage.getItem('sto_session_id') === s.sessionId);
       const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
       const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
       const done = (st.match || 0) + (st.over || 0) + (st.short || 0);
+      const ts = resolveSessionTs(s);
+      const statusTx = isShared ? 'Sedang Berjalan' : (isDraft ? 'Belum Selesai' : 'Selesai');
+      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || '-');
       return `<tr>
-        <td class="tnum" style="font-weight:700">${fmtTs(s.updatedAt)}</td>
-        <td><span class="status-pill" style="background:${isDraft ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isDraft ? 'var(--warn)' : 'var(--green)'}">${isDraft ? 'Belum Selesai' : 'Selesai'}</span></td>
-        <td>${escapeHtml(s.operator || '-')}</td>
+        <td class="tnum" style="font-weight:700">${fmtTs(ts)}</td>
+        <td><span class="status-pill" style="background:${isLive ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isLive ? 'var(--warn)' : 'var(--green)'}">${escapeHtml(statusTx)}</span></td>
+        <td>${escapeHtml(opLabel)}</td>
         <td class="num">${done}/${st.total}</td>
         <td class="num">${st.ira}%</td>
         <td class="num">${st.needRecount}</td>
         <td>
           <div class="table-actions">
-            ${isDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}')">Lihat</button>
+            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
+            ${isShared ? `<button type="button" class="btn btn-primary btn-sm" onclick="homeJoinSharedSession('${escapeHtml(s.sessionId)}','${escapeHtml(s.sheetName || '')}')">Gabung</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}',{live:${isLive ? 'true' : 'false'},sheetName:'${escapeHtml(s.sheetName || '')}'})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionPdf('${escapeHtml(s.sessionId)}')">PDF</button>
             <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionExcel('${escapeHtml(s.sessionId)}')">Excel</button>
             ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" onclick="deleteDraftSession('${escapeHtml(s.sessionId)}')">Batalkan</button>` : ''}
@@ -3852,11 +4581,12 @@ async function exportHistorySession(sessionId, kind) {
   const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
   const metaSheet = meta.sheetName || (appState.currentAccount && appState.currentAccount.sheetName) || '';
   const metaAcc = (metaSheet && typeof dashAccountByKey === 'function' ? dashAccountByKey(metaSheet) : null) || appState.currentAccount;
+  const resolvedDate = resolveSessionTs({ updatedAt: res.updatedAt, docConfig: docCfg, rows: res.rows }) || resolveSessionTs(meta);
   const exportMeta = {
     warehouseName: (metaAcc && metaAcc.name) || metaSheet || '-',
     sheetName: metaSheet || (metaAcc && metaAcc.sheetName) || '-',
     operator: meta.operator || docCfg.operator || '',
-    date: res.updatedAt || meta.updatedAt || '',
+    date: resolvedDate,
     cutOffAt: docCfg.cutOffAt || '',
     samplingType: docCfg.samplingType || '',
     zoneFilter: docCfg.zoneFilter || '',
@@ -3870,58 +4600,149 @@ async function exportHistorySession(sessionId, kind) {
 }
 let _detailRows = [];
 let _detailMeta = null;
-function closeSessionDetail() { document.getElementById('modal-session-detail').classList.remove('open'); syncBodyModalLock(); }
-async function openSessionDetail(sessionId) {
-  const meta = historySessions.find(x => x.sessionId === sessionId)
-    || _dash.sessions.find(x => x.sessionId === sessionId) || {};
-  const acc = (meta.sheetName && dashAccountByKey(meta.sheetName))
-    || (_dash.warehouseKey && _dash.sessions.some(x => x.sessionId === sessionId) && dashAccountByKey(_dash.warehouseKey))
-    || appState.currentAccount;
+let _detailPollTimer = null;
+let _detailReqSeq = 0;
+
+function stopDetailLivePoll() {
+  if (_detailPollTimer) { clearTimeout(_detailPollTimer); _detailPollTimer = null; }
+}
+
+function closeSessionDetail() {
+  stopDetailLivePoll();
+  document.getElementById('modal-session-detail')?.classList.remove('open');
+  syncBodyModalLock();
+}
+
+async function openSessionDetail(sessionId, opts) {
+  const o = opts || {};
+  const isSilent = !!o.silentReload;
+  const reqSeq = ++_detailReqSeq;
+  stopDetailLivePoll();
+
+  const meta = _homeLiveCache.items.find(x => x.sessionId === sessionId)
+    || historySessions.find(x => x.sessionId === sessionId)
+    || _dash.sessions.find(x => x.sessionId === sessionId)
+    || _homeRecentCache.sessions.find(x => x.sessionId === sessionId)
+    || {};
+  const sheetHint = o.sheetName
+    || meta.sheetName
+    || (_dash.warehouseKey && _dash.sessions.some(x => x.sessionId === sessionId) ? _dash.warehouseKey : '')
+    || (appState.currentAccount ? appState.currentAccount.sheetName : '');
+  const acc = (sheetHint && dashAccountByKey(sheetHint))
+    || appState.currentAccount
+    || (sheetHint ? { name: homeWarehouseDisplayName(sheetHint, meta.warehouseName), sheetName: sheetHint } : null);
   const cached = _dash.cache.get(sessionId);
   const body = document.getElementById('sd-body');
-  document.getElementById('sd-title').textContent = `Rincian Sesi${acc ? ' — ' + acc.name : ''}`;
-  body.innerHTML = renderSkeletonCards(3);
-  document.getElementById('modal-session-detail').classList.add('open');
-  resetModalScroll('modal-session-detail');
-  syncBodyModalLock();
+  const modal = document.getElementById('modal-session-detail');
+  const titleEl = document.getElementById('sd-title');
+  const whTitle = acc ? (acc.name || acc.sheetName) : (meta.warehouseName || '');
+
+  if (!isSilent) {
+    if (titleEl) titleEl.textContent = `${o.live ? 'Pemantauan STO Live' : 'Rincian Sesi'}${whTitle ? ' — ' + whTitle : ''}`;
+    body.innerHTML = renderSkeletonCards(3);
+    modal?.classList.add('open');
+    resetModalScroll('modal-session-detail');
+    syncBodyModalLock();
+  }
+
+  let localUnsynced = null;
+  try {
+    if (typeof StoLocalDB !== 'undefined' && StoLocalDB && typeof StoLocalDB.get === 'function') {
+      const rec = await StoLocalDB.get(sessionId);
+      const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+      const recUser = rec ? String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase() : '';
+      if (rec && !rec.isSharedSnapshot && !rec.synced && rec.payload && rec.payload.dataJson && (!myLow || !recUser || recUser === myLow)) {
+        const parsed = JSON.parse(rec.payload.dataJson);
+        if (Array.isArray(parsed)) {
+          localUnsynced = {
+            ok: true,
+            rows: parsed,
+            updatedAt: new Date(rec.updatedAt || Date.now()).toISOString(),
+            status: rec.payload.status || meta.status || 'draft',
+            operator: rec.payload.operator || appState.auth.username || '',
+            docConfig: rec.payload.docConfig || {}
+          };
+        }
+      }
+    }
+  } catch (e) {}
+  if (reqSeq !== _detailReqSeq || !modal?.classList.contains('open')) return;
+
   let res = null;
-  if (cached && cached.fromLocal) {
+  if (localUnsynced && (navigator.onLine === false || meta.status !== 'shared')) {
+    res = localUnsynced;
+  } else if (cached && cached.fromLocal && navigator.onLine === false) {
     res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
   } else if (navigator.onLine === false && cached) {
     res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
   } else {
     res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
-    if ((!res || !res.ok) && cached) {
-      res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
-    }
+    if ((!res || !res.ok) && localUnsynced) res = localUnsynced;
+    else if ((!res || !res.ok) && cached) res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
   }
+  if (reqSeq !== _detailReqSeq || !modal?.classList.contains('open')) return;
+
   if (!res || !res.ok) {
     if (res && res.authExpired) { closeSessionDetail(); return; }
-    body.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat sesi</h4><div style="font-size:12.5px">${escapeHtml((res && res.error) || '')}</div></div>`;
+    if (!isSilent) {
+      body.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat sesi</h4><div style="font-size:12.5px">${escapeHtml((res && res.error) || '')}</div></div>`;
+    }
     return;
   }
+
   _detailRows = res.rows || [];
   const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
+  const resolvedSheet = res.sheetName || sheetHint || '';
+  const resolvedAcc = (resolvedSheet && dashAccountByKey(resolvedSheet)) || acc;
+  const resolvedWh = (resolvedAcc && (resolvedAcc.name || resolvedAcc.sheetName)) || meta.warehouseName || resolvedSheet || '-';
+  const resolvedStatus = res.status || meta.status || 'final';
+  const isShared = resolvedStatus === 'shared' || !!meta.isShared || docCfg.samplingType === 'shared';
+  const isLive = resolvedStatus === 'draft' || resolvedStatus === 'shared' || (!!o.live && resolvedStatus !== 'final');
+  const resolvedUpd = resolveSessionTs({ updatedAt: res.updatedAt, docConfig: docCfg, rows: _detailRows }) || resolveSessionTs(meta);
+
+  if (titleEl) {
+    titleEl.textContent = `${isLive ? 'Pemantauan STO Live' : 'Rincian Sesi'}${resolvedWh && resolvedWh !== '-' ? ' — ' + resolvedWh : ''}`;
+  }
+
   _detailMeta = {
-    warehouseName: acc ? acc.name : '',
-    sheetName: acc ? acc.sheetName : '',
-    operator: meta.operator || docCfg.operator || '',
-    date: res.updatedAt || meta.updatedAt || '',
-    updatedAt: res.updatedAt || meta.updatedAt || '',
+    warehouseName: resolvedWh,
+    sheetName: resolvedSheet,
+    operator: res.operator || meta.operator || docCfg.operator || '',
+    participants: Array.isArray(res.participants) && res.participants.length ? res.participants : (meta.participants || []),
+    isShared,
+    date: resolvedUpd,
+    updatedAt: resolvedUpd,
     cutOffAt: docCfg.cutOffAt || '',
-    status: res.status || meta.status || 'final',
+    status: resolvedStatus,
     samplingType: docCfg.samplingType || '',
     zoneFilter: docCfg.zoneFilter || '',
     includeZeroStock: docCfg.includeZeroStock,
+    requireTag: !!docCfg.requireTag,
     samplingPercent: docCfg.samplingPercent,
     totalMasterCount: docCfg.totalMasterCount,
     tolerancePercent: getTol(docCfg.tolerancePercent, appState.config.tolerancePercent)
   };
+
+  const modalBodyEl = modal ? modal.querySelector('.modal-body') : null;
+  const prevModalScroll = (isSilent && modalBodyEl) ? modalBodyEl.scrollTop : 0;
+
   renderStoAuditReport('sd-body', _detailRows, _detailMeta, {
-    mode: 'history',
+    mode: isLive ? 'live' : 'history',
+    preserveState: isSilent,
+    onRefresh: isLive ? () => openSessionDetail(sessionId, { ...o, live: true, sheetName: resolvedSheet, silentReload: true }) : null,
     onExportPdf: () => exportPdf(_detailRows, _detailMeta),
     onExportExcel: () => exportExcel(_detailRows, _detailMeta)
   });
+
+  if (isSilent && modalBodyEl) modalBodyEl.scrollTop = prevModalScroll;
+
+  if (isLive && modal?.classList.contains('open')) {
+    _detailPollTimer = setTimeout(() => {
+      if (modal.classList.contains('open') && !document.hidden) {
+        openSessionDetail(sessionId, { ...o, live: true, sheetName: resolvedSheet, silentReload: true });
+      }
+    }, 12000);
+  }
 }
 
 function exportHistorySessionPdf(sessionId) { return exportHistorySession(sessionId, 'pdf'); }
@@ -4049,49 +4870,24 @@ async function showLocalResumeBanner() {
 //  unrecorded    : sistem = 0, fisik > 0 -> stok tidak tercatat di sistem, perlu investigasi
 //  criticalShort : sistem > 0, fisik = 0 -> kehilangan stok total, prioritas investigasi tertinggi
 function formatDateOnly(val) {
-  if (val === null || val === undefined || val === '') return '-';
-  let d;
-  if (val instanceof Date) {
-    d = val;
-  } else if (typeof val === 'number' && isFinite(val)) {
-    // Serial tanggal Excel/Google Sheets (hari sejak 30 Des 1899)
-    d = new Date(Math.round((val - 25569) * 86400000));
-  } else {
-    const s = String(val).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      const [y, m, dd] = s.slice(0, 10).split('-');
-      return `${dd}/${m}/${y}`;
-    }
-    d = new Date(s);
+  if (val === null || val === undefined || val === '' || val === '-') return '-';
+  const s = typeof val === 'string' ? val.trim() : '';
+  if (s && /^\d{4}-\d{2}-\d{2}/.test(s)) {
+    const [y, m, dd] = s.slice(0, 10).split('-');
+    return `${dd}/${m}/${y}`;
   }
-  if (!d || isNaN(d.getTime())) return '-';
+  const d = parseSafeDate(val);
+  if (!d) return '-';
   return d.toLocaleDateString('id-ID');
 }
 
 function calcStockAgeDays(dateVal, refIso) {
   if (dateVal === null || dateVal === undefined || dateVal === '' || dateVal === '-') return null;
-  let arrUtc = null;
-  if (dateVal instanceof Date) {
-    if (!isNaN(dateVal.getTime())) arrUtc = Date.UTC(dateVal.getFullYear(), dateVal.getMonth(), dateVal.getDate());
-  } else if (typeof dateVal === 'number' && isFinite(dateVal)) {
-    const d = new Date(Math.round((dateVal - 25569) * 86400000));
-    if (!isNaN(d.getTime())) arrUtc = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate());
-  } else {
-    const s = String(dateVal).trim();
-    if (/^\d{4}-\d{2}-\d{2}/.test(s)) {
-      const [y, m, dd] = s.slice(0, 10).split('-').map(Number);
-      if (y && m >= 1 && m <= 12 && dd >= 1 && dd <= 31) arrUtc = Date.UTC(y, m - 1, dd);
-    } else if (/^\d{2}\/\d{2}\/\d{4}$/.test(s)) {
-      const [dd, m, y] = s.split('/').map(Number);
-      if (y && m >= 1 && m <= 12 && dd >= 1 && dd <= 31) arrUtc = Date.UTC(y, m - 1, dd);
-    } else {
-      const d = new Date(s);
-      if (!isNaN(d.getTime())) arrUtc = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
-    }
-  }
-  if (arrUtc === null || !isFinite(arrUtc)) return null;
-  const ref = refIso ? new Date(refIso) : new Date();
-  const refValid = !isNaN(ref.getTime()) ? ref : new Date();
+  const d = parseSafeDate(dateVal);
+  if (!d) return null;
+  const arrUtc = Date.UTC(d.getFullYear(), d.getMonth(), d.getDate());
+  const refParsed = refIso ? parseSafeDate(refIso) : null;
+  const refValid = refParsed || new Date();
   const refUtc = Date.UTC(refValid.getFullYear(), refValid.getMonth(), refValid.getDate());
   const days = Math.floor((refUtc - arrUtc) / 86400000);
   return days >= 0 ? days : null;
@@ -4113,8 +4909,10 @@ function formatSamplingScope(cfg) {
 
 function formatDurationId(startIso, endIso) {
   if (!startIso || !endIso) return '';
-  const s = new Date(startIso).getTime();
-  const e = new Date(endIso).getTime();
+  const sd = parseSafeDate(startIso);
+  const ed = parseSafeDate(endIso);
+  if (!sd || !ed) return '';
+  const s = sd.getTime(), e = ed.getTime();
   if (!isFinite(s) || !isFinite(e) || e < s) return '';
   const mins = Math.round((e - s) / 60000);
   if (mins < 1) return '<1 mnt';
@@ -4300,10 +5098,21 @@ function updateSamplingStatsUi(rows) {
   const total = evalUnits(rows).length;
   const blind = isSessionBlind();
   const te = document.getElementById('smp-total'); if (te) te.textContent = total;
-  const fe = document.getElementById('smp-filled'); if (fe) fe.textContent = counted;
+  const fe = document.getElementById('smp-filled');
+  const prevFilled = fe ? fe.textContent : '';
+  const nextFilled = String(counted);
+  if (fe) {
+    fe.textContent = nextFilled;
+    if (prevFilled && prevFilled !== nextFilled) triggerPop(fe);
+  }
   const iraEl = document.getElementById('smp-ira');
+  const prevIra = iraEl ? iraEl.textContent : '';
+  const nextIra = blind ? `Mode Buta / ${needRecount}` : `${iraLabel(ira, counted)} / ${needRecount}`;
   const iraCard = document.getElementById('smp-ira-card');
-  if (iraEl) iraEl.textContent = blind ? `Mode Buta / ${needRecount}` : `${iraLabel(ira, counted)} / ${needRecount}`;
+  if (iraEl) {
+    iraEl.textContent = nextIra;
+    if (prevIra && prevIra !== nextIra) triggerPop(iraEl);
+  }
   if (iraCard) {
     iraCard.classList.remove('ira-good', 'ira-warn', 'ira-bad');
     if (!blind) iraCard.classList.add(ira >= 98 ? 'ira-good' : (ira >= 90 ? 'ira-warn' : 'ira-bad'));
@@ -4498,6 +5307,7 @@ function renderStatusChips(total, pending, recount) {
 }
 
 function setStatusFilter(key) {
+  hapticTap(6);
   smpStatusFilter = (smpStatusFilter === key && key !== 'all') ? 'all' : key;
   smpRenderLimit = SMP_PAGE;
   renderSamplingList();
@@ -4533,6 +5343,7 @@ function updateWalkToggleUi() {
 }
 
 function toggleWalkMode() {
+  hapticTap(8);
   walkMode = !walkMode;
   try { localStorage.setItem('sto_walk_mode', walkMode ? '1' : '0'); } catch (e) {}
   smpRenderLimit = SMP_PAGE;
@@ -4881,6 +5692,7 @@ async function walkSave() {
   renderWalkLog();
   scheduleAutosave();
   scheduleIraRefresh();
+  hapticTap(10);
   showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
 }
@@ -5356,6 +6168,7 @@ function saveNewItem() {
 function toggleItemGroup(anchorIdx) {
   const r = appState.rows[anchorIdx];
   if (!r) return;
+  hapticTap(6);
   const gKey = materialGroupKey(r, anchorIdx);
   if (expandedGroups.has(gKey)) expandedGroups.delete(gKey); else expandedGroups.add(gKey);
   renderSamplingList();
@@ -5631,10 +6444,18 @@ function saveItemNow(idx) {
   clearTimeout(_localTimer);
   clearTimeout(samplingSaveTimer);
   _savePending = false;
+  hapticTap(8);
   const setLbl = (tx) => { const el = document.getElementById(`smp-savebtn-${idx}`); if (el) el.textContent = tx; };
   setLbl('Menyimpan...');
   saveSamplingSession('draft', false).then(data => {
-    if (data && data.ok) setLbl('Tersimpan ✓');
+    if (data && data.ok) {
+      setLbl('Tersimpan ✓');
+      const r = appState.rows && appState.rows[idx];
+      if (r) {
+        const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(r, idx))}`);
+        flashCardEl(gcard);
+      }
+    }
     else if (data && data.tooLarge) setLbl('Terlalu besar ⚠');
     else if (data && data.authExpired) setLbl('Login ulang ⚠');
     else setLbl('Di HP, belum sinkron');
@@ -5654,6 +6475,7 @@ function stampRowAudit(r) {
 function updateStokFisik(idx, value) {
   const r = appState.rows[idx];
   if (!r) return;
+  const wasEmpty = !hasStokValue(r.stokFisik);
   const trimmed = String(value ?? '').trim();
   if (trimmed === '') {
     r.stokFisik = '';
@@ -5685,6 +6507,11 @@ function updateStokFisik(idx, value) {
   }
   invalidateGroups();
   refreshItemBadge(idx);
+  if (wasEmpty && trimmed !== '') {
+    hapticTap(8);
+    const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(r, idx))}`);
+    flashCardEl(gcard);
+  }
 
   scheduleAutosave(() => notifyIfBadVariance(idx));
 }
@@ -5692,6 +6519,7 @@ function updateStokFisik(idx, value) {
 function toggleRowRecounted(idx) {
   const r = appState.rows[idx];
   if (!r) return;
+  hapticTap(8);
   const next = !r.recounted;
   const op = appState.auth.username || appState.config.username || '';
   const ts = next ? new Date().toISOString() : '';
@@ -5724,6 +6552,10 @@ function toggleRowRecounted(idx) {
     refreshItemBadge(idx);
     if (walkMode) renderWalkLog();
     scheduleAutosave();
+  }
+  if (next) {
+    const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(r, idx))}`);
+    flashCardEl(gcard);
   }
   showToast(next ? 'Ditandai sudah hitung ulang' : 'Tanda hitung ulang dibatalkan', next ? 'success' : 'info');
 }
@@ -6014,7 +6846,10 @@ async function flushPendingStoSessions() {
     stoFlushInFlight = false;
   }
 }
-window.addEventListener('online', flushPendingStoSessions);
+window.addEventListener('online', () => {
+  flushPendingStoSessions();
+  if (typeof autoSyncAccountsOnOpen === 'function' && !(appState.accounts && appState.accounts.length)) autoSyncAccountsOnOpen();
+});
 window.addEventListener('pagehide', () => { flushAutosaveNow(); if (typeof shSaveLocalSnap === 'function') shSaveLocalSnap(); });
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) { flushAutosaveNow(); if (typeof shSaveLocalSnap === 'function') shSaveLocalSnap(); return; }
@@ -6580,18 +7415,88 @@ function shStop() {
   shUpdateFinishBtn();
 }
 
-// v4.48: umur sesi untuk banner/dialog (G1/G3)
-// v4.50: format tanggal aman — tidak pernah menampilkan "Invalid Date"
-function fmtTs(v) { const d = new Date(v); return (v === '' || v == null || isNaN(d.getTime())) ? 'Tanggal tidak tersedia' : d.toLocaleString('id-ID'); }
+// v4.60: parsing tanggal aman (ISO, DD/MM/YYYY, HH.mm.ss ID locale, epoch ms, serial Sheets) + fallback sesi
+function parseSafeDate(v) {
+  if (v === '' || v === null || v === undefined) return null;
+  if (v instanceof Date) return isNaN(v.getTime()) ? null : v;
+  if (typeof v === 'number') {
+    if (!isFinite(v)) return null;
+    if (v > 20000 && v < 80000) {
+      const dSer = new Date(Math.round((v - 25569) * 86400000));
+      return isNaN(dSer.getTime()) ? null : dSer;
+    }
+    if (v > 1e9 && v < 1e10) {
+      const dSec = new Date(v * 1000);
+      return isNaN(dSec.getTime()) ? null : dSec;
+    }
+    const dNum = new Date(v);
+    return isNaN(dNum.getTime()) ? null : dNum;
+  }
+  const s = String(v).trim();
+  if (!s || s === '-' || s === 'Tanggal tidak tersedia' || s === 'Waktu belum tercatat' || s === 'Invalid Date') return null;
+  if (/^\d+(\.\d+)?$/.test(s)) return parseSafeDate(Number(s));
+
+  let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})$/);
+  if (m) {
+    const dOnly = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+    return isNaN(dOnly.getTime()) ? null : dOnly;
+  }
+  m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})[ T](\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?$/);
+  if (m) {
+    const dLocal = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4]), Number(m[5]), Number(m[6] || 0));
+    return isNaN(dLocal.getTime()) ? null : dLocal;
+  }
+  m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[,\sT]+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?(?:\s*(AM|PM))?)?$/i);
+  if (m) {
+    const a = Number(m[1]), b = Number(m[2]), y = Number(m[3]);
+    let day = a, mon = b;
+    if (b > 12 && a <= 12) { mon = a; day = b; }
+    let hh = Number(m[4] || 0), mm = Number(m[5] || 0), ss = Number(m[6] || 0);
+    const ampm = (m[7] || '').toUpperCase();
+    if (ampm === 'PM' && hh < 12) hh += 12;
+    if (ampm === 'AM' && hh === 12) hh = 0;
+    const dId = new Date(y, mon - 1, day, hh, mm, ss);
+    return isNaN(dId.getTime()) ? null : dId;
+  }
+
+  let d = new Date(s);
+  if (isNaN(d.getTime())) {
+    const normalizedTime = s.replace(/\b(\d{1,2})\.(\d{2})(?:\.(\d{2}))?\b/, (_, h, mi, se) => h + ':' + mi + (se !== undefined ? ':' + se : ''));
+    if (normalizedTime !== s) d = new Date(normalizedTime);
+  }
+  return isNaN(d.getTime()) ? null : d;
+}
+
+function resolveSessionTs(s) {
+  if (!s || typeof s !== 'object') return '';
+  const dc = (s.docConfig && typeof s.docConfig === 'object') ? s.docConfig : {};
+  const cands = [s.updatedAt, s.finishedAt, dc.finishedAt, dc.cutOffAt, s.startedAt, s.date, s.savedAt];
+  for (let i = 0; i < cands.length; i++) {
+    const d = parseSafeDate(cands[i]);
+    if (d) return d.toISOString();
+  }
+  if (Array.isArray(s.rows)) {
+    for (let i = 0; i < s.rows.length; i++) {
+      const r = s.rows[i];
+      const d = parseSafeDate(r && (r.countedAt || r.recountedAt));
+      if (d) return d.toISOString();
+    }
+  }
+  return '';
+}
+
+function fmtTs(v) { const d = parseSafeDate(v); return d ? d.toLocaleString('id-ID') : 'Waktu belum tercatat'; }
 function shAgo(ts) {
-  const m = Math.round((Date.now() - new Date(ts).getTime()) / 60000);
+  const d = parseSafeDate(ts);
+  if (!d) return '-';
+  const m = Math.round((Date.now() - d.getTime()) / 60000);
   if (isNaN(m)) return '-';
   if (m < 1) return 'baru saja';
   if (m < 60) return m + ' menit lalu';
   if (m < 1440) return Math.round(m / 60) + ' jam lalu';
   return Math.round(m / 1440) + ' hari lalu';
 }
-function shIsStale(ts) { const t = new Date(ts).getTime(); return !isNaN(t) && Date.now() - t > 12 * 3600 * 1000; }
+function shIsStale(ts) { const d = parseSafeDate(ts); return !!d && (Date.now() - d.getTime()) > 12 * 3600 * 1000; }
 async function shAbortSession(sid) {
   const ok = await confirmDialog({ title: 'Tutup sesi bersama?', html: 'Sesi ditutup <b>tanpa hasil</b>: hitungan semua operator di sesi ini <b>tidak dipakai</b>, dan HP yang masih bergabung akan keluar. Gunakan hanya untuk sesi yang terlupa atau salah.', okText: 'Tutup sesi', cancelText: 'Batal' });
   if (ok !== 'ok') return;
@@ -6665,7 +7570,10 @@ async function sharedStartOrJoin(knownSid) {
       try {
         const b = await callApi('loadSession', { sessionId: sid }, { timeout: 45000 });
         if (b && b.authExpired) return;
-        if (b && b.ok && Array.isArray(b.rows) && b.rows.length) items = b.rows;
+        if (b && b.ok && Array.isArray(b.rows) && b.rows.length) {
+          const baseOnly = b.rows.filter(r => r && !r.rakAdded);
+          if (baseOnly.length) items = baseOnly;
+        }
       } catch (e) {}
     }
     if (!items.length) {
@@ -7064,6 +7972,7 @@ function calcBackspace() {
 }
 
 function calcInput(val) {
+  hapticTap(5);
   const operators = ['+', '-', '×', '÷'];
   if (val === '%') {
     const match = calcExpr.match(/(\d+\.?\d*)$/);
@@ -7091,6 +8000,7 @@ function calcInput(val) {
 let calcHadError = false;
 
 function calcEquals() {
+  hapticTap(8);
   try {
     let sanitized = calcExpr.replace(/×/g, '*').replace(/÷/g, '/').replace(/−/g, '-');
     // Ketikan wajar yg blm sempurna (mis. "12+" belum sempat lanjut angka, atau "12.")
@@ -7282,6 +8192,9 @@ function applyMultiLocResult() {
   const noteEl = document.getElementById(`smp-calcnote-${idx}`);
   if (noteEl) noteEl.value = note;
   closeCalcModal();
+  hapticTap(10);
+  const gcard = appState.rows[idx] ? document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(appState.rows[idx], idx))}`) : null;
+  flashCardEl(gcard);
   showToast(`Stok fisik diisi: ${total} (dari ${validRows.length} lokasi)`, 'success');
 }
 
@@ -7304,6 +8217,7 @@ function applyCalcResult(target) {
     if (qEl) { qEl.value = val; walkQtyHint(); }
     walkCalcNoteDraft = calcNoteDraft || '';
     closeCalcModal();
+    hapticTap(10);
     showToast(`Qty fisik diisi: ${val}`, 'success');
     setTimeout(() => { try { qEl?.focus(); } catch (e) {} }, 60);
     return;
@@ -7335,6 +8249,7 @@ function applyCalcResult(target) {
       }
     }
     closeCalcModal();
+    hapticTap(10);
     showToast(`Stok fisik diisi: ${val}`, 'success');
     return;
   }
@@ -7348,6 +8263,9 @@ function applyCalcResult(target) {
     if (noteEl) noteEl.value = calcNoteDraft;
   }
   closeCalcModal();
+  hapticTap(10);
+  const gcard = appState.rows[idx] ? document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(appState.rows[idx], idx))}`) : null;
+  flashCardEl(gcard);
   showToast(`Stok fisik diisi: ${val}`, 'success');
 }
 
@@ -7393,6 +8311,7 @@ function sessionSummary(rows, tolOverride) {
 }
 
 async function finishSampling() {
+  hapticTap(8);
   const btn = event?.target?.closest('button'); // ambil SEBELUM await: event hilang sesudahnya
   if (appState.shared) return sharedFinish(btn);
   if (!appState.sessionId || !(appState.rows || []).length) return;
@@ -7499,8 +8418,8 @@ const _stoReportRegistry = new Map();
 
 function fmtShortTime(ts) {
   if (!ts) return '';
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return '';
+  const d = parseSafeDate(ts);
+  if (!d) return '';
   return d.toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' });
 }
 
@@ -7538,7 +8457,7 @@ function buildStoAuditData(rows, meta) {
   const gm = groupMap(rows);
   const sm = sessionSummary(rows, tol);
   const fallbackOp = String(meta.operator || appState.auth.username || appState.config.username || '').trim();
-  const fallbackTs = meta.updatedAt || meta.date || '';
+  const fallbackTs = resolveSessionTs(meta) || meta.updatedAt || meta.date || '';
   const refAgeDate = fallbackTs || meta.cutOffAt || new Date().toISOString();
 
   let totalSistem = 0;
@@ -7701,6 +8620,7 @@ function buildStoAuditData(rows, meta) {
 
   const counts = {
     all: items.length,
+    counted: items.filter(x => x.hasValue).length,
     diff: items.filter(x => x.isDiff).length,
     recount: items.filter(x => x.needRecount).length,
     recountVerified: items.filter(x => x.needRecount && x.recounted).length,
@@ -7749,7 +8669,8 @@ function renderStoAuditReport(containerId, rows, meta, callbacks) {
   const container = document.getElementById(containerId);
   if (!container) return;
   const audit = buildStoAuditData(rows, meta);
-  const state = {
+  const prev = (callbacks && callbacks.preserveState) ? _stoReportRegistry.get(containerId) : null;
+  const state = (prev && prev.state) ? { ...prev.state } : {
     tab: 'all',
     lokasi: '',
     operator: '',
@@ -7824,6 +8745,7 @@ function paintStoAuditReport(containerId) {
 
   const q = (state.query || '').trim().toLowerCase();
   const filtered = audit.items.filter(it => {
+    if (state.tab === 'counted' && !it.hasValue) return false;
     if (state.tab === 'diff' && !it.isDiff) return false;
     if (state.tab === 'recount' && !it.needRecount) return false;
     if (state.tab === 'match' && !(it.hasValue && it.statusKey === 'match')) return false;
@@ -7852,7 +8774,7 @@ function paintStoAuditReport(containerId) {
 
   const shown = sorted.slice(0, state.limit);
   const iraCls = sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad');
-  const isDraft = meta.status === 'draft';
+  const isLive = meta.status === 'draft' || meta.status === 'shared' || callbacks.mode === 'live';
   const netSign = audit.netSelisih > 0 ? '+' : '';
   const whoSummary = meta.participants.length ? meta.participants.join(', ') : meta.operator;
   const whenStr = meta.updatedAt ? fmtTs(meta.updatedAt) : new Date().toLocaleString('id-ID');
@@ -8006,6 +8928,7 @@ function paintStoAuditReport(containerId) {
     </div>`;
 
   const actionBtns = [
+    callbacks.onRefresh ? `<button type="button" class="btn btn-secondary btn-sm" data-cid="${eid}" data-action="onRefresh" onclick="handleStoReportClick(this,'action')">Segarkan Data</button>` : '',
     callbacks.onExportPdf ? `<button type="button" class="btn btn-primary btn-sm" data-cid="${eid}" data-action="onExportPdf" onclick="handleStoReportClick(this,'action')">Export PDF</button>` : '',
     callbacks.onExportExcel ? `<button type="button" class="btn btn-secondary btn-sm" data-cid="${eid}" data-action="onExportExcel" onclick="handleStoReportClick(this,'action')">Export Excel</button>` : '',
     callbacks.onNewSession ? `<button type="button" class="btn btn-secondary btn-sm" data-cid="${eid}" data-action="onNewSession" onclick="handleStoReportClick(this,'action')">Mulai Sesi Baru</button>` : '',
@@ -8016,8 +8939,8 @@ function paintStoAuditReport(containerId) {
     <div class="sto-rpt-hero">
       <div class="sto-rpt-head-top">
         <div style="min-width:0;flex:1">
-          <div class="sto-rpt-kicker ${isDraft ? 'warn' : ''}">
-            ${isDraft ? SVG.warn : SVG.check} ${isDraft ? 'Sesi STO Belum Selesai' : 'Laporan Hasil STO · Selesai'}${meta.isShared ? ' · Sesi Bersama' : ''}
+          <div class="sto-rpt-kicker ${isLive ? 'warn' : ''}">
+            ${isLive ? SVG.warn : SVG.check} ${isLive ? 'STO Sedang Berjalan (Live)' : 'Laporan Hasil STO · Selesai'}${meta.isShared ? ' · Hitung Bersama' : (isLive ? ' · Draft' : '')}
           </div>
           <div class="sto-rpt-title">${esc(meta.warehouseName)}${meta.sheetName && meta.sheetName !== meta.warehouseName ? ` (${esc(meta.sheetName)})` : ''}</div>
           <div class="sto-rpt-meta">
@@ -8053,7 +8976,7 @@ function paintStoAuditReport(containerId) {
         </div>
         <div class="sto-rpt-kpi">
           <div class="sto-rpt-kpi-lbl">Total Qty Fisik / Sistem</div>
-          <div class="sto-rpt-kpi-val" style="font-size:20px">${fmtNumId(audit.totalFisik)} / ${fmtNumId(audit.totalSistem)}</div>
+          <div class="sto-rpt-kpi-val">${fmtNumId(audit.totalFisik)} / ${fmtNumId(audit.totalSistem)}</div>
           <div class="sto-rpt-kpi-sub">Selisih bersih: ${esc(netSign)}${fmtNumId(audit.netSelisih)}</div>
         </div>
       </div>
@@ -8079,16 +9002,17 @@ function paintStoAuditReport(containerId) {
     <div class="sto-rpt-toolbar">
       <div class="sto-rpt-tabs" role="tablist" aria-label="Filter status hasil STO">
         <button type="button" class="sto-rpt-tab ${state.tab === 'all' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="all" onclick="handleStoReportClick(this,'filter')">Semua (${counts.all})</button>
+        <button type="button" class="sto-rpt-tab ${state.tab === 'counted' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="counted" onclick="handleStoReportClick(this,'filter')">Sudah (${counts.counted})</button>
         <button type="button" class="sto-rpt-tab ${state.tab === 'diff' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="diff" onclick="handleStoReportClick(this,'filter')">Selisih (${counts.diff})</button>
         <button type="button" class="sto-rpt-tab ${state.tab === 'recount' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="recount" onclick="handleStoReportClick(this,'filter')">Perlu Ulang (${counts.recount})</button>
         <button type="button" class="sto-rpt-tab ${state.tab === 'match' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="match" onclick="handleStoReportClick(this,'filter')">Sesuai (${counts.match})</button>
         <button type="button" class="sto-rpt-tab ${state.tab === 'pending' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="pending" onclick="handleStoReportClick(this,'filter')">Belum (${counts.pending})</button>
       </div>
       <div class="sto-rpt-filters">
-        <select class="field-input" style="width:auto;min-width:165px" aria-label="Filter lokasi" data-cid="${eid}" onchange="updateStoReportState(this.dataset.cid, { lokasi: this.value })">
+        <select class="field-input" aria-label="Filter lokasi" data-cid="${eid}" onchange="updateStoReportState(this.dataset.cid, { lokasi: this.value })">
           ${locOptionsHtml}
         </select>
-        <input type="text" class="field-input" style="width:240px;max-width:100%" placeholder="Cari kode, nama, batch, operator..." value="${esc(state.query)}"
+        <input type="text" class="field-input" placeholder="Cari kode, nama, batch, operator..." value="${esc(state.query)}"
           data-sto-search="${eid}" oninput="updateStoReportState(this.dataset.stoSearch, { query: this.value })">
       </div>
     </div>
@@ -8204,8 +9128,8 @@ let _dashReqSeq = 0;
 function dashDateKey(ts) {
   if (!ts) return '';
   if (/^\d{4}-\d{2}-\d{2}$/.test(String(ts))) return String(ts);
-  const d = new Date(ts);
-  if (isNaN(d.getTime())) return '';
+  const d = parseSafeDate(ts);
+  if (!d) return '';
   return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
 }
 
@@ -8362,7 +9286,7 @@ async function dashLoadWarehouseSessions(forceRefresh) {
   cloudSessions.forEach(s => {
     seen.add(s.sessionId);
     const loc = localMap.get(s.sessionId);
-    const upd = (loc && !loc.synced) ? loc.updatedAt : (s.updatedAt || '');
+    const upd = (loc && !loc.synced) ? loc.updatedAt : (resolveSessionTs(s) || (loc && loc.updatedAt) || '');
     merged.push({
       sessionId: s.sessionId,
       sheetName: s.sheetName || sheetName,
@@ -8371,6 +9295,7 @@ async function dashLoadWarehouseSessions(forceRefresh) {
       area: s.area || '',
       updatedAt: upd,
       dateKey: dashDateKey(upd),
+      docConfig: s.docConfig || null,
       stats: s.stats || null,
       hasLocalUnsynced: !!(loc && !loc.synced)
     });
@@ -8417,7 +9342,7 @@ async function dashLoadWarehouseSessions(forceRefresh) {
     });
   });
 
-  merged.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+  merged.sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
   _dash.sessions = merged;
   _dash.loadingList = false;
   renderDashboard();
@@ -8476,7 +9401,8 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
         if (reqId !== _dashReqSeq) return;
         if (res && res.ok) {
           const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
-          const upd = res.updatedAt || s.updatedAt || '';
+          const rowsArr = Array.isArray(res.rows) ? res.rows : [];
+          const upd = resolveSessionTs({ updatedAt: res.updatedAt, docConfig: docCfg, rows: rowsArr }) || s.updatedAt || '';
           _dash.cache.set(s.sessionId, {
             sessionId: s.sessionId,
             sheetName: s.sheetName,
@@ -8484,7 +9410,7 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
             dateKey: dashDateKey(upd) || s.dateKey,
             status: res.status || s.status,
             operator: s.operator || docCfg.operator || '',
-            rows: Array.isArray(res.rows) ? res.rows : [],
+            rows: rowsArr,
             docConfig: docCfg,
             fromLocal: false
           });
@@ -9842,74 +10768,145 @@ function pushAccountsToCloud() {
   pushOne(0);
 }
 
-async function pullAccountsFromCloud(triggerBtn) {
+let _pullAccountsInFlight = null;
+
+async function pullAccountsFromCloud(triggerBtn, opts) {
+  const silent = !!(opts && opts.silent);
   const statusEl = document.getElementById('backup-manual-status');
   const accStatusEl = document.getElementById('accounts-pull-status');
   const setStatus = (html) => {
+    if (silent) return;
     if (statusEl) statusEl.innerHTML = html;
     if (accStatusEl) accStatusEl.innerHTML = html;
   };
   if (!appState.config.cloudSyncUrl) {
-    if (statusEl) showError('backup-manual-status', 'Atur Cloud Sync URL terlebih dahulu');
-    if (accStatusEl) showError('accounts-pull-status', 'Atur Cloud Sync URL terlebih dahulu');
-    showToast('Atur Cloud Sync URL terlebih dahulu', 'error');
-    return;
+    if (!silent) {
+      if (statusEl) showError('backup-manual-status', 'Atur Cloud Sync URL terlebih dahulu');
+      if (accStatusEl) showError('accounts-pull-status', 'Atur Cloud Sync URL terlebih dahulu');
+      showToast('Atur Cloud Sync URL terlebih dahulu', 'error');
+    }
+    return { ok: false, skipped: true };
+  }
+  if (silent && (navigator.onLine === false || !appState.auth.token)) {
+    return { ok: false, skipped: true };
   }
 
-  const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
-  if (triggerBtn) {
+  const origHtml = (!silent && triggerBtn) ? triggerBtn.innerHTML : '';
+  if (!silent && triggerBtn) {
     triggerBtn.disabled = true;
     triggerBtn.innerHTML = `${SVG.loader}<span>Menarik data...</span>`;
   }
   setStatus(`<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Mengambil daftar gudang dari spreadsheet...</span></div>`);
 
-  try {
-    const data = await callApi('listAccounts', {}, { timeout: 20000 });
-    if (data.authExpired) {
-      setStatus('');
-      return;
-    }
-    if (!data.ok) {
-      const errMsg = 'Gagal pull: ' + (data.error || 'Terjadi kesalahan');
+  const hadZero = (appState.accounts || []).length === 0;
+  let sharedPromise = _pullAccountsInFlight;
+  if (!sharedPromise) {
+    sharedPromise = (async () => {
+      try {
+        const data = await callApi('listAccounts', {}, { timeout: 20000 });
+        if (data && data.authExpired) return { ok: false, authExpired: true };
+        if (!data || !data.ok) return { ok: false, error: (data && data.error) || 'Terjadi kesalahan' };
+
+        const remoteNames = new Set();
+        let added = 0;
+        let changed = false;
+        (data.accounts || []).forEach(remote => {
+          if (!remote || !remote.sheetName) return;
+          const low = remote.sheetName.toLowerCase();
+          remoteNames.add(low);
+          const existing = appState.accounts.find(a => a.sheetName.toLowerCase() === low);
+          if (!existing) {
+            appState.accounts.push({
+              id: 'acc_' + Date.now() + '_' + added,
+              name: remote.sheetName,
+              sheetName: remote.sheetName,
+              createdAt: new Date().toISOString(),
+              cloudSynced: true
+            });
+            added++;
+            changed = true;
+          } else if (!existing.cloudSynced) {
+            existing.cloudSynced = true;
+            changed = true;
+          }
+        });
+
+        let autoSelected = false;
+        if (appState.currentAccount && appState.currentAccount.sheetName) {
+          const matched = appState.accounts.find(a => a.sheetName.toLowerCase() === appState.currentAccount.sheetName.toLowerCase());
+          if (matched && matched !== appState.currentAccount) {
+            appState.currentAccount = matched;
+            persistCurrentAccount();
+          }
+        } else if (!appState.currentAccount && appState.accounts.length === 1) {
+          appState.currentAccount = appState.accounts[0];
+          persistCurrentAccount();
+          autoSelected = true;
+        }
+
+        if (changed || added > 0) persistAccounts();
+        return { ok: true, added, total: appState.accounts.length, autoSelected, hadZero };
+      } catch (err) {
+        return { ok: false, error: (err && err.message) || 'Gagal terhubung ke cloud', networkError: true };
+      } finally {
+        _pullAccountsInFlight = null;
+        renderAccountsList();
+        refreshHomeSummary();
+        updateAccountBars();
+        if (document.getElementById('page-sampling')?.classList.contains('active') && !appState.currentAccount) {
+          renderSamplingGudangPicker(true);
+        }
+        if (document.getElementById('page-dashboard')?.classList.contains('active') && !_dash.warehouseKey && appState.accounts.length) {
+          enterDashboardPage(false);
+        }
+      }
+    })();
+    _pullAccountsInFlight = sharedPromise;
+    refreshHomeSummary();
+  }
+
+  const res = await sharedPromise;
+
+  if (!silent && triggerBtn) {
+    triggerBtn.disabled = false;
+    triggerBtn.innerHTML = origHtml;
+  }
+
+  if (res.authExpired) {
+    setStatus('');
+    return res;
+  }
+  if (!res.ok) {
+    if (!silent) {
+      const errMsg = res.networkError ? 'Gagal terhubung ke cloud: ' + res.error : 'Gagal pull: ' + res.error;
       if (statusEl) showError('backup-manual-status', errMsg);
       if (accStatusEl) showError('accounts-pull-status', errMsg);
       showToast(errMsg, 'error');
-      return;
     }
-    let added = 0;
-    (data.accounts || []).forEach(remote => {
-      if (!remote || !remote.sheetName) return;
-      const exists = appState.accounts.some(a => a.sheetName.toLowerCase() === remote.sheetName.toLowerCase());
-      if (!exists) {
-        appState.accounts.push({
-          id: 'acc_' + Date.now() + '_' + added,
-          name: remote.sheetName,
-          sheetName: remote.sheetName,
-          createdAt: new Date().toISOString(),
-          cloudSynced: true
-        });
-        added++;
-      }
-    });
-    persistAccounts();
-    renderAccountsList();
-    refreshHomeSummary();
-    updateAccountBars();
-    const msg = added ? `${added} gudang baru ditemukan & disinkron` : 'Semua gudang sudah sinkron, tidak ada yang baru';
+    return res;
+  }
+
+  if (silent) {
+    if (res.added > 0) {
+      const autoMsg = res.hadZero
+        ? `${res.added} gudang dimuat otomatis dari spreadsheet`
+        : `${res.added} gudang baru disinkron dari spreadsheet`;
+      showToast(autoMsg, 'success');
+    }
+  } else {
+    const msg = res.added ? `${res.added} gudang baru ditemukan & disinkron` : 'Semua gudang sudah sinkron, tidak ada yang baru';
     if (statusEl) showSuccess('backup-manual-status', msg);
     if (accStatusEl) showSuccess('accounts-pull-status', msg);
     showToast(msg, 'success');
-  } catch (err) {
-    const errMsg = 'Gagal terhubung ke cloud: ' + ((err && err.message) || '');
-    if (statusEl) showError('backup-manual-status', errMsg);
-    if (accStatusEl) showError('accounts-pull-status', errMsg);
-    showToast(errMsg, 'error');
-  } finally {
-    if (triggerBtn) {
-      triggerBtn.disabled = false;
-      triggerBtn.innerHTML = origHtml;
-    }
   }
+  return res;
+}
+
+function autoSyncAccountsOnOpen() {
+  if (!appState.config.cloudSyncUrl || !appState.auth.token || navigator.onLine === false) {
+    return Promise.resolve({ ok: false, skipped: true });
+  }
+  return pullAccountsFromCloud(null, { silent: true });
 }
 
 // ====== CLOUD SYNC URL MANAGEMENT ======
@@ -9928,6 +10925,7 @@ function saveCloudSyncUrl() {
   showSuccess('cloud-sync-status', 'Cloud Sync URL berhasil disimpan');
   showToast('Cloud Sync URL berhasil disimpan', 'success');
   refreshHomeSummary();
+  if (appState.auth.token) autoSyncAccountsOnOpen();
 }
 
 function testCloudConnection() {
@@ -9990,7 +10988,7 @@ async function saveGeneralSettings() {
     refreshHomeSummary();
     return;
   }
-  const company = document.getElementById('config-company').value;
+  const company = (document.getElementById('config-company').value || '').trim() || DEFAULT_COMPANY;
   const tolEl = document.getElementById('config-tolerance');
   const errEl = document.getElementById('tolerance-err');
   const rawTol = tolEl.value.trim();
@@ -10130,8 +11128,8 @@ function handleExcelUpload(event) {
       data.forEach(row => {
         const raw = row['Tanggal Kedatangan'];
         if (raw === undefined || raw === null || raw === '') { row['Tanggal Kedatangan'] = ''; return; }
-        let d = raw instanceof Date ? raw : new Date(raw);
-        if (isNaN(d.getTime())) { row['Tanggal Kedatangan'] = ''; return; }
+        const d = parseSafeDate(raw);
+        if (!d) { row['Tanggal Kedatangan'] = ''; return; }
         const pad = n => String(n).padStart(2, '0');
         row['Tanggal Kedatangan'] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
       });
@@ -10346,8 +11344,10 @@ function exportPdf(rowsArg, exportMeta) {
   const usableW = pageW - marginX * 2;
   const exportTol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
   const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
-  const metaDateObj = (exportMeta && exportMeta.date) ? new Date(exportMeta.date) : new Date();
-  const metaDateStr = isNaN(metaDateObj.getTime()) ? new Date().toLocaleDateString('id-ID') : metaDateObj.toLocaleDateString('id-ID');
+  const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))
+    ? (parseSafeDate(exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt) || new Date())
+    : new Date();
+  const metaDateStr = metaDateObj.toLocaleDateString('id-ID');
 
   // ---- Susun & klasifikasikan data (field name yang benar sesuai struktur appState.rows) ----
   const statusMeta = {
@@ -10678,8 +11678,10 @@ function exportExcel(rowsArg, exportMeta) {
   const whLabelSheet = metaSheet || '-';
   const exportTol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
   const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
-  const metaDateObj = (exportMeta && exportMeta.date) ? new Date(exportMeta.date) : new Date();
-  const metaDateStr = isNaN(metaDateObj.getTime()) ? new Date().toLocaleDateString('id-ID') : metaDateObj.toLocaleDateString('id-ID');
+  const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))
+    ? (parseSafeDate(exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt) || new Date())
+    : new Date();
+  const metaDateStr = metaDateObj.toLocaleDateString('id-ID');
   const statusLabel = {
     match: 'Sesuai',
     minor: 'Toleransi',
@@ -10910,6 +11912,7 @@ async function doLogin() {
     if (lanjutSesi) {
       loadConfig();
       refreshHomeSummary();
+      autoSyncAccountsOnOpen();
       if (typeof SH !== 'undefined' && SH && SH.status === 'shared') {
         shSchedulePoll(100);
         if (SH.queue && SH.queue.size) { SH.pushing = false; shFlush(); }
@@ -10987,7 +11990,8 @@ function applyServerConfig(cfg) {
     localStorage.setItem('sto_blind_count', appState.config.blindCount ? '1' : '0');
   }
   if (cfg.company !== undefined && (String(cfg.company).trim() !== '' || appState.auth.role !== 'admin')) {
-    appState.config.company = String(cfg.company || '');
+    const cleanCompany = String(cfg.company || '').trim();
+    appState.config.company = cleanCompany || DEFAULT_COMPANY;
     localStorage.setItem('sto_company', appState.config.company);
   }
 }
@@ -11005,9 +12009,13 @@ async function syncServerConfig() {
 }
 
 function loadConfig() {
+  syncRoleBodyClass();
   if (!appState.config.username && appState.auth.username) {
     appState.config.username = appState.auth.username;
     localStorage.setItem('sto_username', appState.auth.username);
+  }
+  if (!String(appState.config.company || '').trim()) {
+    appState.config.company = DEFAULT_COMPANY;
   }
   const isAdmin = appState.auth.role === 'admin';
   document.getElementById('cloud-sync-url').value = appState.config.cloudSyncUrl;
@@ -11030,7 +12038,7 @@ function loadConfig() {
       lockNote.innerHTML = '';
     } else {
       lockNote.style.display = 'block';
-      lockNote.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:0">${SVG.info}<span>Nama perusahaan, toleransi selisih, dan mode hitung buta diatur oleh Admin.</span></div>`;
+      lockNote.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:0">${SVG.info}<span>Nama perusahaan, batas selisih, dan sembunyikan angka sistem diatur oleh Admin.</span></div>`;
     }
   }
   document.getElementById('account-username').textContent = appState.auth.username || '-';
@@ -11042,6 +12050,7 @@ function initAppAfterLogin() {
   loadConfig();
   showPage('page-home');
   syncServerConfig();
+  autoSyncAccountsOnOpen();
 }
 
 document.addEventListener('keydown', (e) => {
@@ -11055,6 +12064,7 @@ document.addEventListener('keydown', (e) => {
   if (document.getElementById('modal-settings')?.classList.contains('open')) { toggleSettingsMenu(); return; }
 });
 
+syncRoleBodyClass();
 if (!appState.auth.token) {
   document.getElementById('login-overlay').style.display = 'flex';
   if (!appState.config.cloudSyncUrl) document.getElementById('login-cloud-wrap').style.display = 'block';

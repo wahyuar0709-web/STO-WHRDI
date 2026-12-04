@@ -78,7 +78,7 @@ const AUDIT_HEADERS = ['timestamp', 'actor', 'role', 'action', 'target', 'summar
 
 // Aksi yang HANYA membaca: tidak butuh kunci global (tidak antre di belakang autosave operator lain).
 const READ_ACTIONS = [
-  'getMaster', 'load', 'loadSession', 'listGroupSessions', 'getTrend',
+  'getMaster', 'load', 'loadSession', 'listGroupSessions', 'listActiveSessions', 'getTrend',
   'getTemplate', 'validateStructure', 'listAccounts', 'adminListUsers',
   'adminGetAuditLog', 'getConfig', 'sharedList', 'sharedPull'
 ];
@@ -181,6 +181,9 @@ function doPost(e) {
         break;
       case 'listGroupSessions':
         result = handleListGroupSessions(body);
+        break;
+      case 'listActiveSessions':
+        result = handleListActiveSessions(body, auth);
         break;
       case 'getTrend':
         result = handleGetTrend(body);
@@ -358,7 +361,7 @@ function getServerConfig() {
   const cfg = {
     tolerancePercent: DEFAULT_TOLERANCE_PERCENT,
     blindCount: false,
-    company: '',
+    company: 'PT RAYARD DELI INDONESIA',
     updatedAt: '',
     updatedBy: ''
   };
@@ -383,8 +386,8 @@ function getServerConfig() {
         cfg.blindCount = (b === true || b === 1 || String(b) === '1' || String(b).toLowerCase() === 'true');
         if (!cfg.updatedAt && map.blindCount.updatedAt) cfg.updatedAt = map.blindCount.updatedAt;
       }
-      if (map.company !== undefined) {
-        cfg.company = String(map.company.val || '');
+      if (map.company !== undefined && String(map.company.val || '').trim() !== '') {
+        cfg.company = String(map.company.val || '').trim();
       }
     }
   } catch (e) {}
@@ -1088,25 +1091,31 @@ function handleSaveSession(body, auth) {
   let cutOffAt = rawDocCfg.cutOffAt || now;
   let sessionTol = resolveTolerance(rawDocCfg.tolerancePercent, cfg.tolerancePercent);
   let sessionBlind = (rawDocCfg.blindCount !== undefined) ? !!rawDocCfg.blindCount : !!cfg.blindCount;
+  const sessHeaders = sh.getRange(1, 1, 1, Math.max(SESSION_HEADERS.length, sh.getLastColumn())).getValues()[0];
+  const idxStatus = findHeaderCol(sessHeaders, 'status', 2);
+  const idxDocConfig = findHeaderCol(sessHeaders, 'docConfig', 3);
+  const idxOperator = findHeaderCol(sessHeaders, 'operator', 5);
+  const idxUpdatedAt = findHeaderCol(sessHeaders, 'updatedAt', 10);
   if (rowIdx > 0) {
-    const metaVals = sh.getRange(rowIdx, 3, 1, 9).getValues()[0]; // col 3=status, 4=docConfig, 6=operator, 11=updatedAt
-    const existingStatus = metaVals[0];
-    const existingDocRaw = metaVals[1];
-    const existingOperator = String(metaVals[3] || '').trim();
-    const existingUpdatedAt = toIsoSafe(metaVals[8]);
+    const rowWidth = Math.max(SESSION_HEADERS.length, sessHeaders.length);
+    const existingRow = sh.getRange(rowIdx, 1, 1, rowWidth).getValues()[0];
+    const existingStatus = existingRow[idxStatus];
+    const existingDocRaw = existingRow[idxDocConfig];
+    const existingOperator = String(existingRow[idxOperator] || '').trim();
+    let oldDocObj = {};
+    try {
+      const parsedDoc = JSON.parse(existingDocRaw || '{}');
+      if (parsedDoc && typeof parsedDoc === 'object') oldDocObj = parsedDoc;
+    } catch (e) {}
+    const existingUpdatedAt = toIsoSafe(existingRow[idxUpdatedAt]) || toIsoSafe(oldDocObj.finishedAt) || toIsoSafe(oldDocObj.cutOffAt);
     if (existingOperator && auth && existingOperator.toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
       return { ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: sesi ini milik operator lain (' + existingOperator + ').' };
     }
-    try {
-      const oldDoc = JSON.parse(existingDocRaw || '{}');
-      if (oldDoc && typeof oldDoc === 'object') {
-        if (oldDoc.cutOffAt) cutOffAt = oldDoc.cutOffAt;
-        if (oldDoc.tolerancePercent !== undefined && oldDoc.tolerancePercent !== null && oldDoc.tolerancePercent !== '') {
-          sessionTol = resolveTolerance(oldDoc.tolerancePercent, cfg.tolerancePercent);
-        }
-        if (oldDoc.blindCount !== undefined) sessionBlind = !!oldDoc.blindCount;
-      }
-    } catch (e) {}
+    if (oldDocObj.cutOffAt) cutOffAt = oldDocObj.cutOffAt;
+    if (oldDocObj.tolerancePercent !== undefined && oldDocObj.tolerancePercent !== null && oldDocObj.tolerancePercent !== '') {
+      sessionTol = resolveTolerance(oldDocObj.tolerancePercent, cfg.tolerancePercent);
+    }
+    if (oldDocObj.blindCount !== undefined) sessionBlind = !!oldDocObj.blindCount;
 
     // Sesi final TERKUNCI PERMANEN (tidak bisa diturunkan jadi draft maupun ditimpa ulang).
     if (existingStatus === 'final') {
@@ -1152,8 +1161,10 @@ function handleSaveSession(body, auth) {
 
   if (rowIdx > 0) {
     sh.getRange(rowIdx, 1, 1, rowValues.length).setValues([rowValues]);
+    if (idxUpdatedAt >= 0 && idxUpdatedAt !== 10) sh.getRange(rowIdx, idxUpdatedAt + 1).setValue(now);
   } else {
     sh.appendRow(rowValues);
+    if (idxUpdatedAt >= 0 && idxUpdatedAt !== 10) sh.getRange(sh.getLastRow(), idxUpdatedAt + 1).setValue(now);
   }
 
   if (status === 'final') {
@@ -1169,34 +1180,98 @@ function handleSaveSession(body, auth) {
   };
 }
 
+function extractSessionParticipants(rows, fallbackOp) {
+  const seen = {};
+  const names = [];
+  let maxRowTs = '';
+  (Array.isArray(rows) ? rows : []).forEach(r => {
+    if (!r) return;
+    if (r.countedAt) {
+      const iso = toIsoSafe(r.countedAt);
+      if (iso && (!maxRowTs || iso > maxRowTs)) maxRowTs = iso;
+    }
+    if (Array.isArray(r.operators)) {
+      r.operators.forEach(o => {
+        const nm = String((o && o.op) || '').trim();
+        if (nm && !seen[nm.toLowerCase()]) { seen[nm.toLowerCase()] = true; names.push(nm); }
+        if (o && o.ts) {
+          const oIso = toIsoSafe(o.ts);
+          if (oIso && (!maxRowTs || oIso > maxRowTs)) maxRowTs = oIso;
+        }
+      });
+    }
+    if (r.countedBy) {
+      String(r.countedBy).split(',').forEach(part => {
+        const nm = part.trim();
+        if (nm && !seen[nm.toLowerCase()]) { seen[nm.toLowerCase()] = true; names.push(nm); }
+      });
+    }
+  });
+  if (!names.length && fallbackOp) names.push(String(fallbackOp).trim());
+  return { participants: names, lastCountAt: maxRowTs };
+}
+
 function handleLoadSession(body) {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh) return { ok: false, error: 'Belum ada sesi tersimpan' };
 
   const sessionId = body.sessionId;
   const data = sh.getDataRange().getValues();
-  const headers = data[0];
-  const idxSessionId = headers.indexOf('sessionId');
-  const idxStatus = headers.indexOf('status');
-  const idxDocConfig = headers.indexOf('docConfig');
-  const idxDataJson = headers.indexOf('dataJson');
-  const idxUpdatedAt = headers.indexOf('updatedAt');
-  const idxCloudSynced = headers.indexOf('cloudSynced');
+  const headers = data[0] || SESSION_HEADERS;
+  const idxSessionId = findHeaderCol(headers, 'sessionId', 0);
+  const idxSheetName = findHeaderCol(headers, 'sheetName', 1);
+  const idxStatus = findHeaderCol(headers, 'status', 2);
+  const idxDocConfig = findHeaderCol(headers, 'docConfig', 3);
+  const idxDataJson = findHeaderCol(headers, 'dataJson', 4);
+  const idxOperator = findHeaderCol(headers, 'operator', 5);
+  const idxUpdatedAt = findHeaderCol(headers, 'updatedAt', 10);
+  const idxCloudSynced = findHeaderCol(headers, 'cloudSynced', 9);
+  const serverTol = getServerConfig().tolerancePercent;
 
   for (let i = 1; i < data.length; i++) {
     if (data[i][idxSessionId] === sessionId) {
+      const sheetName = String(data[i][idxSheetName] || '');
+      const st = String(data[i][idxStatus] || 'final');
+      const op = String(data[i][idxOperator] || '');
       let docConfig = {};
       let rows = [];
       try { docConfig = JSON.parse(data[i][idxDocConfig] || '{}'); } catch (e) {}
-      try { rows = JSON.parse(readDataJson(data[i], idxDataJson) || '[]'); } catch (e) {}
+      const sessionTol = resolveTolerance(docConfig.tolerancePercent, serverTol);
+      if (st === 'shared') {
+        try {
+          let baseRows = null;
+          if (docConfig && docConfig.hasBaseline) {
+            const parsedBase = JSON.parse(readDataJson(data[i], idxDataJson) || '[]');
+            if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
+          }
+          rows = shBuildAuthoritativeRows(sheetName, sessionId, sessionTol, baseRows);
+        } catch (e) { rows = []; }
+      } else {
+        try { rows = JSON.parse(readDataJson(data[i], idxDataJson) || '[]'); } catch (e) {}
+      }
+      const partInfo = extractSessionParticipants(rows, op);
+      const presNames = st === 'shared'
+        ? shPresence(sessionId, null).map(p => p.u).filter(Boolean)
+        : [];
+      const mergedParticipants = partInfo.participants.slice();
+      const partLow = {};
+      mergedParticipants.forEach(n => { partLow[n.toLowerCase()] = true; });
+      presNames.forEach(n => {
+        if (!partLow[String(n).toLowerCase()]) { partLow[String(n).toLowerCase()] = true; mergedParticipants.push(n); }
+      });
+      const resolvedUpdatedAt = partInfo.lastCountAt || toIsoSafe(data[i][idxUpdatedAt]) || toIsoSafe(docConfig.finishedAt) || toIsoSafe(docConfig.cutOffAt) || '';
       return {
         ok: true,
         sessionId: sessionId,
-        status: data[i][idxStatus],
+        sheetName: sheetName,
+        status: st,
+        operator: op,
+        participants: mergedParticipants,
         docConfig: docConfig,
         rows: rows,
+        stats: computeSessionStats(rows, sessionTol),
         cloudSynced: data[i][idxCloudSynced] === 'yes',
-        updatedAt: toIsoSafe(data[i][idxUpdatedAt])
+        updatedAt: resolvedUpdatedAt
       };
     }
   }
@@ -1316,11 +1391,67 @@ function computeSessionStats(rows, tolerancePercent) {
   return stats;
 }
 
-// v3.7: normalisasi tanggal dari sheet (Date / teks / kosong) ke ISO; '' bila tidak valid -> klien tidak lagi menampilkan "Invalid Date".
+function findHeaderCol(headers, name, fallbackIdx) {
+  const target = String(name || '').trim().toLowerCase();
+  if (Array.isArray(headers)) {
+    for (let i = 0; i < headers.length; i++) {
+      if (String(headers[i] || '').trim().toLowerCase() === target) return i;
+    }
+  }
+  return fallbackIdx !== undefined ? fallbackIdx : -1;
+}
+
+// v3.8: normalisasi tanggal dari sheet (Date / teks / ID locale / epoch / serial Sheets) ke ISO.
 function toIsoSafe(v) {
   try {
     if (v === '' || v === null || v === undefined) return '';
-    const d = (v instanceof Date) ? v : new Date(v);
+    if (v instanceof Date) return isNaN(v.getTime()) ? '' : v.toISOString();
+    if (typeof v === 'number') {
+      if (!isFinite(v)) return '';
+      if (v > 20000 && v < 80000) {
+        const dSerial = new Date(Math.round((v - 25569) * 86400000));
+        return isNaN(dSerial.getTime()) ? '' : dSerial.toISOString();
+      }
+      if (v > 1e9 && v < 1e10) {
+        const dSec = new Date(v * 1000);
+        return isNaN(dSec.getTime()) ? '' : dSec.toISOString();
+      }
+      const dNum = new Date(v);
+      return isNaN(dNum.getTime()) ? '' : dNum.toISOString();
+    }
+    const s = String(v).trim();
+    if (!s || s === '-' || s === 'Tanggal tidak tersedia' || s === 'Invalid Date') return '';
+    if (/^\d+(\.\d+)?$/.test(s)) return toIsoSafe(Number(s));
+
+    // Format YYYY-MM-DD[ T]HH[:.]mm[:.]ss
+    let m = s.match(/^(\d{4})-(\d{1,2})-(\d{1,2})(?:[ T](\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?)?$/);
+    if (m) {
+      const dIsoPart = new Date(Number(m[1]), Number(m[2]) - 1, Number(m[3]), Number(m[4] || 0), Number(m[5] || 0), Number(m[6] || 0));
+      return isNaN(dIsoPart.getTime()) ? '' : dIsoPart.toISOString();
+    }
+
+    // Format DD/MM/YYYY atau DD-MM-YYYY (+ opsional jam HH.mm.ss / HH:mm:ss)
+    m = s.match(/^(\d{1,2})[\/\-](\d{1,2})[\/\-](\d{4})(?:[,\sT]+(\d{1,2})[:.](\d{1,2})(?:[:.](\d{1,2}))?(?:\s*(AM|PM))?)?$/i);
+    if (m) {
+      let a = Number(m[1]), b = Number(m[2]);
+      const y = Number(m[3]);
+      let day = a, mon = b;
+      if (b > 12 && a <= 12) { mon = a; day = b; }
+      let hh = Number(m[4] || 0), mm = Number(m[5] || 0), ss = Number(m[6] || 0);
+      const ampm = (m[7] || '').toUpperCase();
+      if (ampm === 'PM' && hh < 12) hh += 12;
+      if (ampm === 'AM' && hh === 12) hh = 0;
+      const dId = new Date(y, mon - 1, day, hh, mm, ss);
+      return isNaN(dId.getTime()) ? '' : dId.toISOString();
+    }
+
+    let d = new Date(s);
+    if (isNaN(d.getTime())) {
+      const normalizedTime = s.replace(/\b(\d{1,2})\.(\d{2})(?:\.(\d{2}))?\b/, function (_, h, mi, se) {
+        return h + ':' + mi + (se !== undefined ? ':' + se : '');
+      });
+      if (normalizedTime !== s) d = new Date(normalizedTime);
+    }
     return isNaN(d.getTime()) ? '' : d.toISOString();
   } catch (e) { return ''; }
 }
@@ -1332,44 +1463,135 @@ function handleListGroupSessions(body) {
   if (!sh) return { ok: true, sessions: [] };
 
   const data = sh.getDataRange().getValues();
-  const headers = data[0];
-  const idx = {};
-  headers.forEach((h, i) => { idx[String(h).trim()] = i; });
-  const uCol = idx.updatedAt !== undefined ? idx.updatedAt : SESSION_HEADERS.indexOf('updatedAt'); // header sheet lama/berubah -> pakai posisi kolom
+  const headers = data[0] || SESSION_HEADERS;
+  const gCol = findHeaderCol(headers, 'groupId', 6);
+  const stCol = findHeaderCol(headers, 'status', 2);
+  const dcCol = findHeaderCol(headers, 'docConfig', 3);
+  const djCol = findHeaderCol(headers, 'dataJson', 4);
+  const shCol = findHeaderCol(headers, 'sheetName', 1);
+  const sidCol = findHeaderCol(headers, 'sessionId', 0);
+  const opCol = findHeaderCol(headers, 'operator', 5);
+  const arCol = findHeaderCol(headers, 'area', 7);
+  const csCol = findHeaderCol(headers, 'cloudSynced', 9);
+  const uCol = findHeaderCol(headers, 'updatedAt', SESSION_HEADERS.indexOf('updatedAt'));
 
   const serverTol = getServerConfig().tolerancePercent;
   const activeOnly = !!body.activeOnly;
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    if (row[idx.groupId] !== groupId) continue;
-    const st = row[idx.status];
+    if (row[gCol] !== groupId) continue;
+    const st = row[stCol];
     if (activeOnly && st !== 'draft' && st !== 'shared') continue;
     if (st === 'aborted') continue;
     let docCfg = {};
-    try { docCfg = JSON.parse(row[idx.docConfig] || '{}'); } catch (e) {}
+    try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
     let rows = [];
     if (st === 'shared') {
       try {
         let baseRows = null;
         if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = JSON.parse(readDataJson(row, idx.dataJson) || '[]');
+          const parsedBase = JSON.parse(readDataJson(row, djCol) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
-        rows = shBuildAuthoritativeRows(row[idx.sheetName], row[idx.sessionId], sessionTol, baseRows);
+        rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
       } catch (e) { rows = []; }
     } else {
-      try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
+      try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
     }
+    const partInfo = extractSessionParticipants(rows, row[opCol]);
+    const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
     sessions.push({
-      sessionId: row[idx.sessionId],
-      sheetName: row[idx.sheetName],
+      sessionId: row[sidCol],
+      sheetName: row[shCol],
       status: st,
-      operator: row[idx.operator],
-      area: row[idx.area],
-      updatedAt: toIsoSafe(row[uCol]),
-      cloudSynced: row[idx.cloudSynced] === 'yes',
+      operator: row[opCol],
+      participants: partInfo.participants,
+      area: row[arCol],
+      updatedAt: resolvedUpdatedAt,
+      cloudSynced: row[csCol] === 'yes',
+      docConfig: docCfg,
+      stats: computeSessionStats(rows, sessionTol)
+    });
+  }
+
+  sessions.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
+  return { ok: true, sessions: sessions };
+}
+
+function handleListActiveSessions(body, auth) {
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return { ok: true, sessions: [] };
+
+  const data = sh.getDataRange().getValues();
+  const headers = data[0] || SESSION_HEADERS;
+  const sidCol = findHeaderCol(headers, 'sessionId', 0);
+  const shCol = findHeaderCol(headers, 'sheetName', 1);
+  const stCol = findHeaderCol(headers, 'status', 2);
+  const dcCol = findHeaderCol(headers, 'docConfig', 3);
+  const djCol = findHeaderCol(headers, 'dataJson', 4);
+  const opCol = findHeaderCol(headers, 'operator', 5);
+  const arCol = findHeaderCol(headers, 'area', 7);
+  const csCol = findHeaderCol(headers, 'cloudSynced', 9);
+  const uCol = findHeaderCol(headers, 'updatedAt', SESSION_HEADERS.indexOf('updatedAt'));
+
+  const filterSheet = body.sheetName ? String(body.sheetName) : '';
+  const isAdmin = !!(auth && auth.role === 'admin');
+  const myLow = String((auth && auth.username) || '').toLowerCase();
+  const serverTol = getServerConfig().tolerancePercent;
+  const sessions = [];
+
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    const st = String(row[stCol] || '');
+    if (st !== 'draft' && st !== 'shared') continue;
+    const sheetName = String(row[shCol] || '');
+    if (filterSheet && sheetName !== filterSheet) continue;
+    const op = String(row[opCol] || '');
+    if (!isAdmin && st === 'draft' && myLow && op.toLowerCase() !== myLow) continue;
+
+    let docCfg = {};
+    try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
+    const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
+    let rows = [];
+    if (st === 'shared') {
+      try {
+        let baseRows = null;
+        if (docCfg && docCfg.hasBaseline) {
+          const parsedBase = JSON.parse(readDataJson(row, djCol) || '[]');
+          if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
+        }
+        rows = shBuildAuthoritativeRows(sheetName, row[sidCol], sessionTol, baseRows);
+      } catch (e) { rows = []; }
+    } else {
+      try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
+    }
+
+    const partInfo = extractSessionParticipants(rows, op);
+    const pres = st === 'shared' ? shPresence(row[sidCol], null) : [];
+    const activeOps = pres.filter(p => p.ago < 90).map(p => p.u);
+    const allParticipants = partInfo.participants.slice();
+    const seenLow = {};
+    allParticipants.forEach(n => { seenLow[String(n).toLowerCase()] = true; });
+    pres.forEach(p => {
+      if (p && p.u && !seenLow[String(p.u).toLowerCase()]) {
+        seenLow[String(p.u).toLowerCase()] = true;
+        allParticipants.push(p.u);
+      }
+    });
+    const resolvedUpdatedAt = partInfo.lastCountAt || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.cutOffAt) || '';
+
+    sessions.push({
+      sessionId: row[sidCol],
+      sheetName: sheetName,
+      status: st,
+      operator: op,
+      participants: allParticipants,
+      activeNow: activeOps.length,
+      area: row[arCol],
+      updatedAt: resolvedUpdatedAt,
+      cloudSynced: row[csCol] === 'yes',
       docConfig: docCfg,
       stats: computeSessionStats(rows, sessionTol)
     });
@@ -1387,23 +1609,27 @@ function handleGetTrend(body) {
   if (!sh) return { ok: true, trend: [] };
 
   const data = sh.getDataRange().getValues();
-  const headers = data[0];
-  const idx = {};
-  headers.forEach((h, i) => { idx[h] = i; });
+  const headers = data[0] || SESSION_HEADERS;
+  const gCol = findHeaderCol(headers, 'groupId', 6);
+  const stCol = findHeaderCol(headers, 'status', 2);
+  const dcCol = findHeaderCol(headers, 'docConfig', 3);
+  const djCol = findHeaderCol(headers, 'dataJson', 4);
+  const uCol = findHeaderCol(headers, 'updatedAt', SESSION_HEADERS.indexOf('updatedAt'));
   const serverTol = getServerConfig().tolerancePercent;
 
   const byDate = {};
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
-    if (row[idx.groupId] !== groupId) continue;
-    if (row[idx.status] === 'aborted') continue;
+    if (row[gCol] !== groupId) continue;
+    if (row[stCol] === 'aborted') continue;
     let docCfg = {};
-    try { docCfg = JSON.parse(row[idx.docConfig] || '{}'); } catch (e) {}
+    try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
     let rows = [];
-    try { rows = JSON.parse(readDataJson(row, idx.dataJson) || '[]'); } catch (e) {}
+    try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
     const stats = computeSessionStats(rows, sessionTol);
-    const date = toIsoSafe(row[idx.updatedAt]).slice(0, 10) || 'tanpa-tanggal';
+    const resolvedIso = toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt);
+    const date = resolvedIso ? resolvedIso.slice(0, 10) : 'tanpa-tanggal';
     if (!byDate[date]) byDate[date] = { date: date, match: 0, over: 0, short: 0 };
     byDate[date].match += stats.match;
     byDate[date].over += stats.over;
@@ -1670,14 +1896,16 @@ function handleSharedList(body) {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) return { ok: true, sessions: [] };
   const n = sh.getLastRow() - 1;
-  const a = sh.getRange(2, 1, n, 3).getValues();
-  const op = sh.getRange(2, 6, n, 1).getValues();
-  const up = sh.getRange(2, 11, n, 1).getValues();
+  const rows = sh.getRange(2, 1, n, 11).getValues();
   const out = [];
   for (let i = 0; i < n; i++) {
-    if (a[i][1] === sheetName && a[i][2] === 'shared') {
-      const pres = shPresence(a[i][0], null).filter(function (p) { return p.ago < 90; });
-      out.push({ sessionId: a[i][0], creator: op[i][0], startedAt: toIsoSafe(up[i][0]), active: pres.length });
+    const r = rows[i];
+    if (r[1] === sheetName && r[2] === 'shared') {
+      const pres = shPresence(r[0], null).filter(function (p) { return p.ago < 90; });
+      let docCfg = {};
+      try { docCfg = JSON.parse(r[3] || '{}'); } catch (e) {}
+      const startedAt = toIsoSafe(r[10]) || toIsoSafe(docCfg.cutOffAt) || '';
+      out.push({ sessionId: r[0], creator: r[5], startedAt: startedAt, active: pres.length });
     }
   }
   return { ok: true, sessions: out };
@@ -2131,7 +2359,7 @@ function shAutoCleanupCounts() {
     const old = {};
     sess.forEach(function (r) {
       if (r[2] === 'final' || r[2] === 'aborted') {
-        const ts = Date.parse(r[10]);
+        const ts = Date.parse(toIsoSafe(r[10]));
         if (!isNaN(ts) && ts < cutoff) old[r[0]] = true;
       }
     });
@@ -2154,7 +2382,11 @@ function SHARED_bersihkanCounts() {
   if (!cs || !ss || cs.getLastRow() < 2 || ss.getLastRow() < 2) { Logger.log('Tidak ada yang dibersihkan.'); return; }
   const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
   const old = {};
-  sess.forEach(function (r) { if ((r[2] === 'final' || r[2] === 'aborted') && Date.now() - new Date(r[10]).getTime() > DAYS * 86400000) old[r[0]] = true; });
+  sess.forEach(function (r) {
+    const iso = toIsoSafe(r[10]);
+    const ts = iso ? Date.parse(iso) : NaN;
+    if ((r[2] === 'final' || r[2] === 'aborted') && !isNaN(ts) && Date.now() - ts > DAYS * 86400000) old[r[0]] = true;
+  });
   const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
   let removed = 0;
   for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { cs.deleteRow(i + 2); removed++; } }
