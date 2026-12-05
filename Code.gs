@@ -355,13 +355,14 @@ function appendAuditLog(auth, action, target, summary) {
 function getServerConfig() {
   const cache = CacheService.getScriptCache();
   try {
-    const cached = cache.get('server_cfg_v1');
+    const cached = cache.get('server_cfg_v2');
     if (cached) return JSON.parse(cached);
   } catch (e) {}
   const cfg = {
     tolerancePercent: DEFAULT_TOLERANCE_PERCENT,
     blindCount: false,
     company: 'PT RAYARD DELI INDONESIA',
+    compactSession: true,
     updatedAt: '',
     updatedBy: ''
   };
@@ -391,7 +392,7 @@ function getServerConfig() {
       }
     }
   } catch (e) {}
-  try { cache.put('server_cfg_v1', JSON.stringify(cfg), 300); } catch (e) {}
+  try { cache.put('server_cfg_v2', JSON.stringify(cfg), 300); } catch (e) {}
   return cfg;
 }
 
@@ -430,8 +431,8 @@ function handleAdminSaveConfig(body, auth) {
   });
   if (appends.length) sh.getRange(sh.getLastRow() + 1, 1, appends.length, 4).setValues(appends);
 
-  const cfg = { tolerancePercent: tol, blindCount: blindCount, company: company, updatedAt: now, updatedBy: by };
-  try { CacheService.getScriptCache().put('server_cfg_v1', JSON.stringify(cfg), 300); } catch (e) {}
+  const cfg = { tolerancePercent: tol, blindCount: blindCount, company: company, compactSession: true, updatedAt: now, updatedBy: by };
+  try { CacheService.getScriptCache().put('server_cfg_v2', JSON.stringify(cfg), 300); } catch (e) {}
   appendAuditLog(auth, 'adminSaveConfig', '_Config', 'tol=' + tol + '%; blind=' + (blindCount ? '1' : '0'));
   return { ok: true, config: cfg };
 }
@@ -1053,6 +1054,35 @@ function readDataJson(row, idxCol) {
   return out;
 }
 
+function unpackSessionRows(rawJson) {
+  if (!rawJson) return [];
+  let parsed = null;
+  try {
+    parsed = (typeof rawJson === 'string') ? JSON.parse(rawJson) : rawJson;
+  } catch (e) {
+    return [];
+  }
+  if (Array.isArray(parsed)) return parsed;
+  if (parsed && parsed.__v === 2 && Array.isArray(parsed.cols) && Array.isArray(parsed.rows)) {
+    const cols = parsed.cols;
+    const rawRows = parsed.rows;
+    const out = new Array(rawRows.length);
+    for (let i = 0; i < rawRows.length; i++) {
+      const tuple = rawRows[i];
+      const obj = {};
+      if (Array.isArray(tuple)) {
+        for (let j = 0; j < cols.length; j++) {
+          const val = tuple[j];
+          if (val !== null && val !== undefined) obj[cols[j]] = val;
+        }
+      }
+      out[i] = obj;
+    }
+    return out;
+  }
+  return [];
+}
+
 function handleSaveSession(body, auth) {
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const sessionId = body.sessionId || Utilities.getUuid();
@@ -1241,13 +1271,13 @@ function handleLoadSession(body) {
         try {
           let baseRows = null;
           if (docConfig && docConfig.hasBaseline) {
-            const parsedBase = JSON.parse(readDataJson(data[i], idxDataJson) || '[]');
+            const parsedBase = unpackSessionRows(readDataJson(data[i], idxDataJson) || '[]');
             if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
           }
           rows = shBuildAuthoritativeRows(sheetName, sessionId, sessionTol, baseRows);
         } catch (e) { rows = []; }
       } else {
-        try { rows = JSON.parse(readDataJson(data[i], idxDataJson) || '[]'); } catch (e) {}
+        rows = unpackSessionRows(readDataJson(data[i], idxDataJson) || '[]');
       }
       const partInfo = extractSessionParticipants(rows, op);
       const presNames = st === 'shared'
@@ -1492,13 +1522,13 @@ function handleListGroupSessions(body) {
       try {
         let baseRows = null;
         if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = JSON.parse(readDataJson(row, djCol) || '[]');
+          const parsedBase = unpackSessionRows(readDataJson(row, djCol) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
         rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
       } catch (e) { rows = []; }
     } else {
-      try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
+      rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
     }
     const partInfo = extractSessionParticipants(rows, row[opCol]);
     const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
@@ -1559,13 +1589,13 @@ function handleListActiveSessions(body, auth) {
       try {
         let baseRows = null;
         if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = JSON.parse(readDataJson(row, djCol) || '[]');
+          const parsedBase = unpackSessionRows(readDataJson(row, djCol) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
         rows = shBuildAuthoritativeRows(sheetName, row[sidCol], sessionTol, baseRows);
       } catch (e) { rows = []; }
     } else {
-      try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
+      rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
     }
 
     const partInfo = extractSessionParticipants(rows, op);
@@ -1625,8 +1655,7 @@ function handleGetTrend(body) {
     let docCfg = {};
     try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
-    let rows = [];
-    try { rows = JSON.parse(readDataJson(row, djCol) || '[]'); } catch (e) {}
+    const rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
     const stats = computeSessionStats(rows, sessionTol);
     const resolvedIso = toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt);
     const date = resolvedIso ? resolvedIso.slice(0, 10) : 'tanpa-tanggal';
@@ -2279,7 +2308,7 @@ function handleSharedFinish(body, auth) {
     const sRow = sh.getRange(meta.row, 1, 1, SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1).getValues()[0];
     docCfg = JSON.parse(sRow[3] || '{}');
     if (docCfg && docCfg.hasBaseline) {
-      const parsedBase = JSON.parse(readDataJson(sRow, 4) || '[]');
+      const parsedBase = unpackSessionRows(readDataJson(sRow, 4) || '[]');
       if (Array.isArray(parsedBase) && parsedBase.length) baselineRows = parsedBase;
     }
   } catch (e) {}

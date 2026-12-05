@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rdi-sto-v4.63-upload-details';
+const CACHE_NAME = 'rdi-sto-v4.64-perf-opt';
 const APP_SHELL = [
   './',
   './index.html',
@@ -9,6 +9,7 @@ const APP_SHELL = [
   './pwa-maskable-512x512.png',
   './apple-touch-icon.png',
   './xlsx.min.js',
+  './xlsx-worker.js',
   './jspdf.min.js'
 ];
 
