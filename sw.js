@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rdi-sto-v4.64-perf-opt';
+const CACHE_NAME = 'rdi-sto-v4.65';
 const APP_SHELL = [
   './',
   './index.html',
@@ -17,7 +17,6 @@ self.addEventListener('install', (event) => {
   event.waitUntil(
     caches.open(CACHE_NAME)
       .then((cache) => cache.addAll(APP_SHELL))
-      .then(() => self.skipWaiting())
   );
 });
 
@@ -50,8 +49,11 @@ self.addEventListener('fetch', (event) => {
       fetch(req)
         .then((res) => {
           if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (ct.includes('text/html')) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put('./index.html', copy));
+            }
           }
           return res;
         })
@@ -65,9 +67,12 @@ self.addEventListener('fetch', (event) => {
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)
         .then((res) => {
-          if (res && res.ok) {
-            const copy = res.clone();
-            caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+          if (res && res.ok && res.type === 'basic') {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (!ct.includes('text/html')) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            }
           }
           return res;
         })

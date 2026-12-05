@@ -14,8 +14,8 @@
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="apple-touch-icon" href="apple-touch-icon.png">
-<script src="xlsx.min.js"></script>
-<script src="jspdf.min.js"></script>
+<script defer src="xlsx.min.js"></script>
+<script defer src="jspdf.min.js"></script>
 <style>
 /* ===== DESIGN SYSTEM TOKENS (WCAG AA >= 4.5:1) ===== */
 :root {
@@ -175,7 +175,7 @@ main{
   backdrop-filter:blur(14px);
   border-top:1px solid rgba(213,223,236,.9);
   display:grid;
-  grid-template-columns:repeat(3,1fr);
+  grid-template-columns:repeat(4,1fr);
   gap:6px;
   align-items:stretch;
   padding:6px 10px calc(6px + env(safe-area-inset-bottom));
@@ -201,12 +201,14 @@ body.dark .bottom-nav{
 .bnav-item .ic{transition:transform .22s var(--ease-spring),stroke-width .15s ease}
 .bnav-item:active{background:var(--blue-lt);transform:scale(.94)}
 .bnav-item.active{background:var(--blue-lt);color:var(--blue);font-weight:700}
+body.dark .bnav-item.active{color:#60B2F7}
 .bnav-item.active .ic{stroke-width:2.2;transform:translateY(-1px) scale(1.06)}
 .bnav-item::after{
   content:'';position:absolute;top:0;left:28%;right:28%;height:2.5px;border-radius:0 0 3px 3px;
   background:var(--blue);transform:scaleX(0);opacity:0;
   transition:transform .22s var(--ease-spring),opacity .16s ease;
 }
+body.dark .bnav-item::after,body.dark .bnav-item::before{background:#60B2F7}
 .bnav-item.active::after{transform:scaleX(1);opacity:1}
 @media (hover:hover){
   .bnav-item:hover{background:var(--hover);color:var(--tx)}
@@ -295,7 +297,7 @@ body.dark .home-wh-label{color:var(--blue)}
 }
 body.dark .home-wh-name{color:var(--tx)}
 .home-wh-switch{
-  flex-shrink:0;min-height:38px;padding:0 13px;border-radius:var(--r-sm);
+  flex-shrink:0;min-height:44px;padding:0 13px;border-radius:var(--r-sm);
   border:1px solid rgba(255,255,255,.32);background:rgba(255,255,255,.15);
   color:#FFFFFF;font-size:12.5px;font-weight:700;
   display:inline-flex;align-items:center;gap:6px;white-space:nowrap;
@@ -427,7 +429,7 @@ body.is-admin .operator-only{display:none!important}
 .home-sec-head.first{margin-top:0}
 .home-sec-title{font-size:13.5px;font-weight:800;color:var(--tx);letter-spacing:.01em}
 .home-sec-link{
-  background:none;border:none;padding:6px 10px;min-height:36px;border-radius:var(--r-xs);
+  background:none;border:none;padding:6px 10px;min-height:44px;border-radius:var(--r-xs);
   font-size:12.5px;font-weight:700;color:var(--blue);white-space:nowrap;
   display:inline-flex;align-items:center;gap:5px;transition:background .12s ease
 }
@@ -512,6 +514,9 @@ body.dark .btn-green{color:#052016}
 .list-row{
   display:flex;align-items:center;gap:12px;padding:13px 16px;min-height:58px;
   cursor:pointer;transition:background .15s ease,transform .12s var(--ease-out)
+}
+button.list-row{
+  width:100%;background:none;border:none;text-align:left;font:inherit;color:inherit
 }
 @media (hover:hover){
   .list-row:hover{background:var(--hover)}
@@ -672,6 +677,8 @@ body.dark .btn-green{color:#052016}
 }
 .upload-zone:hover,.upload-zone.is-dragover{background:var(--blue-lt);border-color:var(--blue)}
 .upload-zone:active{transform:scale(.99)}
+.upload-zone.is-disabled{opacity:.55;cursor:not-allowed}
+.upload-zone.is-disabled:active{transform:none}
 .upload-zone-ic{
   width:48px;height:48px;border-radius:var(--r-md);background:var(--blue-lt);color:var(--blue);
   border:1px solid var(--bdr);display:flex;align-items:center;justify-content:center;margin:0 auto 12px
@@ -711,6 +718,7 @@ body.dark .upload-gap-card{border-color:rgba(251,191,36,.32)}
 .upload-gap-more{margin-top:6px}
 .upload-gap-more summary{
   cursor:pointer;font-size:12px;font-weight:700;color:var(--blue);padding:4px 0;
+  min-height:44px;display:inline-flex;align-items:center;
   user-select:none;list-style:none
 }
 .upload-gap-more summary::-webkit-details-marker{display:none}
@@ -929,8 +937,8 @@ body.dark .smp-step.cur{color:#061220}
 .smp-qhint:empty{padding:0;margin:0}
 .smp-qtagrow{display:flex;align-items:center;gap:8px;padding:0 16px 8px}
 .smp-qtagrow input{
-  flex:1;min-width:0;min-height:40px;padding:7px 11px;border:1.5px solid var(--bdr);
-  border-radius:var(--r-sm);font-size:13.5px;font-weight:700;font-family:var(--fm);
+  flex:1;min-width:0;min-height:44px;padding:7px 11px;border:1.5px solid var(--bdr);
+  border-radius:var(--r-sm);font-size:16px;font-weight:700;font-family:var(--fm);
   text-transform:uppercase;background:var(--surface2);color:var(--tx)
 }
 .smp-qtagrow input:focus{outline:none;border-color:var(--blue);background:var(--card);box-shadow:0 0 0 3px var(--blue-lt)}
@@ -940,10 +948,11 @@ body.dark .smp-step.cur{color:#061220}
 }
 .wk-tag-edit{margin-top:4px;display:flex;align-items:center;gap:6px;flex-wrap:wrap}
 .wk-tag-edit input{
-  width:136px;max-width:100%;min-height:34px;padding:4px 8px;border:1px solid var(--bdr-strong);
-  border-radius:var(--r-xs);font-size:12px;font-weight:700;font-family:var(--fm);
+  width:156px;max-width:100%;min-height:44px;padding:6px 8px;border:1px solid var(--bdr-strong);
+  border-radius:var(--r-xs);font-size:16px;font-weight:700;font-family:var(--fm);
   text-transform:uppercase;background:var(--card);color:var(--tx)
 }
+.smp-reason-select{flex:1;min-width:160px;min-height:44px;font-size:16px}
 
 .smp-chips{
   display:flex;gap:4px;overflow-x:auto;margin-bottom:10px;padding:4px;
@@ -951,7 +960,7 @@ body.dark .smp-step.cur{color:#061220}
   -webkit-overflow-scrolling:touch
 }
 .smp-chip{
-  flex:1;flex-shrink:0;padding:7px 12px;min-height:40px;border-radius:var(--r-xs);
+  flex:1;flex-shrink:0;padding:7px 12px;min-height:44px;border-radius:var(--r-xs);
   border:none;background:transparent;color:var(--tx2);
   font-size:12.5px;font-weight:700;display:inline-flex;align-items:center;justify-content:center;gap:6px;
   white-space:nowrap;transition:background .12s ease,color .12s ease
@@ -1105,7 +1114,7 @@ body.dark .calc-key.eq{color:#061220}
 .data-table th.num,.data-table td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
 .data-table td.code{font-family:var(--fm);font-weight:700;font-size:12.5px}
 .table-actions{display:flex;align-items:center;justify-content:flex-end;gap:6px}
-.table-actions .btn{width:auto;min-height:36px;padding:0 10px;font-size:12px}
+.table-actions .btn{width:auto;min-height:40px;padding:0 10px;font-size:12px}
 
 /* ===== DESKTOP AUDIT REPORT (HASIL STO & RINCIAN RIWAYAT - TAHAP 3 HERO) ===== */
 .sto-rpt-hero{
@@ -1147,7 +1156,7 @@ body.dark .sto-rpt-meta{color:var(--tx2)}
 body.dark .sto-rpt-meta b{color:var(--tx)}
 body.dark .sto-rpt-meta-sep{color:var(--tx3)}
 .sto-rpt-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center;width:100%}
-.sto-rpt-actions .btn{flex:1 1 130px;width:auto;margin-top:0;min-height:40px;padding:0 12px;font-size:12.5px}
+.sto-rpt-actions .btn{flex:1 1 130px;width:auto;margin-top:0;min-height:44px;padding:0 12px;font-size:12.5px}
 @media (min-width:768px){
   .sto-rpt-actions{width:auto}
   .sto-rpt-actions .btn{flex:0 0 auto;min-height:38px;padding:0 13px}
@@ -1234,35 +1243,41 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
 .sto-rpt-tabs::-webkit-scrollbar{display:none}
 .sto-rpt-tab{
   background:none;border:none;border-radius:var(--r-xs);flex-shrink:0;
-  padding:7px 11px;min-height:36px;font-size:12px;font-weight:700;
+  padding:7px 11px;min-height:44px;font-size:12px;font-weight:700;
   color:var(--tx2);white-space:nowrap;transition:background .12s ease,color .12s ease
 }
 .sto-rpt-tab:hover{background:var(--hover);color:var(--tx)}
 .sto-rpt-tab.active{background:var(--card);color:var(--blue);box-shadow:0 1px 2px rgba(15,23,42,.06)}
 .sto-rpt-filters{display:flex;flex-direction:column;gap:8px;align-items:stretch;width:100%}
-.sto-rpt-filters .field-input{min-height:42px;padding:7px 12px;font-size:13.5px;width:100%;min-width:0}
+.sto-rpt-filters .field-input{min-height:44px;padding:7px 12px;font-size:16px;width:100%;min-width:0}
 @media (min-width:768px){
   .sto-rpt-toolbar{padding:12px 16px;gap:10px}
   .sto-rpt-tabs{flex-wrap:wrap;overflow-x:visible}
-  .sto-rpt-tab{font-size:12.5px;padding:7px 12px}
+  .sto-rpt-tab{font-size:12.5px;padding:7px 12px;min-height:36px}
   .sto-rpt-filters{flex-direction:row;align-items:center;width:auto}
-  .sto-rpt-filters select.field-input{width:auto;min-width:170px;max-width:240px}
-  .sto-rpt-filters input.field-input{width:240px;max-width:100%}
+  .sto-rpt-filters select.field-input{width:auto;min-width:170px;max-width:240px;font-size:13.5px;min-height:40px}
+  .sto-rpt-filters input.field-input{width:240px;max-width:100%;font-size:13.5px;min-height:40px}
 }
 .sto-rpt-active-bar{
   display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:8px;
   padding:8px 12px;border-radius:var(--r-sm);background:var(--blue-lt);
   border:1px solid var(--bdr);font-size:12.5px;color:var(--blue-dk);margin-bottom:12px
 }
-.sto-rpt-active-bar .btn{width:auto;margin-top:0;min-height:34px;padding:0 10px;font-size:12px}
+.sto-rpt-active-bar .btn{width:auto;margin-top:0;min-height:44px;padding:0 10px;font-size:12px}
 
 .sto-rpt-table{width:100%;border-collapse:collapse;font-size:13px;text-align:left;table-layout:auto}
 .sto-rpt-table th{
   background:var(--surface2);color:var(--tx2);font-size:12px;font-weight:700;
   padding:11px 12px;border-bottom:1px solid var(--bdr-strong);white-space:nowrap
 }
-.sto-rpt-table th.sortable{cursor:pointer;user-select:none}
+.sto-rpt-table th.sortable{cursor:pointer;user-select:none;padding:4px 10px}
 .sto-rpt-table th.sortable:hover{color:var(--tx);background:var(--hover)}
+.th-sort-btn{
+  background:none;border:none;font:inherit;color:inherit;padding:6px 2px;margin:0;
+  width:100%;min-height:36px;display:inline-flex;align-items:center;justify-content:inherit;
+  gap:4px;text-align:inherit;cursor:pointer
+}
+.sto-rpt-table th.num .th-sort-btn{justify-content:flex-end}
 .sto-rpt-table td{
   padding:11px 12px;border-bottom:1px solid var(--divider);
   color:var(--tx);vertical-align:top;line-height:1.4
@@ -1280,7 +1295,7 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
   padding:12px 16px;background:var(--surface2);border-top:1px solid var(--divider);
   font-size:12.5px;color:var(--tx2)
 }
-.sto-rpt-foot .btn{width:auto;margin-top:0;min-height:36px;padding:0 14px;font-size:12.5px}
+.sto-rpt-foot .btn{width:auto;margin-top:0;min-height:44px;padding:0 14px;font-size:12.5px}
 
 /* ===== DASHBOARD ANALITIK STO ===== */
 .dash-filter-card{
@@ -1299,7 +1314,7 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
   display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;align-items:end
 }
 .dash-field-lbl{display:block;font-size:11.5px;font-weight:700;color:var(--tx3);margin-bottom:4px}
-.dash-filter-grid .field-input,.dash-head-select{min-height:40px;padding:7px 10px;font-size:13px;width:100%}
+.dash-filter-grid .field-input,.dash-head-select{min-height:44px;padding:7px 10px;font-size:16px;width:100%}
 .dash-date-bar{
   height:6px;width:100%;border-radius:999px;background:var(--surface2);
   overflow:hidden;display:flex;margin-top:6px;border:1px solid var(--divider)
@@ -1307,7 +1322,7 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
 .dash-date-bar span{display:block;height:100%}
 .dash-row-btn{
   background:none;border:1px solid var(--bdr);border-radius:var(--r-xs);
-  padding:4px 8px;min-height:30px;font-size:11.5px;font-weight:700;color:var(--blue-dk);
+  padding:4px 10px;min-height:44px;font-size:12px;font-weight:700;color:var(--blue-dk);
   white-space:nowrap;transition:background .12s ease,border-color .12s ease
 }
 .dash-row-btn:hover{background:var(--blue-lt);border-color:var(--blue)}
@@ -1317,7 +1332,7 @@ body.dark .sto-rpt-kpi.ira-bad .sto-rpt-kpi-val{color:var(--err)}
   padding:10px 14px;border-radius:var(--r-md);background:var(--surface2);
   border:1px solid var(--bdr);margin-bottom:12px;font-size:12.5px;color:var(--tx2)
 }
-.dash-load-notice .btn{width:auto;margin-top:0;min-height:34px;padding:0 12px;font-size:12px}
+.dash-load-notice .btn{width:auto;margin-top:0;min-height:44px;padding:0 12px;font-size:12px}
 
 /* ===== DASHBOARD HERO BANNER (TAHAP 1) ===== */
 .dash-hero{
@@ -1350,7 +1365,7 @@ body.dark .dash-hero-title{color:var(--tx)}
 body.dark .dash-hero-meta{color:var(--tx2)}
 .dash-hero-actions{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
 .dash-hero .dash-head-select{
-  width:auto;min-width:190px;min-height:38px;font-size:13px;font-weight:700;
+  width:auto;min-width:190px;min-height:44px;font-size:16px;font-weight:700;
   background:rgba(255,255,255,.14);color:#FFFFFF;border-color:rgba(255,255,255,.28)
 }
 .dash-hero .dash-head-select option{background:#0F172A;color:#FFFFFF}
@@ -1360,7 +1375,7 @@ body.dark .dash-hero .dash-head-select{
 }
 .dash-hero-btn{
   display:inline-flex;align-items:center;justify-content:center;gap:6px;
-  min-height:38px;padding:0 12px;border-radius:var(--r-sm);font-size:12.5px;font-weight:700;
+  min-height:44px;padding:0 12px;border-radius:var(--r-sm);font-size:12.5px;font-weight:700;
   border:1px solid rgba(255,255,255,.28);background:rgba(255,255,255,.14);color:#FFFFFF;
   white-space:nowrap;transition:background .12s ease,border-color .12s ease
 }
@@ -1534,6 +1549,17 @@ body.dark .skeleton-line{
 }
 .skeleton-line.w-60{width:60%}.skeleton-line.w-40{width:40%}.skeleton-line.w-80{width:80%;margin-bottom:0}
 
+/* ===== SERVICE WORKER UPDATE BANNER ===== */
+.sw-update-banner{
+  position:fixed;bottom:calc(78px + env(safe-area-inset-bottom));left:16px;right:16px;
+  max-width:460px;margin:0 auto;z-index:950;
+  background:var(--card);color:var(--tx);border:1.5px solid var(--blue);
+  border-radius:var(--r-md);padding:10px 14px;box-shadow:var(--sh-md);
+  display:flex;align-items:center;justify-content:space-between;gap:12px;
+  font-size:13px;font-weight:700
+}
+.sw-update-banner .btn{width:auto;margin-top:0;min-height:40px;flex-shrink:0}
+
 /* ===== TABLET / DESKTOP ADAPTIVE SHELL (>= 768px) ===== */
 @media (min-width:768px){
   .app-wrap{flex-direction:row}
@@ -1589,6 +1615,12 @@ body.dark .skeleton-line{
 
   .sto-rpt-panels{grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-bottom:14px}
   .sto-rpt-toolbar{flex-direction:row;align-items:center;justify-content:space-between}
+  .sto-rpt-active-bar .btn,.dash-load-notice .btn{min-height:36px}
+  .sto-rpt-foot .btn,.dash-hero .dash-head-select,.dash-hero-btn,.smp-reason-select{min-height:38px}
+  .dash-hero .dash-head-select,.dash-filter-grid .field-input,.dash-head-select{font-size:13px}
+  .dash-filter-grid .field-input,.dash-head-select{min-height:40px}
+  .dash-row-btn{min-height:32px;font-size:11.5px;padding:4px 8px}
+  .smp-reason-select{font-size:12.5px}
 
   .desktop-table-wrap{display:block}
   .mobile-cards-wrap{display:none}
@@ -1604,7 +1636,7 @@ body.dark .skeleton-line{
   .modal-content.modal-report{max-width:min(1360px,95vw);width:100%;height:90vh;max-height:90vh;border:1px solid var(--bdr);border-radius:var(--r-lg)}
   .modal-content.modal-report .modal-header{padding:14px 20px}
   .modal-content.modal-report .modal-body{padding:20px 24px 28px}
-  .toast{bottom:24px;left:auto;right:24px;margin:0}
+  .toast,.sw-update-banner{bottom:24px;left:auto;right:24px;margin:0}
 }
 
 @media (min-width:1024px){
@@ -1631,19 +1663,19 @@ body.dark .skeleton-line{
 </style>
 </head>
 <body>
-<div id="offline-banner" class="offline-banner">
+<div id="offline-banner" class="offline-banner" role="status" aria-live="polite">
   Offline — perubahan disimpan lokal, akan disinkron otomatis saat sinyal kembali
 </div>
 <div class="app-wrap">
 
   <!-- LOGIN OVERLAY -->
-  <div id="login-overlay" style="position:fixed;inset:0;z-index:999;background:var(--bg);display:none;flex-direction:column;justify-content:center;padding:24px">
+  <div id="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title" style="position:fixed;inset:0;z-index:999;background:var(--bg);display:none;flex-direction:column;justify-content:center;padding:24px">
     <div style="max-width:380px;margin:0 auto;width:100%;background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:24px;box-shadow:var(--sh-md)">
       <div style="text-align:center;margin-bottom:22px">
-        <div style="width:44px;height:44px;border-radius:var(--r-md);background:var(--blue);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px">
+        <div style="width:44px;height:44px;border-radius:var(--r-md);background:var(--blue);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px" aria-hidden="true">
           <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
         </div>
-        <div style="font-size:20px;font-weight:800;color:var(--tx)">RDI-STO</div>
+        <div id="login-title" style="font-size:20px;font-weight:800;color:var(--tx)">RDI-STO</div>
         <div style="font-size:12.5px;color:var(--tx3);margin-top:2px">Login untuk mulai Stock Take Opname</div>
       </div>
       <div id="login-cloud-wrap" style="display:none;margin-bottom:14px">
@@ -1663,9 +1695,6 @@ body.dark .skeleton-line{
       <button type="button" class="btn btn-primary" id="login-btn" style="width:100%;margin-top:8px" onclick="doLogin()">
         <span id="login-btn-label">Masuk</span>
       </button>
-      <div style="text-align:center;margin-top:12px">
-        <button type="button" id="login-change-server" onclick="toggleLoginServer()" hidden style="display:none;background:none;border:none;color:var(--blue);font-size:12.5px;font-weight:700;padding:10px 12px;min-height:44px">Ubah server</button>
-      </div>
     </div>
   </div>
 
@@ -1677,11 +1706,11 @@ body.dark .skeleton-line{
       </div>
       <div class="rail-title">RDI-STO<small>PT RAYARD DELI INDONESIA</small></div>
     </div>
-    <button type="button" class="bnav-item active" data-page="page-home" onclick="showPage('page-home')">
+    <button type="button" class="bnav-item active" data-page="page-home" aria-current="page" onclick="showPage('page-home')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v10h12V10"/></svg>
       <span>Beranda</span>
     </button>
-    <button type="button" class="bnav-item bnav-rail-only" data-page="page-dashboard" onclick="showPage('page-dashboard')">
+    <button type="button" class="bnav-item" data-page="page-dashboard" onclick="showPage('page-dashboard')">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M21 19H3"/></svg>
       <span>Dasbor</span>
     </button>
@@ -1791,44 +1820,53 @@ body.dark .skeleton-line{
             <div id="home-recent-list"></div>
           </div>
 
-          <!-- MENU ADMIN -->
-          <div class="admin-only">
+          <!-- ANALITIK & LAPORAN (Mobile: tersedia untuk Admin dan Operator) -->
+          <div class="mobile-home-only">
             <div class="home-sec-head first">
-              <span class="home-sec-title">Kelola Data (Admin)</span>
+              <span class="home-sec-title">Analitik &amp; Laporan</span>
             </div>
             <div class="list-card">
-              <div class="list-row mobile-home-only" onclick="showPage('page-dashboard')">
+              <button type="button" class="list-row" onclick="showPage('page-dashboard')">
                 <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/></svg></div>
                 <div class="list-row-tx">
                   <div class="t">Dasbor Analitik Stok</div>
                   <div class="s">Tren akurasi IRA, umur stok, &amp; ringkasan selisih</div>
                 </div>
                 <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-              </div>
-              <div class="list-row" onclick="showPage('page-upload')">
+              </button>
+            </div>
+          </div>
+
+          <!-- MENU ADMIN -->
+          <div class="admin-only">
+            <div class="home-sec-head first">
+              <span class="home-sec-title">Kelola Data (Admin)</span>
+            </div>
+            <div class="list-card">
+              <button type="button" class="list-row" onclick="showPage('page-upload')">
                 <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
                 <div class="list-row-tx">
                   <div class="t">Upload Data Barang</div>
                   <div class="s">Tambah atau perbarui master stok dari file Excel</div>
                 </div>
                 <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-              </div>
-              <div class="list-row mobile-home-only" onclick="showPage('page-accounts')">
+              </button>
+              <button type="button" class="list-row mobile-home-only" onclick="showPage('page-accounts')">
                 <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M4 21h16"/><path d="M9 21v-7h6v7"/></svg></div>
                 <div class="list-row-tx">
                   <div class="t">Kelola Gudang</div>
                   <div class="s">Tambah atau ambil daftar gudang dari spreadsheet</div>
                 </div>
                 <span class="list-row-chip off tnum" id="home-accounts-chip">0 gudang</span>
-              </div>
-              <div class="list-row mobile-home-only" onclick="showPage('page-settings')">
+              </button>
+              <button type="button" class="list-row mobile-home-only" onclick="showPage('page-settings')">
                 <div class="list-row-ic warn" id="home-cloud-banner-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
                 <div class="list-row-tx">
                   <div class="t" id="home-cloud-banner-title">Pengaturan &amp; Sinkronisasi</div>
                   <div class="s" id="home-cloud-banner-sub">Atur batas selisih, akun operator, &amp; koneksi</div>
                 </div>
                 <span class="list-row-chip off" id="home-cloud-chip">Belum diatur</span>
-              </div>
+              </button>
             </div>
           </div>
 
@@ -1838,14 +1876,14 @@ body.dark .skeleton-line{
               <span class="home-sec-title">Akun &amp; Aplikasi</span>
             </div>
             <div class="list-card">
-              <div class="list-row" onclick="showPage('page-settings')">
+              <button type="button" class="list-row" onclick="showPage('page-settings')">
                 <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
                 <div class="list-row-tx">
                   <div class="t">Akun &amp; Pengaturan</div>
                   <div class="s" id="home-op-account-sub">Profil, pasang aplikasi, atau keluar akun</div>
                 </div>
                 <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-              </div>
+              </button>
             </div>
           </div>
         </div>
@@ -1868,14 +1906,14 @@ body.dark .skeleton-line{
       <!-- TEST KONEKSI sebagai list-row -->
       <div class="section-label" style="margin-top:0">Koneksi Server</div>
       <div class="list-card">
-        <div class="list-row" onclick="testCloudConnection()">
+        <button type="button" class="list-row" onclick="testCloudConnection()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></div>
           <div class="list-row-tx">
             <div class="t">Cek Koneksi Server</div>
             <div class="s">Pastikan aplikasi terhubung ke Google Sheets</div>
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
+        </button>
       </div>
       <div id="cloud-test-result" style="margin-top:10px"></div>
 
@@ -1883,14 +1921,14 @@ body.dark .skeleton-line{
       <div class="admin-only">
         <div class="section-label">Template Data Barang</div>
         <div class="list-card">
-          <div class="list-row" onclick="downloadTemplate()">
+          <button type="button" class="list-row" onclick="downloadTemplate()">
             <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
             <div class="list-row-tx">
               <div class="t">Download Template Excel</div>
               <div class="s">Format kolom standar untuk upload stok barang</div>
             </div>
             <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-          </div>
+          </button>
         </div>
         <div class="template-columns">
           <span class="template-col required">Material Code</span>
@@ -1960,16 +1998,16 @@ body.dark .skeleton-line{
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
           <div class="list-row-tx"><div class="t" id="account-username">-</div><div class="s" id="account-role">-</div></div>
         </div>
-        <div class="list-row" id="account-admin-row" style="display:none" onclick="showPage('page-admin-users'); loadAdminUsers()">
+        <button type="button" class="list-row" id="account-admin-row" style="display:none" onclick="showPage('page-admin-users'); loadAdminUsers()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2 19c0-3 3-5 7-5s7 2 7 5"/><path d="M16 4.5c1.5.3 2.5 1.5 2.5 3S17.5 10.2 16 10.5"/><path d="M22 19c0-2.5-1.5-4-3.5-4.7"/></svg></div>
           <div class="list-row-tx"><div class="t">Kelola Operator</div><div class="s">Tambah atau nonaktifkan akun petugas</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
-        <div class="list-row" onclick="doLogout()">
+        </button>
+        <button type="button" class="list-row" onclick="doLogout()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M9 4H5v16h4"/><path d="M14 8l4 4-4 4"/><path d="M18 12H9"/></svg></div>
           <div class="list-row-tx"><div class="t">Keluar (Logout)</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
+        </button>
       </div>
 
       <!-- ABOUT sebagai list-card -->
@@ -1978,7 +2016,7 @@ body.dark .skeleton-line{
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.63</div>
+          <div class="list-row-val" id="about-app-version">4.65</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -1990,11 +2028,11 @@ body.dark .skeleton-line{
           <div class="list-row-tx"><div class="t">Validasi struktur data</div></div>
           <span class="list-row-chip on">Aktif</span>
         </div>
-        <div class="list-row" id="settings-pwa-install-row" onclick="triggerPwaInstall()" style="display:none">
+        <button type="button" class="list-row" id="settings-pwa-install-row" onclick="triggerPwaInstall()" style="display:none">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
           <div class="list-row-tx"><div class="t">Install Aplikasi (PWA)</div><div class="s" id="settings-pwa-install-desc">Pasang ke layar utama untuk akses cepat &amp; offline</div></div>
           <span class="list-row-chip on" id="settings-pwa-install-chip">Pasang</span>
-        </div>
+        </button>
       </div>
     </div>
 
@@ -2081,24 +2119,24 @@ body.dark .skeleton-line{
       </div>
 
       <div class="list-card" style="margin-bottom:16px">
-        <div class="list-row" onclick="downloadTemplate()">
+        <button type="button" class="list-row" onclick="downloadTemplate()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8"/></svg></div>
           <div class="list-row-tx">
             <div class="t">Download Template Excel</div>
             <div class="s">Wajib: Kode, Nama Barang, Lokasi, Stok, Satuan · Pelengkap (Tgl Datang, Supplier, Batch, Spesifikasi) tetap bisa diupload jika kosong</div>
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
+        </button>
       </div>
 
-      <div class="upload-zone" id="upload-dropzone" role="button" tabindex="0" onclick="document.getElementById('excel-input').click()" onkeydown="if(event.key==='Enter'||event.key===' '){event.preventDefault();document.getElementById('excel-input').click()}">
+      <div class="upload-zone" id="upload-dropzone" role="button" tabindex="0" onclick="triggerExcelPicker()">
         <div class="upload-zone-ic">
           <svg class="ic ic-xl" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M14 3v5h5"/><path d="M8 12h8M8 15.5h8M8 12v6.5M12 12v6.5M16 12v6.5"/></svg>
         </div>
         <h3>Pilih File Excel</h3>
         <p>Ketuk atau seret &amp; lepas file .xlsx / .xls / .csv ke sini</p>
       </div>
-      <input type="file" id="excel-input" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleExcelUpload(event)">
+      <input type="file" id="excel-input" aria-label="Pilih file Excel master barang" accept=".xlsx,.xls,.csv" style="display:none" onchange="handleExcelUpload(event)">
 
       <div id="upload-validation" style="margin-top:16px"></div>
       <div id="upload-mode-wrap" class="list-card" style="display:none;margin:12px 0">
@@ -2143,7 +2181,7 @@ body.dark .skeleton-line{
         <div class="acc-bar-info"><div class="acc-bar-name" id="history-acc-name">Belum pilih gudang</div></div>
         <button type="button" class="btn btn-secondary btn-sm" style="width:auto;flex-shrink:0" onclick="showPage('page-dashboard')">Dashboard Filter</button>
       </div>
-      <input type="text" id="history-search" class="field-input" placeholder="Cari tanggal / operator / status..." oninput="debouncedRenderHistory()" style="margin:0 0 14px">
+      <input type="text" id="history-search" aria-label="Cari riwayat sesi STO" class="field-input" placeholder="Cari tanggal / operator / status..." oninput="debouncedRenderHistory()" style="margin:0 0 14px">
       <div id="history-list"></div>
     </div>
 
@@ -2301,8 +2339,8 @@ body.dark .skeleton-line{
           <span class="wk-sw"><i></i></span>
         </button>
         <div id="smp-filter-row" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <input type="text" id="smp-search" class="field-input" placeholder="Cari kode / nama / spek / batch / lokasi / no tag..." oninput="onSamplingSearchInput()" style="flex:1;min-width:180px">
-          <select id="smp-filter-lokasi" class="field-input" onchange="onLokasiChange()" style="width:auto;min-width:130px;max-width:190px">
+          <input type="text" id="smp-search" aria-label="Cari item STO" class="field-input" placeholder="Cari kode / nama / spek / batch / lokasi / no tag..." oninput="onSamplingSearchInput()" style="flex:1;min-width:180px">
+          <select id="smp-filter-lokasi" aria-label="Filter lokasi item" class="field-input" onchange="onLokasiChange()" style="width:auto;min-width:130px;max-width:190px">
             <option value="">Semua Lokasi</option>
           </select>
         </div>
@@ -2342,29 +2380,29 @@ body.dark .skeleton-line{
     </div>
     <div class="modal-body">
       <div class="list-card">
-        <div class="list-row" onclick="showPage('page-settings');toggleSettingsMenu()">
+        <button type="button" class="list-row" onclick="showPage('page-settings');toggleSettingsMenu()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg></div>
           <div class="list-row-tx"><div class="t">Pengaturan</div><div class="s">Cloud Sync URL &amp; Konfigurasi</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
-        <div class="list-row" onclick="downloadTemplate();toggleSettingsMenu()">
+        </button>
+        <button type="button" class="list-row" onclick="downloadTemplate();toggleSettingsMenu()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
           <div class="list-row-tx"><div class="t">Download Template</div><div class="s">Format Excel yang benar</div></div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-        </div>
+        </button>
         <div class="list-row" onclick="event.stopPropagation()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg></div>
           <div class="list-row-tx"><div class="t">Mode Malam</div><div class="s" id="dark-mode-desc">Tampilan gelap untuk mata lebih nyaman</div></div>
           <label class="switch">
-            <input type="checkbox" id="dark-mode-toggle" onchange="setDarkMode(this.checked)">
+            <input type="checkbox" id="dark-mode-toggle" aria-label="Mode Malam" onchange="setDarkMode(this.checked)">
             <span class="switch-slider"></span>
           </label>
         </div>
-        <div class="list-row" id="menu-pwa-install-row" onclick="triggerPwaInstall();toggleSettingsMenu()" style="display:none">
+        <button type="button" class="list-row" id="menu-pwa-install-row" onclick="triggerPwaInstall();toggleSettingsMenu()" style="display:none">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
           <div class="list-row-tx"><div class="t">Install Aplikasi</div><div class="s">Tambahkan ke layar utama HP/Desktop</div></div>
           <span class="list-row-chip on">Pasang</span>
-        </div>
+        </button>
       </div>
     </div>
   </div>
@@ -2464,7 +2502,12 @@ body.dark .skeleton-line{
 <!-- MODAL: KONFIRMASI -->
 <div id="modal-confirm" class="modal-overlay" onclick="if(event.target===this)_confirmClose(false)">
   <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="confirm-title">
-    <div class="modal-header"><h2 id="confirm-title">Konfirmasi</h2></div>
+    <div class="modal-header">
+      <h2 id="confirm-title">Konfirmasi</h2>
+      <button type="button" class="modal-close" onclick="_confirmClose(false)" aria-label="Tutup">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
     <div class="modal-body">
       <div id="confirm-body" style="font-size:13.5px;color:var(--tx2);line-height:1.55;margin-bottom:16px"></div>
       <button type="button" id="confirm-ok" class="btn btn-primary" style="margin-bottom:8px"></button>
@@ -2557,13 +2600,53 @@ body.dark .skeleton-line{
 </div>
 
 <!-- TOAST -->
-<div id="toast" class="toast"></div>
+<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
 
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.63';
+const APP_VERSION = '4.65';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
+
+function _loadScriptOnce(src, checkFn) {
+  if (checkFn()) return Promise.resolve(true);
+  return new Promise((resolve) => {
+    const deadline = Date.now() + 8000;
+    const existing = Array.from(document.querySelectorAll('script')).find(s => (s.getAttribute('src') || '').includes(src));
+    const poll = () => {
+      if (checkFn()) return resolve(true);
+      if (Date.now() > deadline) return resolve(false);
+      setTimeout(poll, 40);
+    };
+    if (existing) {
+      existing.addEventListener('load', () => resolve(!!checkFn()), { once: true });
+      existing.addEventListener('error', () => resolve(false), { once: true });
+      poll();
+      return;
+    }
+    const sc = document.createElement('script');
+    sc.src = src;
+    sc.onload = () => resolve(!!checkFn());
+    sc.onerror = () => resolve(false);
+    document.head.appendChild(sc);
+  });
+}
+function ensureXlsxReady() {
+  return _loadScriptOnce('xlsx.min.js', () => !!(window.XLSX && window.XLSX.utils));
+}
+function ensureJspdfReady() {
+  return _loadScriptOnce('jspdf.min.js', () => !!(window.jspdf && window.jspdf.jsPDF));
+}
+function isValidGasUrl(raw) {
+  try {
+    const u = new URL(String(raw || '').trim());
+    return u.protocol === 'https:' &&
+      (u.hostname === 'script.google.com' || u.hostname === 'script.googleusercontent.com') &&
+      u.pathname.startsWith('/macros/');
+  } catch (e) {
+    return false;
+  }
+}
 
 const _reducedMotionQuery = window.matchMedia ? window.matchMedia('(prefers-reduced-motion: reduce)') : null;
 function prefersReducedMotion() {
@@ -2735,15 +2818,6 @@ function escapeHtml(str) {
   const metaTitle = document.querySelector('meta[name="apple-mobile-web-app-title"]');
   if (metaTitle) metaTitle.content = APP_NAME;
 
-  const brandName = document.getElementById('hdr-brand-name');
-  if (brandName) brandName.textContent = APP_NAME;
-
-  const subBadge = document.getElementById('hdr-sub-badge');
-  if (subBadge) subBadge.textContent = 'v' + APP_VERSION;
-
-  const versiInfo = document.getElementById('hdr-versi-info');
-  if (versiInfo) versiInfo.textContent = 'Versi ' + APP_VERSION;
-
   const aboutVersion = document.getElementById('about-app-version');
   if (aboutVersion) aboutVersion.textContent = APP_VERSION;
 })();
@@ -2756,6 +2830,7 @@ const SVG = {
   cloud: '<svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg>',
   loader: '<svg class="ic spin" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
   info: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6"/><circle cx="12" cy="7.4" r="0.6" fill="currentColor" stroke="none"/></svg>',
+  box: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>',
 };
 
 function renderSkeletonCards(count = 3) {
@@ -2776,6 +2851,14 @@ function renderEmptyState({ icon = SVG.info, title, desc = '', btnText = '', onc
   </div>`;
 }
 
+function triggerExcelPicker() {
+  if (appState.auth.role !== 'admin') {
+    showToast('Upload data barang hanya tersedia untuk akun Admin', 'error');
+    return;
+  }
+  document.getElementById('excel-input')?.click();
+}
+
 function initUploadDropzone() {
   const dz = document.getElementById('upload-dropzone');
   const inp = document.getElementById('excel-input');
@@ -2784,6 +2867,7 @@ function initUploadDropzone() {
   const stop = (e) => { e.preventDefault(); e.stopPropagation(); };
   ['dragenter', 'dragover'].forEach(ev => dz.addEventListener(ev, (e) => {
     stop(e);
+    if (appState.auth.role !== 'admin') return;
     dz.classList.add('is-dragover');
   }));
   ['dragleave', 'dragend'].forEach(ev => dz.addEventListener(ev, (e) => {
@@ -2793,6 +2877,10 @@ function initUploadDropzone() {
   dz.addEventListener('drop', (e) => {
     stop(e);
     dz.classList.remove('is-dragover');
+    if (appState.auth.role !== 'admin') {
+      showToast('Upload data barang hanya tersedia untuk akun Admin', 'error');
+      return;
+    }
     const files = e.dataTransfer && e.dataTransfer.files;
     if (!files || !files.length) return;
     const f = files[0];
@@ -3035,8 +3123,73 @@ const appState = {
   serverCaps: { compactSession: false },
 };
 
+const _modalOpenerMap = new Map();
+let _modalOpenSeq = 0;
+
+function getActiveDialogEl() {
+  const openModals = [...document.querySelectorAll('.modal-overlay.open')];
+  if (openModals.length) {
+    openModals.sort((a, b) => (Number(a.dataset.modalSeq || 0) - Number(b.dataset.modalSeq || 0)));
+    return openModals[openModals.length - 1];
+  }
+  const ov = document.getElementById('login-overlay');
+  if (ov && ov.style.display && ov.style.display !== 'none') return ov;
+  return null;
+}
+
+function syncBackgroundInert() {
+  const isLocked = !!getActiveDialogEl();
+  ['nav.bottom-nav', 'main'].forEach(sel => {
+    const el = document.querySelector(sel);
+    if (!el) return;
+    if (isLocked) {
+      el.setAttribute('inert', '');
+      el.setAttribute('aria-hidden', 'true');
+    } else {
+      el.removeAttribute('inert');
+      el.removeAttribute('aria-hidden');
+    }
+  });
+}
+
+function focusModalOnOpen(modalId, preferredSelector) {
+  const m = document.getElementById(modalId);
+  if (!m) return;
+  if (!_modalOpenerMap.has(modalId) && document.activeElement instanceof HTMLElement && !m.contains(document.activeElement)) {
+    _modalOpenerMap.set(modalId, document.activeElement);
+  }
+  m.dataset.modalSeq = String(++_modalOpenSeq);
+  syncBodyModalLock();
+  requestAnimationFrame(() => {
+    if (modalId !== 'login-overlay' && !m.classList.contains('open')) return;
+    const target = (preferredSelector && m.querySelector(preferredSelector))
+      || m.querySelector('input:not([type="hidden"]):not(:disabled), select:not(:disabled), button:not(:disabled), [tabindex="0"]');
+    if (target && typeof target.focus === 'function') {
+      try { target.focus({ preventScroll: true }); } catch (e) { target.focus(); }
+    }
+  });
+}
+
+function restoreModalFocus(modalId) {
+  const m = document.getElementById(modalId);
+  if (m) delete m.dataset.modalSeq;
+  syncBodyModalLock();
+  const opener = _modalOpenerMap.get(modalId);
+  _modalOpenerMap.delete(modalId);
+  if (opener && opener.isConnected && typeof opener.focus === 'function') {
+    const nextDlg = getActiveDialogEl();
+    if (!nextDlg || nextDlg.contains(opener)) {
+      try { opener.focus({ preventScroll: true }); } catch (e) { opener.focus(); }
+    }
+  }
+}
+
 function syncBodyModalLock() {
-  document.body.classList.toggle('modal-open', !!document.querySelector('.modal-overlay.open'));
+  const hasModal = !!document.querySelector('.modal-overlay.open');
+  const ov = document.getElementById('login-overlay');
+  const hasLogin = !!(ov && ov.style.display && ov.style.display !== 'none');
+  document.body.classList.toggle('modal-open', hasModal || hasLogin);
+  syncBackgroundInert();
 }
 function resetModalScroll(modalId) {
   const m = document.getElementById(modalId);
@@ -3061,7 +3214,12 @@ function syncDesktopReportWidth() {
 function showPage(pageId) {
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById(pageId)?.classList.add('active');
-  document.querySelectorAll('.bnav-item').forEach(b => b.classList.toggle('active', b.dataset.page === pageId));
+  document.querySelectorAll('.bnav-item').forEach(b => {
+    const active = b.dataset.page === pageId;
+    b.classList.toggle('active', active);
+    if (active) b.setAttribute('aria-current', 'page');
+    else b.removeAttribute('aria-current');
+  });
   if (pageId !== 'page-sampling') stopSamplingVisibilityRefresh();
   if (pageId !== 'page-home') stopHomeLivePoll();
   if (pageId === 'page-home') { refreshHomeSummary(); startHomeLivePoll(); }
@@ -3079,8 +3237,12 @@ function toggleSettingsMenu() {
   if (!m) return;
   const opening = !m.classList.contains('open');
   m.classList.toggle('open');
-  if (opening) resetModalScroll('modal-settings');
-  syncBodyModalLock();
+  if (opening) {
+    resetModalScroll('modal-settings');
+    focusModalOnOpen('modal-settings', '.modal-close');
+  } else {
+    restoreModalFocus('modal-settings');
+  }
 }
 
 // ====== HOME SUMMARY CARD, PEMANTAUAN LIVE, & AKTIVITAS TERAKHIR ======
@@ -3216,7 +3378,7 @@ async function renderHomeResumeSlot() {
       }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       if (drafts.length) {
         const d = drafts[0];
-        const rows = JSON.parse(d.payload.dataJson);
+        const rows = unpackSessionRowsClient(d.payload.dataJson);
         if (Array.isArray(rows) && rows.length) {
           candidate = {
             sessionId: d.sessionId,
@@ -3238,16 +3400,17 @@ async function renderHomeResumeSlot() {
     return;
   }
   const pct = candidate.total > 0 ? Math.round((candidate.filled / candidate.total) * 100) : 0;
-  const actionJs = candidate.isDirectActive
-    ? `showPage('page-sampling')`
-    : `homeContinueOwnDraft('${escapeHtml(candidate.sessionId)}','${escapeHtml(candidate.sheetName || '')}')`;
   slot.innerHTML = `
     <div class="home-resume-card">
-      <div class="home-resume-main">
+      <div class="home-resume-tx">
         <div class="home-resume-title">Sesi Hitung Anda Sedang Aktif</div>
         <div class="home-resume-sub">${escapeHtml(candidate.warehouseName)} · <b>${candidate.filled}/${candidate.total}</b> barang (${pct}%)${candidate.isShared ? ' · Hitung Bersama' : ''}${candidate.unsynced ? ' · Menunggu sinkron' : ''}</div>
       </div>
-      <button type="button" class="btn btn-primary btn-sm" onclick="${actionJs}">Lanjutkan Hitung</button>
+      <button type="button" class="btn btn-primary btn-sm"
+        data-mode="${candidate.isDirectActive ? 'direct' : 'draft'}"
+        data-sid="${escapeHtml(candidate.sessionId)}"
+        data-sheet="${escapeHtml(candidate.sheetName || '')}"
+        onclick="this.dataset.mode==='direct'?showPage('page-sampling'):homeContinueOwnDraft(this.dataset.sid,this.dataset.sheet)">Lanjutkan Hitung</button>
     </div>`;
 }
 
@@ -3289,7 +3452,7 @@ async function homeCollectLocalActiveSessions() {
         if (myLow && recUser && recUser.toLowerCase() !== myLow) return;
         if (out.some(x => x.sessionId === rec.sessionId)) return;
         try {
-          const rows = JSON.parse(rec.payload.dataJson);
+          const rows = unpackSessionRowsClient(rec.payload.dataJson);
           if (!Array.isArray(rows) || !rows.length) return;
           const sm = sessionSummary(rows, tol);
           const total = rows.length;
@@ -3649,7 +3812,7 @@ async function homeLoadRecentActivity(force) {
         const recUser = String(rec.user || rec.payload.operator || '').toLowerCase();
         if (myLow && recUser && recUser !== myLow) return;
         try {
-          const rows = JSON.parse(rec.payload.dataJson);
+          const rows = unpackSessionRowsClient(rec.payload.dataJson);
           if (!Array.isArray(rows)) return;
           const tol = getTol(appState.config.tolerancePercent);
           const sm = sessionSummary(rows, tol);
@@ -3744,7 +3907,6 @@ function refreshHomeSummary() {
   const syncEl = document.getElementById('home-sync-status');
   const metaLeftEl = document.getElementById('home-wh-meta-left');
   const accChipEl = document.getElementById('home-accounts-chip');
-  const accChipOpEl = document.getElementById('home-accounts-chip-op');
   const cloudChipEl = document.getElementById('home-cloud-chip');
   const aboutChip = document.getElementById('about-sync-chip');
   const bannerIc = document.getElementById('home-cloud-banner-ic');
@@ -3782,7 +3944,6 @@ function refreshHomeSummary() {
     bannerIc.classList.toggle('warn', _cloudState !== 'ok');
   }
   if (accChipEl) accChipEl.textContent = `${accCount} gudang`;
-  if (accChipOpEl) accChipOpEl.textContent = `${accCount} gudang`;
 
   if (appState.config.cloudSyncUrl) {
     const ok = _cloudState === 'ok', fail = _cloudState === 'fail';
@@ -3834,12 +3995,12 @@ function openNewAccountModal() {
   document.getElementById('new-acc-status').innerHTML = '';
   document.getElementById('modal-new-account').classList.add('open');
   resetModalScroll('modal-new-account');
-  syncBodyModalLock();
+  focusModalOnOpen('modal-new-account', '#new-acc-name');
 }
 
 function closeNewAccountModal() {
   document.getElementById('modal-new-account').classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-new-account');
 }
 
 function slugifySheetName(name) {
@@ -3896,28 +4057,24 @@ function saveNewAccount() {
   const btn = document.querySelector('#modal-new-account .btn-primary');
   if (btn) { btn.disabled = true; btn.innerHTML = `${SVG.loader}<span>Membuat sheet di spreadsheet...</span>`; }
 
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'createAccount', sheetName: sheetName, token: appState.auth.token })
-  })
-  .then(r => r.json())
-  .then(data => {
-    if (data.ok) {
-      account.cloudSynced = true;
-      finishSaveLocal();
-      showToast('Gudang "' + name + '" & sheet berhasil dibuat di spreadsheet', 'success');
-    } else {
-      finishSaveLocal();
-      showToast('Gudang tersimpan lokal, tapi gagal dibuat di spreadsheet: ' + data.error, 'error');
-    }
-  })
-  .catch(err => {
-    finishSaveLocal();
-    showToast('Gudang tersimpan lokal, tapi gagal terhubung ke cloud. Gunakan tombol Push di Pengaturan.', 'error');
-  })
-  .finally(() => {
-    if (btn) { btn.disabled = false; btn.innerHTML = `${SVG.check}<span>Simpan Gudang</span>`; }
-  });
+  callApi('createAccount', { sheetName })
+    .then(data => {
+      if (data.authExpired) {
+        finishSaveLocal();
+        return;
+      }
+      if (data.ok) {
+        account.cloudSynced = true;
+        finishSaveLocal();
+        showToast('Gudang "' + name + '" & sheet berhasil dibuat di spreadsheet', 'success');
+      } else {
+        finishSaveLocal();
+        showToast('Gudang tersimpan lokal, tapi gagal dibuat di spreadsheet: ' + (data.error || 'Error server'), 'error');
+      }
+    })
+    .finally(() => {
+      if (btn) { btn.disabled = false; btn.innerHTML = `${SVG.check}<span>Simpan Gudang</span>`; }
+    });
 }
 
 async function selectAccount(id) {
@@ -3953,7 +4110,12 @@ async function deleteAccount(id, evt) {
   if (evt) evt.stopPropagation();
   const acc = appState.accounts.find(a => a.id === id);
   if (!acc) return;
-  const okDel = await confirmDialog({ title: 'Hapus gudang?', html: `Gudang "${escapeHtml(acc.name)}" dihapus dari daftar di HP ini. Data di cloud tidak akan terhapus.`, okText: 'Hapus', cancelText: 'Batal' });
+  const okDel = await confirmDialog({
+    title: 'Hapus dari daftar perangkat ini?',
+    html: `Gudang "${escapeHtml(acc.name)}" akan dihapus dari daftar di perangkat ini saja. Data master &amp; riwayat di Google Sheets tidak ikut terhapus (bisa diambil ulang kapan saja lewat Ambil Daftar dari Spreadsheet).`,
+    okText: 'Hapus dari Daftar',
+    cancelText: 'Batal'
+  });
   if (okDel !== 'ok') return;
 
   appState.accounts = appState.accounts.filter(a => a.id !== id);
@@ -3965,7 +4127,7 @@ async function deleteAccount(id, evt) {
   renderAccountsList();
   refreshHomeSummary();
   updateAccountBars();
-  showToast('Gudang dihapus', 'success');
+  showToast('Gudang dihapus dari daftar perangkat ini', 'success');
 }
 
 function renderAccountsList() {
@@ -3993,14 +4155,14 @@ function renderAccountsList() {
   el.innerHTML = appState.accounts.map(acc => {
     const isSelected = appState.currentAccount && appState.currentAccount.id === acc.id;
     return `
-    <div class="acc-tile ${isSelected ? 'selected' : ''}" onclick="selectAccount('${acc.id}')">
+    <div class="acc-tile ${isSelected ? 'selected' : ''}" role="button" tabindex="0" data-acc-id="${escapeHtml(acc.id)}" onclick="selectAccount(this.dataset.accId)">
       <div class="acc-tile-top">
         <div class="acc-tile-icon"><svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M4 21h16"/><path d="M9 21v-7h6v7"/></svg></div>
         <div class="acc-tile-info">
           <div class="acc-tile-name">${escapeHtml(acc.name)}</div>
           <div class="acc-tile-sheet">${escapeHtml(acc.sheetName)}</div>
         </div>
-        ${isAdmin ? `<button type="button" class="btn-icon danger" onclick="deleteAccount('${acc.id}', event)" title="Hapus gudang" aria-label="Hapus gudang ${escapeHtml(acc.name)}">
+        ${isAdmin ? `<button type="button" class="btn-icon danger" data-acc-id="${escapeHtml(acc.id)}" onclick="deleteAccount(this.dataset.accId, event)" title="Hapus gudang dari daftar perangkat ini" aria-label="Hapus gudang ${escapeHtml(acc.name)} dari daftar perangkat ini">
           <svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
         </button>` : ''}
       </div>
@@ -4108,7 +4270,7 @@ async function loadZoneSuggestions(btn) {
       const wrap = document.getElementById('sampling-zone-chips');
       if (wrap) {
         wrap.innerHTML = locs.length
-          ? locs.slice(0, 40).map(l => `<button type="button" class="dash-row-btn" onclick="toggleZoneChip(${JSON.stringify(l)})">${escapeHtml(l)}</button>`).join('')
+          ? locs.slice(0, 40).map(l => `<button type="button" class="dash-row-btn" data-loc="${escapeHtml(l)}" onclick="toggleZoneChip(this.dataset.loc)">${escapeHtml(l)}</button>`).join('')
             + (locs.length > 40 ? `<span style="font-size:11.5px;color:var(--tx3)">+${locs.length - 40} lokasi lain (ketik langsung di kolom)</span>` : '')
           : `<span style="font-size:12px;color:var(--tx3)">Tidak ada daftar lokasi di master.</span>`;
       }
@@ -4146,13 +4308,13 @@ function renderSamplingGudangPicker(first) {
   const el = document.getElementById('sampling-gudang-picker'); if (!el) return;
   const list = appState.accounts || [];
   if (!list.length) {
-    el.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:16px;cursor:pointer" onclick="showPage('page-accounts')">${SVG.info}<span>Belum ada gudang. Ketuk untuk pull dari spreadsheet atau tambah gudang.</span></div>`;
+    el.innerHTML = `<button type="button" class="settings-status" style="width:100%;text-align:left;border:none;background:var(--blue-lt);color:var(--blue);margin-bottom:16px;cursor:pointer" onclick="showPage('page-accounts')">${SVG.info}<span>Belum ada gudang. Ketuk untuk pull dari spreadsheet atau tambah gudang.</span></button>`;
     return;
   }
   const curId = appState.currentAccount && appState.currentAccount.id;
   el.innerHTML = `<div style="font-size:12px;color:var(--tx2);margin:0 2px 8px">${first ? 'Pilih gudang yang akan dihitung:' : 'Ganti gudang:'}</div>` + list.map(a => `
     <div class="list-card" style="margin-bottom:8px;${a.id === curId ? 'border-color:var(--blue)' : ''}">
-      <div class="list-row" onclick="pickGudangForSto('${a.id}')"><div class="list-row-tx"><div style="font-weight:700">${escapeHtml(a.name)}${a.id === curId ? ' ✓' : ''}</div><div style="font-size:11px;color:var(--tx3)">${escapeHtml(a.sheetName)}</div></div></div>
+      <button type="button" class="list-row" data-acc-id="${escapeHtml(a.id)}" onclick="pickGudangForSto(this.dataset.accId)"><div class="list-row-tx"><div style="font-weight:700">${escapeHtml(a.name)}${a.id === curId ? ' ✓' : ''}</div><div style="font-size:11px;color:var(--tx3)">${escapeHtml(a.sheetName)}</div></div></button>
     </div>`).join('');
 }
 function toggleSamplingGudangPicker() {
@@ -4247,8 +4409,8 @@ function refreshSamplingVisibility() {
               Progress: ${myDraft.stats.match + myDraft.stats.over + myDraft.stats.short}/${myDraft.stats.total} item · Terakhir: ${fmtTs(myDraftTs)}
             </div>
             <div style="display:flex;gap:8px;align-items:stretch">
-              <button type="button" class="btn btn-primary btn-sm" style="flex:1;width:auto" onclick="resumeSampling('${myDraft.sessionId}')">Lanjutkan Sesi Ini</button>
-              ${isAdmin ? `<button type="button" class="btn-icon danger" onclick="adminDeleteSession('${myDraft.sessionId}','${escapeHtml(myUsername)}')" title="Hapus sesi (Admin)" aria-label="Hapus sesi"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>` : ''}
+              <button type="button" class="btn btn-primary btn-sm" style="flex:1;width:auto" data-sid="${escapeHtml(myDraft.sessionId)}" onclick="resumeSampling(this.dataset.sid)">Lanjutkan Sesi Ini</button>
+              ${isAdmin ? `<button type="button" class="btn-icon danger" data-sid="${escapeHtml(myDraft.sessionId)}" data-owner="${escapeHtml(myUsername)}" onclick="adminDeleteSession(this.dataset.sid,this.dataset.owner)" title="Hapus sesi (Admin)" aria-label="Hapus sesi"><svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg></button>` : ''}
             </div>
           </div>
         </div>`;
@@ -4278,7 +4440,7 @@ function refreshSamplingVisibility() {
                 <div style="font-size:13.5px;font-weight:700;color:var(--tx)">${escapeHtml(s.operator || 'Operator')}</div>
                 <div style="font-size:12px;color:var(--tx2)">${done}/${s.stats.total} item (${pct}%) · update ${agoTx}</div>
               </div>
-              ${isAdmin ? `<button type="button" class="btn-icon danger" onclick="adminDeleteSession('${s.sessionId}','${escapeHtml(s.operator || '')}')" title="Hapus sesi ini (Admin)" aria-label="Hapus sesi ${escapeHtml(s.operator || '')}">
+              ${isAdmin ? `<button type="button" class="btn-icon danger" data-sid="${escapeHtml(s.sessionId)}" data-owner="${escapeHtml(s.operator || '')}" onclick="adminDeleteSession(this.dataset.sid,this.dataset.owner)" title="Hapus sesi ini (Admin)" aria-label="Hapus sesi ${escapeHtml(s.operator || '')}">
                 <svg class="ic" viewBox="0 0 24 24"><path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13"/></svg>
               </button>` : ''}
             </div>`;
@@ -4289,7 +4451,7 @@ function refreshSamplingVisibility() {
   .catch(() => {});
 }
 
-async function startSampling() {
+async function startSampling(triggerBtn) {
   if (!appState.currentAccount) {
     showToast('Pilih gudang terlebih dahulu', 'error');
     showPage('page-accounts');
@@ -4314,10 +4476,12 @@ async function startSampling() {
   }
   const myUsername = appState.auth.username || appState.config.username || '';
 
-  const btn = event.target.closest('button');
-  const origBtnHtml = btn.innerHTML;
-  btn.disabled = true;
-  btn.innerHTML = `${SVG.loader}<span>Mengecek sesi aktif...</span>`;
+  const btn = triggerBtn || (typeof event !== 'undefined' && event?.target?.closest ? event.target.closest('button') : null) || document.getElementById('btn-start-solo');
+  const origBtnHtml = btn ? btn.innerHTML : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = `${SVG.loader}<span>Mengecek sesi aktif...</span>`;
+  }
 
   // Cegah tabrakan: cek Sesi Bersama aktif atau sesi draft operator lain di gudang yang sama.
   try {
@@ -4326,8 +4490,7 @@ async function startSampling() {
       callApi('sharedList', { sheetName: appState.currentAccount.sheetName })
     ]);
     if (chk.authExpired || (shChk && shChk.authExpired)) {
-      btn.disabled = false;
-      btn.innerHTML = origBtnHtml;
+      if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
       return;
     }
     const activeShared = (shChk && shChk.ok && shChk.sessions && shChk.sessions[0]) || (chk.ok ? (chk.sessions || []).find(s => s.status === 'shared') : null);
@@ -4340,14 +4503,12 @@ async function startSampling() {
         cancelText: 'Batal'
       });
       if (joinChoice === 'ok') {
-        btn.disabled = false;
-        btn.innerHTML = origBtnHtml;
+        if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
         sharedStartOrJoin(activeShared.sessionId);
         return;
       }
       if (joinChoice !== 'extra') {
-        btn.disabled = false;
-        btn.innerHTML = origBtnHtml;
+        if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
         return;
       }
     }
@@ -4357,15 +4518,13 @@ async function startSampling() {
       const d = myDraftSrv.stats.match + myDraftSrv.stats.over + myDraftSrv.stats.short;
       const lanjutLama = await confirmDialog({ title: 'Ada sesi belum selesai', html: `Anda masih punya sesi STO yang belum selesai (${d}/${myDraftSrv.stats.total} item). Lanjutkan sesi itu?`, okText: 'Lanjutkan Sesi Lama', cancelText: 'Pilihan Lain' });
       if (lanjutLama === 'ok') {
-        btn.disabled = false;
-        btn.innerHTML = origBtnHtml;
+        if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
         resumeSampling(myDraftSrv.sessionId);
         return;
       }
       const baru = await confirmDialog({ title: 'Mulai sesi baru?', html: 'Sesi lama tetap tersimpan sebagai draft di server, tetapi tidak ikut dihitung di sesi baru.', okText: 'Mulai Sesi Baru', cancelText: 'Batal' });
       if (baru !== 'ok') {
-        btn.disabled = false;
-        btn.innerHTML = origBtnHtml;
+        if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
         return;
       }
     }
@@ -4379,14 +4538,13 @@ async function startSampling() {
         okText: 'Tetap Mulai Sesi Baru', cancelText: 'Batal'
       });
       if (lanjut !== 'ok') {
-        btn.disabled = false;
-        btn.innerHTML = origBtnHtml;
+        if (btn) { btn.disabled = false; btn.innerHTML = origBtnHtml; }
         return;
       }
     }
   } catch (e) { /* gagal cek konflik, lanjut seperti biasa (jangan blokir kerja karena sinyal jelek) */ }
 
-  btn.innerHTML = `${SVG.loader}<span>Memuat data master...</span>`;
+  if (btn) btn.innerHTML = `${SVG.loader}<span>Memuat data master...</span>`;
 
   callApi('getMaster', { sheetName: appState.currentAccount.sheetName }, { timeout: 45000 })
   .then(data => {
@@ -4450,8 +4608,10 @@ async function startSampling() {
   })
   .catch(err => showToast(err.message, 'error'))
   .finally(() => {
-    btn.disabled = false;
-    btn.innerHTML = origBtnHtml;
+    if (btn) {
+      btn.disabled = false;
+      btn.innerHTML = origBtnHtml;
+    }
   });
 }
 
@@ -4562,12 +4722,12 @@ function renderHistoryList() {
           </div>
         </div>
         <div class="mcard-acts">
-          ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
-          ${isShared ? `<button type="button" class="btn btn-primary btn-sm" onclick="homeJoinSharedSession('${escapeHtml(s.sessionId)}','${escapeHtml(s.sheetName || '')}')">Gabung</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}',{live:${isLive ? 'true' : 'false'},sheetName:'${escapeHtml(s.sheetName || '')}'})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionPdf('${escapeHtml(s.sessionId)}')">PDF</button>
-          <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionExcel('${escapeHtml(s.sessionId)}')">Excel</button>
-          ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" onclick="deleteDraftSession('${escapeHtml(s.sessionId)}')">Batalkan Draft</button>` : ''}
+          ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="continueHistorySession(this.dataset.sid)">Lanjutkan</button>` : ''}
+          ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeJoinSharedSession(this.dataset.sid,this.dataset.sheet)">Gabung</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="openSessionDetail(this.dataset.sid,{live:this.dataset.live==='1',sheetName:this.dataset.sheet})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="exportHistorySessionPdf(this.dataset.sid)">PDF</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="exportHistorySessionExcel(this.dataset.sid)">Excel</button>
+          ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-sid="${escapeHtml(s.sessionId)}" onclick="deleteDraftSession(this.dataset.sid)">Batalkan Draft</button>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -4605,12 +4765,12 @@ function renderHistoryList() {
         <td class="num">${st.needRecount}</td>
         <td>
           <div class="table-actions">
-            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" onclick="continueHistorySession('${escapeHtml(s.sessionId)}')">Lanjutkan</button>` : ''}
-            ${isShared ? `<button type="button" class="btn btn-primary btn-sm" onclick="homeJoinSharedSession('${escapeHtml(s.sessionId)}','${escapeHtml(s.sheetName || '')}')">Gabung</button>` : ''}
-            <button type="button" class="btn btn-secondary btn-sm" onclick="openSessionDetail('${escapeHtml(s.sessionId)}',{live:${isLive ? 'true' : 'false'},sheetName:'${escapeHtml(s.sheetName || '')}'})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionPdf('${escapeHtml(s.sessionId)}')">PDF</button>
-            <button type="button" class="btn btn-secondary btn-sm" onclick="exportHistorySessionExcel('${escapeHtml(s.sessionId)}')">Excel</button>
-            ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" onclick="deleteDraftSession('${escapeHtml(s.sessionId)}')">Batalkan</button>` : ''}
+            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="continueHistorySession(this.dataset.sid)">Lanjutkan</button>` : ''}
+            ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeJoinSharedSession(this.dataset.sid,this.dataset.sheet)">Gabung</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="openSessionDetail(this.dataset.sid,{live:this.dataset.live==='1',sheetName:this.dataset.sheet})">${isLive ? 'Pantau Live' : 'Lihat'}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="exportHistorySessionPdf(this.dataset.sid)">PDF</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" onclick="exportHistorySessionExcel(this.dataset.sid)">Excel</button>
+            ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-sid="${escapeHtml(s.sessionId)}" onclick="deleteDraftSession(this.dataset.sid)">Batalkan</button>` : ''}
           </div>
         </td>
       </tr>`;
@@ -4692,7 +4852,7 @@ function stopDetailLivePoll() {
 function closeSessionDetail() {
   stopDetailLivePoll();
   document.getElementById('modal-session-detail')?.classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-session-detail');
 }
 
 async function openSessionDetail(sessionId, opts) {
@@ -4724,7 +4884,7 @@ async function openSessionDetail(sessionId, opts) {
     body.innerHTML = renderSkeletonCards(3);
     modal?.classList.add('open');
     resetModalScroll('modal-session-detail');
-    syncBodyModalLock();
+    focusModalOnOpen('modal-session-detail', '.modal-close');
   }
 
   let localUnsynced = null;
@@ -4734,7 +4894,7 @@ async function openSessionDetail(sessionId, opts) {
       const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
       const recUser = rec ? String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase() : '';
       if (rec && !rec.isSharedSnapshot && !rec.synced && rec.payload && rec.payload.dataJson && (!myLow || !recUser || recUser === myLow)) {
-        const parsed = JSON.parse(rec.payload.dataJson);
+        const parsed = unpackSessionRowsClient(rec.payload.dataJson);
         if (Array.isArray(parsed)) {
           localUnsynced = {
             ok: true,
@@ -4917,7 +5077,7 @@ async function showLocalResumeBanner() {
                 Progress: ${filled}/${rows.length} item · Terakhir: ${fmtTs(cand.updatedAt || Date.now())}
               </div>
               ${cand.synced ? '' : `<div style="font-size:12px;font-weight:700;color:var(--warn);margin-bottom:10px">Belum tersinkron ke server</div>`}
-              <button class="btn btn-primary" onclick="resumeSampling('${escapeHtml(cand.sessionId)}')">Lanjutkan Sesi Ini</button>
+              <button type="button" class="btn btn-primary" data-sid="${escapeHtml(cand.sessionId)}" onclick="resumeSampling(this.dataset.sid)">Lanjutkan Sesi Ini</button>
             </div>
           </div>`;
       }
@@ -4938,7 +5098,7 @@ async function showLocalResumeBanner() {
               Pembuat: ${escapeHtml(shCand.creator || '-')} · ${shCand.master.length} item master · Terakhir: ${fmtTs(shCand.updatedAt || Date.now())}
             </div>
             ${qCount ? `<div style="font-size:12px;font-weight:700;color:var(--warn);margin-bottom:10px">${qCount} hitungan menunggu kirim ke server</div>` : ''}
-            <button class="btn btn-primary" onclick="resumeSharedOffline('${escapeHtml(shCand.sid)}')">Lanjutkan Sesi Bersama</button>
+            <button type="button" class="btn btn-primary" data-sid="${escapeHtml(shCand.sid)}" onclick="resumeSharedOffline(this.dataset.sid)">Lanjutkan Sesi Bersama</button>
           </div>
         </div>`;
     }
@@ -5364,18 +5524,20 @@ function quickHintHtml(i) {
 function renderQuickRow(i) {
   const r = appState.rows[i];
   const unit = r['Unit'] ? escapeHtml(r['Unit']) : '';
+  const itemLabel = escapeHtml((r['Material Code'] || r['Material Name'] || 'item'));
   const reqTag = isSessionRequireTag();
   return `
       <div class="smp-qtagrow">
-        <input type="text" id="smp-qtag-${i}" placeholder="No Tag STO${reqTag ? ' *' : ''} (mis. TAG-001)" value="${escapeHtml(r.tagNo || '')}"
+        <input type="text" id="smp-qtag-${i}" aria-label="No Tag STO untuk ${itemLabel}" placeholder="No Tag STO${reqTag ? ' *' : ''} (mis. TAG-001)" value="${escapeHtml(r.tagNo || '')}"
           autocapitalize="characters" autocomplete="off" oninput="updateTagNo(${i}, this.value, this)" onchange="commitTagNo(${i}, this.value, this)"
           onkeydown="if(event.key==='Enter'){event.preventDefault();document.getElementById('smp-qin-${i}')?.focus();}">
       </div>
       <div class="smp-qrow">
         <input type="number" inputmode="decimal" enterkeyhint="next" step="any" min="0" id="smp-qin-${i}" data-qin="1"
+          aria-label="Stok fisik ${itemLabel}${unit ? ' (' + unit + ')' : ''}"
           placeholder="${unit ? 'Stok fisik (' + unit + ')' : 'Stok fisik'}" value="${hasStokValue(r.stokFisik) ? r.stokFisik : ''}"
           oninput="updateStokFisik(${i}, this.value)" onkeydown="onQuickKey(event, ${i})">
-        <button type="button" class="calc-btn" onclick="openCalcModal(${i})" title="Kalkulator (hitung per kemasan)">${SVG_CALC}</button>
+        <button type="button" class="calc-btn" onclick="openCalcModal(${i})" title="Kalkulator (hitung per kemasan)" aria-label="Buka kalkulator ${itemLabel}">${SVG_CALC}</button>
       </div>
       <div class="smp-qhint" id="smp-qhint-${i}">${quickHintHtml(i)}</div>`;
 }
@@ -5558,7 +5720,7 @@ function renderWalkEntry() {
   if (!walkSel) {
     box.innerHTML = `<div class="wk-card">
       <div class="wk-h">Item yang ditemukan</div>
-      <input type="text" id="wk-q" class="wk-in" placeholder="Ketik kode / nama / spesifikasi..." autocomplete="off" oninput="walkSearch()">
+      <input type="text" id="wk-q" aria-label="Cari item yang ditemukan" class="wk-in" placeholder="Ketik kode / nama / spesifikasi..." autocomplete="off" oninput="walkSearch()">
       <div id="wk-sug"></div>
     </div>`;
     return;
@@ -6083,7 +6245,7 @@ function renderWalkLog() {
       const auditBar = showRecountControls ? `
         <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           ${gc.needRecount ? `<button type="button" class="btn btn-sm ${primaryRow.recounted ? 'btn-secondary' : 'btn-primary'}" style="width:auto;flex-shrink:0" onclick="toggleRowRecounted(${primaryIdx})">${primaryRow.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang'}</button>` : ''}
-          <select class="field-input" style="flex:1;min-width:160px;min-height:38px;font-size:12px" aria-label="Alasan selisih" onchange="setRowReasonCode(${primaryIdx}, this.value)">${reasonOptions}</select>
+          <select class="field-input smp-reason-select" aria-label="Alasan selisih" onchange="setRowReasonCode(${primaryIdx}, this.value)">${reasonOptions}</select>
         </div>` : '';
       return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
         <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(r0['Material Code'] || '-')}${r0['Batch'] ? ' <span style="color:var(--blue)">· 🏷 ' + escapeHtml(r0['Batch']) + '</span>' : ' <span style="color:var(--tx3);font-size:12px">· tanpa batch</span>'}</div>
@@ -6168,7 +6330,7 @@ function renderGroupRow(group, num) {
 
   return `
     <div class="smp-group-card ${statusClass}" id="smp-groupcard-${domId}" data-num="${num}">
-      <div class="smp-group-head" onclick="toggleItemGroup(${group[0].i})">
+      <div class="smp-group-head" role="button" tabindex="0" aria-expanded="${isOpen ? 'true' : 'false'}" onclick="toggleItemGroup(${group[0].i})">
         <div class="smp-idx-badge">${num}</div>
         <div style="min-width:0;flex:1">
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -6245,7 +6407,10 @@ function addNewBatchForGroup(anchorIdx) {
     filterEl.value = '';
     showToast('Filter Lokasi direset otomatis biar batch baru kelihatan', 'success');
   }
+  invalidateGroups();
+  invalidateTagIndex();
   renderSamplingList();
+  scheduleAutosave();
   showToast('Batch baru ditambahkan — isi Lokasi, Batch, dan stok fisiknya', 'success');
 }
 
@@ -6259,12 +6424,12 @@ function openNewItemModal() {
   document.getElementById('newitem-status').innerHTML = '';
   document.getElementById('modal-new-item').classList.add('open');
   resetModalScroll('modal-new-item');
-  syncBodyModalLock();
+  focusModalOnOpen('modal-new-item', '#newitem-code');
 }
 
 function closeNewItemModal() {
   document.getElementById('modal-new-item').classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-new-item');
 }
 
 function saveNewItem() {
@@ -6340,7 +6505,8 @@ function saveNewItem() {
   if (filterEl && filterEl.value) filterEl.value = '';
   closeNewItemModal();
   renderSamplingList();
-  showToast('Item baru ditambahkan ke sesi — jangan lupa Simpan', 'success');
+  scheduleAutosave();
+  showToast('Item baru ditambahkan ke sesi (otomatis tersimpan)', 'success');
 }
 
 function toggleItemGroup(anchorIdx) {
@@ -6355,8 +6521,10 @@ function toggleItemGroup(anchorIdx) {
     const f = getSamplingFilters();
     const entries = getGroupEntriesFor(appState.rows, gKey).filter(entry => rowMatchesSamplingFilter(entry.r, f));
     if (entries.length) {
+      const wasFocused = !!(document.activeElement && cardEl.contains(document.activeElement));
       const num = Number(cardEl.dataset.num) || 1;
       cardEl.outerHTML = renderGroupRow(entries, num);
+      if (wasFocused) document.getElementById(`smp-groupcard-${domId}`)?.querySelector('.smp-group-head')?.focus();
       return;
     }
   }
@@ -6396,11 +6564,11 @@ function renderItemDetailPanel(i) {
       <div class="smp-detail-grid">
         <div class="smp-info-chip editable">
           <div class="lbl">Lokasi</div>
-          <input type="text" value="${escapeHtml(r['Lokasi'] || '')}" placeholder="-" oninput="updateItemField(${i},'Lokasi',this.value)">
+          <input type="text" aria-label="Lokasi barang" value="${escapeHtml(r['Lokasi'] || '')}" placeholder="-" oninput="updateItemField(${i},'Lokasi',this.value)">
         </div>
         <div class="smp-info-chip editable">
           <div class="lbl">Batch</div>
-          <input type="text" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" oninput="updateItemField(${i},'Batch',this.value)">
+          <input type="text" aria-label="Batch barang" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" oninput="updateItemField(${i},'Batch',this.value)">
         </div>
         <div class="smp-info-chip"><div class="lbl">Qty Sistem</div><div class="val">${isSessionBlind() ? '••• (mode buta)' : r.stokSistem + ' ' + escapeHtml(r['Unit'] || '')}</div></div>
       </div>
@@ -6423,7 +6591,7 @@ function renderItemDetailPanel(i) {
       <div class="smp-qhint" id="smp-qhint-${i}" style="padding:6px 0 0;margin:0">${quickHintHtml(i)}</div>
       <div id="smp-audit-box-${i}" style="display:${showAuditBox ? 'flex' : 'none'};gap:8px;flex-wrap:wrap;align-items:center;margin-top:8px">
         <button type="button" id="smp-recount-btn-${i}" class="btn btn-sm ${r.recounted ? 'btn-secondary' : 'btn-primary'}" style="width:auto;display:${needRec ? 'inline-flex' : 'none'}" onclick="toggleRowRecounted(${i})">${r.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang'}</button>
-        <select id="smp-reason-${i}" class="field-input" style="flex:1;min-width:170px;background:var(--card);font-size:12.5px" aria-label="Alasan selisih" onchange="setRowReasonCode(${i}, this.value)">${reasonOpts}</select>
+        <select id="smp-reason-${i}" class="field-input smp-reason-select" style="min-width:170px;background:var(--card)" aria-label="Alasan selisih" onchange="setRowReasonCode(${i}, this.value)">${reasonOpts}</select>
       </div>
       <div class="smp-quick-row">
         <button type="button" class="smp-quick-btn" onclick="openCalcModal(${i},'multiloc')">
@@ -6445,7 +6613,7 @@ function renderItemDetailPanel(i) {
             <div style="flex:1;min-width:130px">Supplier: <b style="color:var(--tx2)">${escapeHtml(r['Supplier'] || '-')}</b></div>
           </div>`;
         })()}
-        <input type="text" id="smp-calcnote-${i}" class="field-input" value="${escapeHtml(r.calcNote || '')}" placeholder="Cara hitung, mis: 2 kemasan x 250"
+        <input type="text" id="smp-calcnote-${i}" aria-label="Catatan cara hitung" class="field-input" value="${escapeHtml(r.calcNote || '')}" placeholder="Cara hitung, mis: 2 kemasan x 250"
           oninput="updateItemField(${i},'calcNote',this.value)"
           style="margin-top:8px;background:var(--card)">
       </div>
@@ -6820,7 +6988,10 @@ function handleAuthExpired() {
   localStorage.removeItem('sto_auth_token');
   appState.auth.token = '';
   const ov = document.getElementById('login-overlay');
-  if (ov) ov.style.display = 'flex';
+  if (ov) {
+    ov.style.display = 'flex';
+    focusModalOnOpen('login-overlay', '#login-username');
+  }
   showToast('Sesi login habis. Silakan login ulang — progres Anda aman di HP.', 'error');
 }
 
@@ -7549,10 +7720,10 @@ function shRenderBanner(list) {
           <div style="font-weight:800;color:var(--tx)">Sesi bersama sedang berjalan</div>
           <div style="font-size:12px;color:var(--tx2);margin-top:2px">Dibuat oleh ${escapeHtml(s.creator || '-')} · ${s.active || 0} HP aktif · <span style="${shIsStale(s.startedAt) ? 'color:var(--warn);font-weight:700' : ''}">dimulai ${shAgo(s.startedAt)}${shIsStale(s.startedAt) ? ' !' : ''}</span></div>
         </div>
-        <button class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" onclick="sharedStartOrJoin('${escapeHtml(s.sessionId)}')">Gabung</button>
+        <button type="button" class="btn btn-primary" style="flex-shrink:0;width:auto;padding:10px 16px" data-sid="${escapeHtml(s.sessionId)}" onclick="sharedStartOrJoin(this.dataset.sid)">Gabung</button>
       </div>
       ${shBannerPendingNote(s.sessionId)}
-      ${(String(s.creator || '').toLowerCase() === shMe().toLowerCase() || appState.auth.role === 'admin') ? `<div style="padding:0 16px 12px"><button class="btn" style="width:auto;padding:6px 12px;font-size:12px" onclick="shAbortSession('${escapeHtml(s.sessionId)}')">Tutup sesi (tanpa hasil)</button></div>` : ''}
+      ${(String(s.creator || '').toLowerCase() === shMe().toLowerCase() || appState.auth.role === 'admin') ? `<div style="padding:0 16px 12px"><button type="button" class="btn" style="width:auto;padding:8px 14px;min-height:44px;font-size:12px" data-sid="${escapeHtml(s.sessionId)}" onclick="shAbortSession(this.dataset.sid)">Tutup sesi (tanpa hasil)</button></div>` : ''}
     </div>`).join('');
 }
 
@@ -8117,7 +8288,7 @@ function _prepCalcModal(titleText, initialExpr, showMultiLoc) {
   document.getElementById('calc-display').textContent = calcExpr;
   document.getElementById('modal-calc').classList.add('open');
   resetModalScroll('modal-calc');
-  syncBodyModalLock();
+  focusModalOnOpen('modal-calc', '.modal-close');
 }
 
 function openCalcModal(idx, focusSection) {
@@ -8170,7 +8341,7 @@ function openWalkLogCalc(btn) {
 
 function closeCalcModal() {
   document.getElementById('modal-calc').classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-calc');
 }
 
 // Admin bisa hapus sesi SIAPAPUN (termasuk yg sedang aktif dikerjakan operator lain).
@@ -8292,9 +8463,9 @@ function renderMultiLocRows() {
   el.innerHTML = multiLocRows.map((row, i) => `
     <div style="margin-bottom:10px">
       <div style="display:flex;gap:8px;align-items:center">
-        <input type="text" class="field-input" value="${escapeHtml(row.lokasi)}" placeholder="Lokasi" oninput="updateMultiLocRow(${i},'lokasi',this.value)"
+        <input type="text" class="field-input" aria-label="Lokasi baris ${i + 1}" value="${escapeHtml(row.lokasi)}" placeholder="Lokasi" oninput="updateMultiLocRow(${i},'lokasi',this.value)"
           style="flex:1.4;min-width:0;background:var(--card)">
-        <input type="number" class="field-input tnum" value="${row.qty}" placeholder="Qty" inputmode="decimal" oninput="updateMultiLocRow(${i},'qty',this.value)"
+        <input type="number" class="field-input tnum" aria-label="Qty lokasi baris ${i + 1}" value="${row.qty}" placeholder="Qty" inputmode="decimal" oninput="updateMultiLocRow(${i},'qty',this.value)"
           style="width:84px;background:var(--card);font-weight:800">
         <button type="button" class="btn-icon" onclick="toggleMultiLocCalc(${i})" title="Kalkulator" aria-label="Kalkulator baris ${i + 1}" style="${row.calcOpen ? 'background:var(--blue-lt);border-color:var(--blue);color:var(--blue-dk)' : 'color:var(--blue)'}">
           <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M8 11h.01M12 11h.01M16 11h.01M8 15h.01M12 15h.01M16 15v3"/></svg>
@@ -8421,10 +8592,10 @@ function applyMultiLocResult() {
   if (validRows.some(r => Number(r.qty) < 0)) { showToast('Qty lokasi tidak boleh negatif', 'error'); return; } // v4.40: 0 sah, negatif ditolak
   const total = validRows.reduce((sum, r) => sum + Number(r.qty), 0);
   const idx = calcCurrentIdx;
+  const note = validRows.map(r => `${r.lokasi || '?'}: ${r.qty}`).join(' + ') + ` = ${total}`;
+  if (appState.rows[idx]) appState.rows[idx].calcNote = note;
   setStokInputs(idx, total);
   updateStokFisik(idx, total);
-  const note = validRows.map(r => `${r.lokasi || '?'}: ${r.qty}`).join(' + ') + ` = ${total}`;
-  appState.rows[idx].calcNote = note;
   const noteEl = document.getElementById(`smp-calcnote-${idx}`);
   if (noteEl) noteEl.value = note;
   closeCalcModal();
@@ -8476,11 +8647,8 @@ function applyCalcResult(target) {
       const idx = (calcCurrentIdx !== null && calcCurrentIdx >= 0) ? calcCurrentIdx : (inp && inp.dataset ? shRowIdxFromEl(inp) : -1);
       if (idx >= 0 && appState.rows[idx]) {
         if (inp && inp.isConnected) inp.value = val;
+        if (calcNoteDraft) appState.rows[idx].calcNote = calcNoteDraft;
         updateStokFisik(idx, val);
-        if (calcNoteDraft) {
-          appState.rows[idx].calcNote = calcNoteDraft;
-          scheduleAutosave();
-        }
         renderWalkLog();
       }
     }
@@ -8491,10 +8659,12 @@ function applyCalcResult(target) {
   }
 
   const idx = calcCurrentIdx;
+  if (calcNoteDraft && appState.rows[idx]) {
+    appState.rows[idx].calcNote = calcNoteDraft;
+  }
   setStokInputs(idx, val);
   updateStokFisik(idx, val);
   if (calcNoteDraft) {
-    appState.rows[idx].calcNote = calcNoteDraft;
     const noteEl = document.getElementById(`smp-calcnote-${idx}`);
     if (noteEl) noteEl.value = calcNoteDraft;
   }
@@ -8510,7 +8680,7 @@ let _confirmResolve = null;
 function _confirmClose(v) {
   const m = document.getElementById('modal-confirm');
   if (m) m.classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-confirm');
   const r = _confirmResolve; _confirmResolve = null;
   if (r) r(v);
 }
@@ -8527,8 +8697,7 @@ function confirmDialog(o) {
     else ex.style.display = 'none';
     document.getElementById('modal-confirm').classList.add('open');
     resetModalScroll('modal-confirm');
-    syncBodyModalLock();
-    setTimeout(() => ca.focus(), 50);
+    focusModalOnOpen('modal-confirm', '#confirm-cancel');
   });
 }
 
@@ -9248,7 +9417,7 @@ function paintStoAuditReport(containerId) {
         <select class="field-input" aria-label="Filter lokasi" data-cid="${eid}" onchange="updateStoReportState(this.dataset.cid, { lokasi: this.value })">
           ${locOptionsHtml}
         </select>
-        <input type="text" class="field-input" placeholder="Cari kode, nama, batch, operator..." value="${esc(state.query)}"
+        <input type="text" class="field-input" aria-label="Cari kode, nama, batch, atau operator" placeholder="Cari kode, nama, batch, operator..." value="${esc(state.query)}"
           data-sto-search="${eid}" oninput="updateStoReportState(this.dataset.stoSearch, { query: this.value })">
       </div>
     </div>
@@ -9265,12 +9434,12 @@ function paintStoAuditReport(containerId) {
           <thead>
             <tr>
               <th class="num" style="width:44px">No</th>
-              <th class="sortable" data-cid="${eid}" data-sort="material" onclick="handleStoReportClick(this,'sort')">Material &amp; Batch${sortArrow('material')}</th>
-              <th class="sortable" data-cid="${eid}" data-sort="lokasi" onclick="handleStoReportClick(this,'sort')">Lokasi (Dimana)${sortArrow('lokasi')}</th>
+              <th class="sortable" aria-sort="${state.sortBy === 'material' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-cid="${eid}" data-sort="material" onclick="handleStoReportClick(this,'sort')">Material &amp; Batch${sortArrow('material')}</button></th>
+              <th class="sortable" aria-sort="${state.sortBy === 'lokasi' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-cid="${eid}" data-sort="lokasi" onclick="handleStoReportClick(this,'sort')">Lokasi (Dimana)${sortArrow('lokasi')}</button></th>
               <th>Siapa &amp; Kapan</th>
-              <th class="num sortable" data-cid="${eid}" data-sort="sistem" onclick="handleStoReportClick(this,'sort')">Sistem${sortArrow('sistem')}</th>
-              <th class="num sortable" data-cid="${eid}" data-sort="fisik" onclick="handleStoReportClick(this,'sort')">Fisik${sortArrow('fisik')}</th>
-              <th class="num sortable" data-cid="${eid}" data-sort="selisih" onclick="handleStoReportClick(this,'sort')">Selisih${sortArrow('selisih')}</th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'sistem' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-cid="${eid}" data-sort="sistem" onclick="handleStoReportClick(this,'sort')">Sistem${sortArrow('sistem')}</button></th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'fisik' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-cid="${eid}" data-sort="fisik" onclick="handleStoReportClick(this,'sort')">Fisik${sortArrow('fisik')}</button></th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'selisih' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-cid="${eid}" data-sort="selisih" onclick="handleStoReportClick(this,'sort')">Selisih${sortArrow('selisih')}</button></th>
               <th>Status &amp; Catatan</th>
             </tr>
           </thead>
@@ -9452,7 +9621,7 @@ async function dashReadLocalSessionsForWarehouse(sheetName) {
         const recUser = String(rec.user || p.operator || '').toLowerCase();
         if (myLow && recUser && recUser !== myLow && appState.auth.role !== 'admin') return;
         try {
-          const rows = JSON.parse(p.dataJson);
+          const rows = unpackSessionRowsClient(p.dataJson);
           if (Array.isArray(rows)) {
             const iso = new Date(rec.updatedAt || Date.now()).toISOString();
             localMap.set(rec.sessionId, {
@@ -10369,7 +10538,7 @@ function renderDashboard() {
             const net = it.totalFisik - it.totalSistem;
             const locArr = [...it.locations];
             const locTx = locArr.length > 3 ? `${locArr.slice(0, 3).join(', ')} (+${locArr.length - 3})` : (locArr.join(', ') || '-');
-            return `<tr class="dash-table-clickrow" data-val="${esc(it.kode)}" onclick="dashHandleClick(this,'itemDrill')">
+            return `<tr class="dash-table-clickrow" role="button" tabindex="0" aria-label="Lihat baris ${esc(it.kode)}" data-val="${esc(it.kode)}" onclick="dashHandleClick(this,'itemDrill')">
               <td class="num" style="color:var(--tx3)">${i + 1}</td>
               <td>
                 <div class="sto-rpt-code">${esc(it.kode)}</div>
@@ -10428,13 +10597,13 @@ function renderDashboard() {
         <thead>
           <tr>
             <th class="num" style="width:44px">No</th>
-            <th class="sortable" data-sort="date" onclick="dashHandleClick(this,'sort')">Tanggal STO${sortArrow('date')}</th>
-            <th class="sortable" data-sort="material" onclick="dashHandleClick(this,'sort')">Material &amp; Batch${sortArrow('material')}</th>
-            <th class="sortable" data-sort="lokasi" onclick="dashHandleClick(this,'sort')">Lokasi (Dimana)${sortArrow('lokasi')}</th>
+            <th class="sortable" aria-sort="${_dash.sortBy === 'date' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="date" onclick="dashHandleClick(this,'sort')">Tanggal STO${sortArrow('date')}</button></th>
+            <th class="sortable" aria-sort="${_dash.sortBy === 'material' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="material" onclick="dashHandleClick(this,'sort')">Material &amp; Batch${sortArrow('material')}</button></th>
+            <th class="sortable" aria-sort="${_dash.sortBy === 'lokasi' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="lokasi" onclick="dashHandleClick(this,'sort')">Lokasi (Dimana)${sortArrow('lokasi')}</button></th>
             <th>Siapa &amp; Kapan</th>
-            <th class="num sortable" data-sort="sistem" onclick="dashHandleClick(this,'sort')">Sistem${sortArrow('sistem')}</th>
-            <th class="num sortable" data-sort="fisik" onclick="dashHandleClick(this,'sort')">Fisik${sortArrow('fisik')}</th>
-            <th class="num sortable" data-sort="selisih" onclick="dashHandleClick(this,'sort')">Selisih${sortArrow('selisih')}</th>
+            <th class="num sortable" aria-sort="${_dash.sortBy === 'sistem' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="sistem" onclick="dashHandleClick(this,'sort')">Sistem${sortArrow('sistem')}</button></th>
+            <th class="num sortable" aria-sort="${_dash.sortBy === 'fisik' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="fisik" onclick="dashHandleClick(this,'sort')">Fisik${sortArrow('fisik')}</button></th>
+            <th class="num sortable" aria-sort="${_dash.sortBy === 'selisih' ? (_dash.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-sort="selisih" onclick="dashHandleClick(this,'sort')">Selisih${sortArrow('selisih')}</button></th>
             <th>Status &amp; Baris</th>
           </tr>
         </thead>
@@ -10784,14 +10953,14 @@ function renderDashboard() {
   }
 }
 
-function dashExportExcel() {
+async function dashExportExcel() {
   const rows = _dash.lastFilteredItems || [];
   if (!rows.length) {
     showToast('Tidak ada baris data terfilter untuk diexport', 'error');
     return;
   }
-  if (typeof XLSX === 'undefined') {
-    showToast('Library Excel gagal dimuat', 'error');
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
     return;
   }
   const acc = dashAccountByKey(_dash.warehouseKey);
@@ -10835,14 +11004,14 @@ function dashExportExcel() {
   showToast('Excel Dashboard berhasil diexport', 'success');
 }
 
-function dashExportPdf() {
+async function dashExportPdf() {
   const rows = _dash.lastFilteredItems || [];
   if (!rows.length) {
     showToast('Tidak ada baris data terfilter untuk diexport', 'error');
     return;
   }
-  if (!window.jspdf || !window.jspdf.jsPDF) {
-    showToast('Library PDF gagal dimuat', 'error');
+  if (!(await ensureJspdfReady())) {
+    showToast('Library PDF gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
     return;
   }
   const { jsPDF } = window.jspdf;
@@ -10949,10 +11118,16 @@ function updateAccountBars() {
   const isAdmin = appState.auth.role === 'admin';
   const uploadNote = document.getElementById('upload-admin-note');
   const uploadBtn = document.getElementById('upload-btn');
+  const uploadDz = document.getElementById('upload-dropzone');
   if (uploadNote) {
     uploadNote.innerHTML = isAdmin ? '' : `<div class="settings-status" style="background:var(--warn-lt);color:var(--warn)">${SVG.warn}<span>Unggah master data ke spreadsheet hanya tersedia untuk akun Admin.</span></div>`;
   }
   if (uploadBtn && !isAdmin) uploadBtn.disabled = true;
+  if (uploadDz) {
+    uploadDz.classList.toggle('is-disabled', !isAdmin);
+    uploadDz.setAttribute('aria-disabled', isAdmin ? 'false' : 'true');
+    uploadDz.setAttribute('tabindex', isAdmin ? '0' : '-1');
+  }
 
   if (uploadBar) uploadBar.querySelector('.acc-bar-name').textContent = acc ? acc.name : 'Pilih Gudang';
   if (uploadSheet) uploadSheet.textContent = acc ? acc.sheetName : '-';
@@ -10961,7 +11136,7 @@ function updateAccountBars() {
 }
 
 // ====== BACKUP MANUAL: PUSH & PULL GUDANG ======
-function pushAccountsToCloud() {
+async function pushAccountsToCloud() {
   if (appState.auth.role !== 'admin') {
     showError('backup-manual-status', 'Push gudang ke spreadsheet hanya tersedia untuk akun Admin');
     showToast('Hanya Admin yang dapat mem-push gudang ke spreadsheet', 'error');
@@ -10979,29 +11154,19 @@ function pushAccountsToCloud() {
   document.getElementById('backup-manual-status').innerHTML =
     `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Push ${appState.accounts.length} gudang ke spreadsheet...</span></div>`;
 
-  const url = appState.config.cloudSyncUrl;
   let okCount = 0, failCount = 0;
-
-  const pushOne = (i) => {
-    if (i >= appState.accounts.length) {
-      persistAccounts();
-      renderAccountsList();
-      const msg = `Push selesai: ${okCount} berhasil` + (failCount ? `, ${failCount} gagal` : '');
-      if (failCount) showError('backup-manual-status', msg);
-      else showSuccess('backup-manual-status', msg);
-      showToast(msg, failCount ? 'error' : 'success');
-      return;
-    }
+  for (let i = 0; i < appState.accounts.length; i++) {
     const acc = appState.accounts[i];
-    fetch(url, { method: 'POST', body: JSON.stringify({ action: 'createAccount', sheetName: acc.sheetName, token: appState.auth.token }) })
-      .then(r => r.json())
-      .then(data => {
-        if (data.ok) { acc.cloudSynced = true; okCount++; } else { failCount++; }
-      })
-      .catch(() => { failCount++; })
-      .finally(() => pushOne(i + 1));
-  };
-  pushOne(0);
+    const data = await callApi('createAccount', { sheetName: acc.sheetName });
+    if (data.authExpired) return;
+    if (data.ok) { acc.cloudSynced = true; okCount++; } else { failCount++; }
+  }
+  persistAccounts();
+  renderAccountsList();
+  const msg = `Push selesai: ${okCount} berhasil` + (failCount ? `, ${failCount} gagal` : '');
+  if (failCount) showError('backup-manual-status', msg);
+  else showSuccess('backup-manual-status', msg);
+  showToast(msg, failCount ? 'error' : 'success');
 }
 
 let _pullAccountsInFlight = null;
@@ -11152,8 +11317,8 @@ function saveCloudSyncUrl() {
     showError('cloud-sync-status', 'URL tidak boleh kosong');
     return;
   }
-  if (!url.includes('script.google.com')) {
-    showError('cloud-sync-status', 'URL harus dari Google Apps Script');
+  if (!isValidGasUrl(url)) {
+    showError('cloud-sync-status', 'URL harus HTTPS dari script.google.com/macros/...');
     return;
   }
   localStorage.setItem('sto_cloud_sync_url', url);
@@ -11282,12 +11447,12 @@ async function saveGeneralSettings() {
   }
 }
 
-function downloadTemplate() {
-  const XLSX = window.XLSX;
-  if (!XLSX || !XLSX.utils) {
-    showToast('Library Excel gagal dimuat. Coba reload halaman (Ctrl+F5 / clear cache).', 'error');
+async function downloadTemplate() {
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat. Coba reload halaman atau periksa koneksi.', 'error');
     return;
   }
+  const XLSX = window.XLSX;
   try {
     const wb = XLSX.utils.book_new();
     const headers = ['Material Code', 'Material Name', 'Spesifikasi', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'];
@@ -11347,6 +11512,7 @@ function loadMoreUploadGap(gapId, pageSize = 50) {
 
 function parseExcelSyncFallback(arrayBuffer) {
   const XLSX = window.XLSX;
+  if (!XLSX || !XLSX.utils) throw new Error('Library Excel belum siap. Muat ulang halaman.');
   const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
   const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
   const header = (XLSX.utils.sheet_to_json(firstSheet, { header: 1 })[0] || []).map(h => String(h).trim());
@@ -11444,14 +11610,20 @@ function parseExcelSyncFallback(arrayBuffer) {
 function parseExcelInWorker(arrayBuffer) {
   return new Promise((resolve, reject) => {
     if (typeof Worker !== 'function') {
-      try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
       return;
     }
     let worker = null;
     try {
       worker = new Worker('xlsx-worker.js');
     } catch (e) {
-      try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
       return;
     }
     const reqId = ++_uploadGapSeq;
@@ -11469,13 +11641,21 @@ function parseExcelInWorker(arrayBuffer) {
       if (settled) return;
       settled = true;
       cleanup();
-      try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
     };
     worker.postMessage({ id: reqId, type: 'parseExcel', buffer: arrayBuffer });
   });
 }
 
 function handleExcelUpload(event) {
+  if (appState.auth.role !== 'admin') {
+    showToast('Upload data barang hanya tersedia untuk akun Admin', 'error');
+    if (event && event.target) event.target.value = '';
+    return;
+  }
   const input = event.target;
   const file = input.files[0];
   if (!file) return;
@@ -11771,7 +11951,7 @@ function buildStoExportRows(rows, exportMeta) {
   });
 }
 
-function exportPdf(rowsArg, exportMeta) {
+async function exportPdf(rowsArg, exportMeta) {
   const hasExplicitRows = Array.isArray(rowsArg);
   const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
   const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
@@ -11784,6 +11964,10 @@ function exportPdf(rowsArg, exportMeta) {
   const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
   if (!rows.length) {
     showToast('Belum ada data sampling untuk diexport', 'error');
+    return;
+  }
+  if (!(await ensureJspdfReady())) {
+    showToast('Library PDF gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
     return;
   }
 
@@ -12106,7 +12290,7 @@ function exportPdf(rowsArg, exportMeta) {
   showToast('PDF berhasil diexport', 'success');
 }
 
-function exportExcel(rowsArg, exportMeta) {
+async function exportExcel(rowsArg, exportMeta) {
   const hasExplicitRows = Array.isArray(rowsArg);
   const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
   const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
@@ -12122,8 +12306,8 @@ function exportExcel(rowsArg, exportMeta) {
     return;
   }
 
-  if (typeof XLSX === 'undefined') {
-    showToast('Library Excel gagal dimuat', 'error');
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
     return;
   }
 
@@ -12263,62 +12447,45 @@ function renderAdminUsers(users) {
     <div class="list-row" style="cursor:default">
       <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
       <div class="list-row-tx"><div class="t">${escapeHtml(u.username)}</div><div class="s">${u.role === 'admin' ? 'Admin' : 'Operator'}</div></div>
-      <button type="button" class="btn btn-secondary btn-sm" style="width:auto" onclick="toggleAdminUserActive(${JSON.stringify(u.username).replace(/"/g, '&quot;')}, ${!u.active})">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
+      <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-user="${escapeHtml(u.username)}" data-next-active="${!u.active ? '1' : '0'}" onclick="toggleAdminUserActive(this.dataset.user, this.dataset.nextActive === '1')">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
     </div>`).join('') + `</div>`;
 }
 
-function addAdminUser() {
+async function addAdminUser() {
+  if (appState.auth.role !== 'admin') { showToast('Khusus Admin', 'error'); return; }
   const newUsername = document.getElementById('admin-new-username').value.trim();
   const newPassword = document.getElementById('admin-new-password').value;
   const newRole = document.getElementById('admin-new-role').value;
   if (!newUsername || !newPassword) { showToast('Username & password wajib diisi', 'error'); return; }
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'adminAddUser', token: appState.auth.token, newUsername, newPassword, newRole })
-  })
-    .then(r => r.json())
-    .then(res => {
-      if (!res.ok) { showToast(res.error || 'Gagal membuat akun', 'error'); return; }
-      showToast(`Akun "${newUsername}" berhasil dibuat`, 'success');
-      document.getElementById('admin-new-username').value = '';
-      document.getElementById('admin-new-password').value = '';
-      loadAdminUsers();
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'));
+  const res = await callApi('adminAddUser', { newUsername, newPassword, newRole });
+  if (res.authExpired) return;
+  if (!res.ok) { showToast(res.error || 'Gagal membuat akun', 'error'); return; }
+  showToast(`Akun "${newUsername}" berhasil dibuat`, 'success');
+  document.getElementById('admin-new-username').value = '';
+  document.getElementById('admin-new-password').value = '';
+  loadAdminUsers();
 }
 
-function toggleAdminUserActive(targetUsername, active) {
-  fetch(appState.config.cloudSyncUrl, {
-    method: 'POST',
-    body: JSON.stringify({ action: 'adminSetActive', token: appState.auth.token, targetUsername, active })
-  })
-    .then(r => r.json())
-    .then(res => {
-      if (!res.ok) { showToast(res.error || 'Gagal update', 'error'); return; }
-      showToast(`Akun "${targetUsername}" ${active ? 'diaktifkan' : 'dinonaktifkan'}`, 'success');
-      loadAdminUsers();
-    })
-    .catch(() => showToast('Gagal terhubung ke server', 'error'));
+async function toggleAdminUserActive(targetUsername, active) {
+  if (appState.auth.role !== 'admin') { showToast('Khusus Admin', 'error'); return; }
+  const res = await callApi('adminSetActive', { targetUsername, active });
+  if (res.authExpired) return;
+  if (!res.ok) { showToast(res.error || 'Gagal update', 'error'); return; }
+  showToast(`Akun "${targetUsername}" ${active ? 'diaktifkan' : 'dinonaktifkan'}`, 'success');
+  loadAdminUsers();
 }
 
 // ====== AUTH: login/logout ======
 function saveLoginCloudUrl() {
   const url = document.getElementById('login-cloud-url').value.trim();
-  if (!url || !url.includes('script.google.com')) {
-    showToast('URL Apps Script tidak valid', 'error');
+  if (!isValidGasUrl(url)) {
+    showToast('URL harus HTTPS dari script.google.com/macros/...', 'error');
     return;
   }
   localStorage.setItem('sto_cloud_sync_url', url);
   appState.config.cloudSyncUrl = url;
   document.getElementById('login-cloud-wrap').style.display = 'none';
   showToast('URL tersimpan, silakan login', 'success');
-}
-
-function toggleLoginServer() {
-  const w = document.getElementById('login-cloud-wrap');
-  const open = w.style.display !== 'block';
-  w.style.display = open ? 'block' : 'none';
-  if (open) { const u = document.getElementById('login-cloud-url'); u.value = appState.config.cloudSyncUrl || ''; u.focus(); }
 }
 
 let _loginBusy = false;
@@ -12360,7 +12527,9 @@ async function doLogin() {
     appState.config.username = res.username;
     if (res.config && typeof res.config === 'object') applyServerConfig(res.config);
     document.getElementById('login-password').value = '';
-    document.getElementById('login-overlay').style.display = 'none';
+    const ov = document.getElementById('login-overlay');
+    if (ov) ov.style.display = 'none';
+    restoreModalFocus('login-overlay');
     showToast(`Selamat datang, ${res.username}`, 'success');
     if (lanjutSesi) {
       loadConfig();
@@ -12407,14 +12576,37 @@ async function doLogout() {
     }
   } catch (e) { pending = []; }
   const shWarn = shPend ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${shPend} hitungan Sesi Bersama belum terkirim ke server.</div>Hitungan itu hanya ada di HP ini. Tetap di sini sampai bar menunjukkan "✓ Tersinkron". Bila keluar lalu login dengan AKUN LAIN di HP ini, hitungan tersebut akan ditolak server.<br><br>` : '';
-  const html = (pending.length || shPend)
+  const wipeOptHtml = `
+    <label for="logout-clear-cache" style="display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:10px 12px;border:1px solid var(--bdr);border-radius:var(--r-sm);background:var(--surface2);cursor:pointer;font-size:12.5px;color:var(--tx);min-height:44px">
+      <input type="checkbox" id="logout-clear-cache" style="width:20px;height:20px;margin-top:2px;flex-shrink:0">
+      <span><b>Hapus cache lokal di perangkat ini</b> (daftar gudang &amp; riwayat tersinkron). Data yang belum terkirim tetap dipertahankan.</span>
+    </label>`;
+  const html = ((pending.length || shPend)
     ? shWarn + (pending.length ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.` : '')
-    : 'Anda akan keluar dari akun ini. Semua data sudah tersinkron.';
+    : 'Anda akan keluar dari akun ini. Semua data sudah tersinkron.') + wipeOptHtml;
   const ok = await confirmDialog({
     title: (pending.length || shPend) ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
     html, okText: (pending.length || shPend) ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
   });
+  const wipeLocalCache = !!document.getElementById('logout-clear-cache')?.checked;
   if (ok !== 'ok') return;
+  if (wipeLocalCache) {
+    ['sto_accounts', 'sto_current_account', 'sto_company', 'sto_username'].forEach(k => localStorage.removeItem(k));
+    _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
+    _homeLiveCache = { ts: 0, items: [] };
+    if (typeof _dash !== 'undefined' && _dash && _dash.cache) _dash.cache.clear();
+    try {
+      const allRecs = await StoLocalDB.getAll();
+      for (let i = 0; i < allRecs.length; i++) {
+        const rec = allRecs[i];
+        if (rec && rec.synced === true && !rec.isSharedSnapshot && rec.sessionId) {
+          await StoLocalDB.remove(rec.sessionId);
+        }
+      }
+      const remPending = await StoLocalDB.getAllPending();
+      if (!remPending.length && !shPend) localStorage.removeItem('sto_final_sids');
+    } catch (e) {}
+  }
   // Cabut token di server (best-effort, tidak blocking) supaya token lama tidak bisa dipakai lagi.
   if (appState.config.cloudSyncUrl && appState.auth.token) {
     fetch(appState.config.cloudSyncUrl, {
@@ -12511,6 +12703,29 @@ function initAppAfterLogin() {
 }
 
 document.addEventListener('keydown', (e) => {
+  if (e.key === 'Tab') {
+    const dlg = getActiveDialogEl();
+    if (!dlg) return;
+    const focusables = [...dlg.querySelectorAll('a[href],button:not(:disabled),input:not([type="hidden"]):not(:disabled),select:not(:disabled),textarea:not(:disabled),[tabindex]:not([tabindex="-1"])')]
+      .filter(el => el.offsetParent !== null || el.getClientRects().length > 0);
+    if (!focusables.length) return;
+    const first = focusables[0], last = focusables[focusables.length - 1];
+    if (e.shiftKey && (document.activeElement === first || !dlg.contains(document.activeElement))) {
+      e.preventDefault(); last.focus();
+    } else if (!e.shiftKey && (document.activeElement === last || !dlg.contains(document.activeElement))) {
+      e.preventDefault(); first.focus();
+    }
+    return;
+  }
+  if (e.key === 'Enter' || e.key === ' ') {
+    const roleBtn = e.target && e.target.closest ? e.target.closest('[role="button"][tabindex="0"]') : null;
+    if (!roleBtn) return;
+    if (e.target !== roleBtn && e.target.closest('button,input,select,a,textarea')) return;
+    if (roleBtn.getAttribute('aria-disabled') === 'true') return;
+    e.preventDefault();
+    roleBtn.click();
+    return;
+  }
   if (e.key !== 'Escape') return;
   if (document.getElementById('modal-confirm')?.classList.contains('open')) { _confirmClose(false); return; }
   if (document.getElementById('modal-calc')?.classList.contains('open')) { closeCalcModal(); return; }
@@ -12523,10 +12738,13 @@ document.addEventListener('keydown', (e) => {
 
 syncRoleBodyClass();
 if (!appState.auth.token) {
-  document.getElementById('login-overlay').style.display = 'flex';
+  const ov = document.getElementById('login-overlay');
+  if (ov) ov.style.display = 'flex';
   if (!appState.config.cloudSyncUrl) document.getElementById('login-cloud-wrap').style.display = 'block';
   document.getElementById('login-cloud-url').value = appState.config.cloudSyncUrl;
+  focusModalOnOpen('login-overlay', appState.config.cloudSyncUrl ? '#login-username' : '#login-cloud-url');
 } else {
+  syncBodyModalLock();
   initAppAfterLogin();
 }
 
@@ -12562,7 +12780,7 @@ function updatePwaInstallUi() {
 
 function closeIosInstallModal() {
   document.getElementById('modal-ios-install')?.classList.remove('open');
-  syncBodyModalLock();
+  restoreModalFocus('modal-ios-install');
 }
 
 async function triggerPwaInstall() {
@@ -12585,7 +12803,7 @@ async function triggerPwaInstall() {
     if (m) {
       m.classList.add('open');
       resetModalScroll('modal-ios-install');
-      syncBodyModalLock();
+      focusModalOnOpen('modal-ios-install', '.modal-close');
     }
   }
 }
@@ -12602,15 +12820,49 @@ window.addEventListener('appinstalled', () => {
 updatePwaInstallUi();
 
 // Registrasi Service Worker - wajib untuk PWA installable penuh & cache offline
+let _swWaitingWorker = null;
+let _swReloadPending = false;
+function showSwUpdatePrompt(worker) {
+  if (!worker) return;
+  _swWaitingWorker = worker;
+  let bar = document.getElementById('sw-update-banner');
+  if (!bar) {
+    bar = document.createElement('div');
+    bar.id = 'sw-update-banner';
+    bar.className = 'sw-update-banner';
+    bar.setAttribute('role', 'status');
+    bar.setAttribute('aria-live', 'polite');
+    bar.innerHTML = `
+      <span>Versi baru aplikasi tersedia.</span>
+      <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Muat Ulang</button>`;
+    document.body.appendChild(bar);
+    document.getElementById('sw-update-apply-btn')?.addEventListener('click', () => {
+      if (_swWaitingWorker) {
+        _swReloadPending = true;
+        _swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+      }
+    });
+  }
+  bar.style.display = 'flex';
+}
 if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.addEventListener('controllerchange', () => {
+    if (_swReloadPending) {
+      _swReloadPending = false;
+      window.location.reload();
+    }
+  });
   window.addEventListener('load', () => {
     navigator.serviceWorker.register('/sw.js').then((reg) => {
+      if (reg.waiting && navigator.serviceWorker.controller) {
+        showSwUpdatePrompt(reg.waiting);
+      }
       reg.addEventListener('updatefound', () => {
         const nw = reg.installing;
         if (!nw) return;
         nw.addEventListener('statechange', () => {
           if (nw.state === 'installed' && navigator.serviceWorker.controller) {
-            nw.postMessage({ type: 'SKIP_WAITING' });
+            showSwUpdatePrompt(nw);
           }
         });
       });
