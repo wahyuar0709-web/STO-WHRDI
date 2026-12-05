@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  RDI-STO — Backend Google Apps Script v3.4 (file utuh: Code.gs)
+ *  RDI-STO — Backend Google Apps Script v4.0 (file utuh: Code.gs)
  *  ============================================================
  *  Riwayat:
  *  v2.1  Klasifikasi selisih standar cycle counting (match/minor/major/unrecorded/criticalShort),
@@ -25,18 +25,26 @@
  *          (nomor baris bergeser), supaya "Selesai" tidak menulis ke baris yang salah.
  *  v3.4  AUDIT GABUNG (Sesi Bersama): sharedFinish menolak {code:'STALE'} bila ada catatan lebih baru dari
  *        seq klien (snapshot atomik); cache seq hanya ditulis push (tidak mundur) dan dihapus bila push gagal;
- *        push membaca eid/sessionId/operator sekali (bukan per catatan). Header file: v3.4.
- *
- *  v3.7  riwayat: tanggal sesi dinormalisasi (toIsoSafe) supaya tidak "Invalid Date"; trend tidak lagi memotong String(Date).
- *  v3.6  (G1) aksi sharedAbort: pembuat/admin menutup sesi bersama yang terlupa (status 'aborted', hitungan tidak dipakai).
- *  v3.5  (U10) sharedPull dan sharedFinish(already) mengembalikan finishedAt/savedAt dari server, supaya layar hasil
- *        menampilkan jam yang sama di semua HP.
+ *        push membaca eid/sessionId/operator sekali (bukan per catatan).
+ *  v3.5  sharedPull dan sharedFinish(already) mengembalikan finishedAt/savedAt dari server.
+ *  v3.6  aksi sharedAbort: pembuat/admin menutup sesi bersama yang terlupa.
+ *  v3.7  tanggal sesi dinormalisasi (toIsoSafe) supaya tidak "Invalid Date".
+ *  v4.0  AUDIT BACKEND & KERAPIAN SPREADSHEET:
+ *        - Output tabel STO siap baca di sheet _Ringkasan_STO (rekap per sesi) & _Hasil_STO (detail per item)
+ *          otomatis dibuat/diperbarui saat sesi final (mandiri maupun Sesi Bersama).
+ *        - Perbaikan bug crash upsertMaster mode 'replace' saat sheet hanya memiliki 1 baris data.
+ *        - Format teks '@' wajib pada kolom kode/batch/lokasi/tanggal master agar nol depan tidak hilang,
+ *          serta format angka '#,##0.##' pada kolom stok/selisih.
+ *        - Header overflow _Sessions (dataJson_2..dataJson_5) diberi nama resmi & dibaca dinamis.
+ *        - Hapus sesi (adminDeleteSession) membersihkan juga baris terkait di _Ringkasan_STO, _Hasil_STO, _Counts.
+ *        - Pembersihan token kadaluarsa otomatis saat login & penataan visual header + freeze baris 1.
+ *        - Utilitas ADMIN_rapikanSpreadsheet() untuk merapikan sheet lama & mengisi _Ringkasan_STO/_Hasil_STO historis.
  *
  *  SETUP AWAL LOGIN (WAJIB, SEKALI SAJA):
  *  1. Di fungsi ADMIN_createFirstAdmin(), ganti PASSWORD dengan password kuat milik Anda.
  *  2. Pilih fungsi itu di dropdown atas -> Run (sekali saja).
  *  3. Login ke aplikasi pakai "admin" + password itu. Tambah operator lewat menu "Kelola Operator".
- *  4. (Disarankan) Trigger harian untuk cleanupExpiredTokens (Time-driven -> Day timer).
+ *  4. (Opsional) Jalankan ADMIN_rapikanSpreadsheet() sekali untuk merapikan tab yang sudah ada.
  *
  *  CARA PASANG:
  *  1. Google Sheet = database. Extensions -> Apps Script.
@@ -49,16 +57,18 @@
  *
  *  ACTIONS:
  *    login | logout
- *    adminListUsers | adminAddUser | adminSetActive | adminDeleteSession   (khusus admin)
+ *    adminListUsers | adminAddUser | adminSetActive | adminDeleteSession | adminGetAuditLog
  *    upsertMaster | getMaster | createAccount | listAccounts
- *    save/saveSession | load/loadSession | listGroupSessions | getTrend
- *    getTemplate | validateStructure
- *    sharedStart | sharedList | sharedPull | sharedPush | sharedFinish    (bagian SESI BERSAMA di bawah)
+ *    save/saveSession | load/loadSession | deleteDraft | listGroupSessions | listActiveSessions | getTrend
+ *    getTemplate | validateStructure | getConfig | adminSaveConfig
+ *    sharedStart | sharedList | sharedPull | sharedPush | sharedFinish | sharedAbort
  * ============================================================
  */
 
 // ---- KONFIGURASI ----
 const SESSIONS_SHEET = '_Sessions';
+const SUMMARY_SHEET = '_Ringkasan_STO';
+const RESULTS_SHEET = '_Hasil_STO';
 const CONFIG_SHEET = '_Config';
 const USERS_SHEET = '_Users';
 const TOKENS_SHEET = '_Tokens';
@@ -99,22 +109,55 @@ const MASTER_HEADERS = [
   'Supplier'
 ];
 
-// Header untuk hasil STO (sampling)
-const SAMPLING_HEADERS = [
-  '_id',
-  'materialCode',
-  'materialName',
-  'spesifikasi',
-  'batch',
-  'lokasi',
-  'stokSistem',
-  'stokFisik',
-  'selisih',
-  'status',
-  'keterangan',
-  'tanggal',
-  'operator'
+// Header ringkasan per sesi STO (_Ringkasan_STO) — siap dibaca & diaudit
+const SUMMARY_HEADERS = [
+  'Tanggal Selesai',
+  'ID Sesi',
+  'Gudang',
+  'Perusahaan',
+  'Tipe STO',
+  'PIC / Peserta',
+  'Toleransi (%)',
+  'Blind Count',
+  'Total Item',
+  'Sudah Dihitung',
+  'Sesuai',
+  'Lebih',
+  'Kurang',
+  'Perlu Hitung Ulang',
+  'IRA (%)',
+  'Waktu Cut-Off',
+  'Status'
 ];
+
+// Header detail hasil STO per item (_Hasil_STO) — siap dibaca & difilter di Sheets
+const RESULTS_HEADERS = [
+  'Tanggal Selesai',
+  'ID Sesi',
+  'Gudang',
+  'Tipe STO',
+  'PIC Sesi',
+  'Material Code',
+  'Material Name',
+  'Spesifikasi',
+  'Supplier',
+  'Batch',
+  'Lokasi',
+  'Unit',
+  'Stok Sistem',
+  'Stok Fisik',
+  'Selisih',
+  'Selisih (%)',
+  'Status',
+  'Perlu Hitung Ulang',
+  'Alasan Selisih',
+  'No Tag STO',
+  'Dihitung Oleh',
+  'Waktu Hitung',
+  'Catatan'
+];
+
+const SAMPLING_HEADERS = RESULTS_HEADERS;
 
 // ---- ENTRY POINT ----
 function doPost(e) {
@@ -277,7 +320,7 @@ function verifyToken(token, allowDelete) {
       if (isNaN(createdMs) || ageMs > TOKEN_TTL_MS) {
         // Hapus baris hanya bila sedang memegang kunci. Pada jalur baca (tanpa kunci), biarkan:
         // cleanupExpiredTokens() / panggilan tulis berikutnya yang membersihkan.
-        if (allowDelete) sh.deleteRow(r + 1);
+        if (allowDelete) safeDeleteRow(sh, r + 1);
         return null;
       }
       const out = { username: data[r][idx.indexOf('username')], role: data[r][idx.indexOf('role')] || 'operator' };
@@ -334,6 +377,24 @@ function handleLogin(body) {
   const role = found.row[idx.indexOf('role')] || 'operator';
   const token = genToken();
   const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  // Bersihkan token kadaluarsa seperlunya agar _Tokens tidak membengkak (maks 25 per login)
+  try {
+    const tokData = tokSh.getDataRange().getValues();
+    const tIdx = tokData[0] || TOKEN_HEADERS;
+    const tCreatedCol = tIdx.indexOf('createdAt');
+    const nowMs = Date.now();
+    let pruned = 0;
+    if (tCreatedCol >= 0 && tokData.length > 1) {
+      for (let r = tokData.length - 1; r >= 1 && pruned < 25; r--) {
+        const cAt = tokData[r][tCreatedCol];
+        const ageMs = nowMs - new Date(cAt).getTime();
+        if (!cAt || isNaN(ageMs) || ageMs > TOKEN_TTL_MS) {
+          safeDeleteRow(tokSh, r + 1);
+          pruned++;
+        }
+      }
+    }
+  } catch (e) {}
   tokSh.appendRow([token, canonicalUsername, role, new Date().toISOString()]);
   return { ok: true, token, username: canonicalUsername, role, config: getServerConfig() };
 }
@@ -342,13 +403,15 @@ function appendAuditLog(auth, action, target, summary) {
   try {
     const sh = getOrCreateSheet(AUDIT_SHEET, AUDIT_HEADERS);
     sh.appendRow([
-      new Date().toISOString(),
+      new Date(),
       (auth && auth.username) || '',
       (auth && auth.role) || '',
       String(action || ''),
       sanitizeCell(String(target || '').slice(0, 120)),
       sanitizeCell(String(summary || '').slice(0, 500))
     ]);
+    const last = sh.getLastRow();
+    if (last >= 2) sh.getRange(last, 1).setNumberFormat('yyyy-MM-dd HH:mm:ss');
   } catch (e) {}
 }
 
@@ -513,7 +576,7 @@ function handleAdminSetActive(body, auth) {
       if (String(tokData[r][uCol]).toLowerCase() === targetLower) {
         const tk = tokData[r][tCol];
         if (tk) revokedKeys.push('tok_' + String(tk));
-        tokSh.deleteRow(r + 1);
+        safeDeleteRow(tokSh, r + 1);
       }
     }
     if (revokedKeys.length) {
@@ -578,7 +641,7 @@ function cleanupExpiredTokens() {
     const createdAt = data[r][idx.indexOf('createdAt')];
     const ageMs = now - new Date(createdAt).getTime();
     if (!createdAt || isNaN(ageMs) || ageMs > TOKEN_TTL_MS) {
-      sh.deleteRow(r + 1);
+      safeDeleteRow(sh, r + 1);
       removed++;
     }
   }
@@ -605,6 +668,84 @@ function getSS() {
   return SpreadsheetApp.getActiveSpreadsheet();
 }
 
+function getSpreadsheetTz() {
+  try { return getSS().getSpreadsheetTimeZone() || 'Asia/Jakarta'; } catch (e) { return 'Asia/Jakarta'; }
+}
+
+function formatTsLocal(val) {
+  const iso = toIsoSafe(val);
+  if (!iso) return '';
+  try {
+    return Utilities.formatDate(new Date(iso), getSpreadsheetTz(), 'yyyy-MM-dd HH:mm:ss');
+  } catch (e) {
+    return iso;
+  }
+}
+
+function safeDeleteRow(sh, rowNum) {
+  if (!sh || rowNum < 2) return;
+  if (sh.getMaxRows() <= 2) {
+    sh.getRange(rowNum, 1, 1, Math.max(1, sh.getLastColumn())).clearContent();
+  } else {
+    sh.deleteRow(rowNum);
+  }
+}
+
+function deleteMatchingRowsSafe(sh, colIndex1Based, targetValue) {
+  if (!sh || sh.getLastRow() < 2) return 0;
+  const lastRow = sh.getLastRow();
+  const vals = sh.getRange(2, colIndex1Based, lastRow - 1, 1).getValues();
+  let removed = 0;
+  for (let i = vals.length - 1; i >= 0; i--) {
+    if (String(vals[i][0] || '') === String(targetValue || '')) {
+      safeDeleteRow(sh, i + 2);
+      removed++;
+    }
+  }
+  return removed;
+}
+
+function styleHeaderRow(sh, headerRow) {
+  if (!sh || !headerRow || !headerRow.length) return;
+  try {
+    const hdrRange = sh.getRange(1, 1, 1, headerRow.length);
+    hdrRange.setValues([headerRow]);
+    hdrRange
+      .setBackground('#1E293B')
+      .setFontColor('#FFFFFF')
+      .setFontWeight('bold')
+      .setVerticalAlignment('middle')
+      .setWrap(true);
+    sh.setRowHeight(1, 28);
+    sh.setFrozenRows(1);
+  } catch (e) {}
+}
+
+function formatMasterSheetColumns(sh, headers, dataRowsCount) {
+  if (!sh || !Array.isArray(headers) || !headers.length) return;
+  const rowsCount = Math.max(1, Number(dataRowsCount) || 1);
+  const textCols = {
+    'Material Code': true,
+    'Material Name': true,
+    'Spesifikasi': true,
+    'Tanggal Kedatangan': true,
+    'Batch': true,
+    'Lokasi': true,
+    'Unit': true,
+    'Supplier': true
+  };
+  try {
+    headers.forEach((h, idx) => {
+      const col = idx + 1;
+      if (textCols[h]) {
+        sh.getRange(2, col, rowsCount, 1).setNumberFormat('@');
+      } else if (h === 'Stok Inventory') {
+        sh.getRange(2, col, rowsCount, 1).setNumberFormat('#,##0.##');
+      }
+    });
+  } catch (e) {}
+}
+
 function safeSheetName(name) {
   const n = String(name || 'default').trim();
   return n.length ? n.replace(/[\[\]\*\/\\\?:]/g, '_').slice(0, 100) : 'default';
@@ -616,8 +757,7 @@ function getOrCreateSheet(name, headerRow) {
   if (!sh) {
     sh = ss.insertSheet(name);
     if (headerRow && headerRow.length) {
-      sh.getRange(1, 1, 1, headerRow.length).setValues([headerRow]);
-      sh.setFrozenRows(1);
+      styleHeaderRow(sh, headerRow);
     }
   }
   return sh;
@@ -627,8 +767,7 @@ function sheetToObjects(sh) {
   const data = sh.getDataRange().getValues();
   if (data.length < 2) return [];
   const headers = data[0];
-  let tz = '';
-  try { tz = getSS().getSpreadsheetTimeZone() || 'Asia/Jakarta'; } catch (e) { tz = 'Asia/Jakarta'; }
+  const tz = getSpreadsheetTz();
   const rows = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
@@ -649,7 +788,7 @@ function sheetToObjects(sh) {
 }
 
 // ---- VERSION ----
-const BACKEND_VERSION = '3.9';
+const BACKEND_VERSION = '4.0';
 
 // ---- TEMPLATE & VALIDATION ----
 function handleGetTemplate(body) {
@@ -720,7 +859,10 @@ function handleValidateStructure(body) {
 }
 
 // ---- KELOLA GUDANG (ACCOUNTS) ----
-const RESERVED_SHEETS = [SESSIONS_SHEET, CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, AUDIT_SHEET, '_Counts'];
+const RESERVED_SHEETS = [
+  SESSIONS_SHEET, SUMMARY_SHEET, RESULTS_SHEET,
+  CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, AUDIT_SHEET, '_Counts'
+];
 
 function handleCreateAccount(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
@@ -728,8 +870,11 @@ function handleCreateAccount(body, auth) {
   const already = !!ss.getSheetByName(sheetName);
 
   // getOrCreateSheet otomatis menulis header MASTER_HEADERS jika sheet baru dibuat
-  getOrCreateSheet(sheetName, MASTER_HEADERS);
-  if (!already) appendAuditLog(auth, 'createAccount', sheetName, 'Sheet gudang baru dibuat');
+  const sh = getOrCreateSheet(sheetName, MASTER_HEADERS);
+  if (!already) {
+    formatMasterSheetColumns(sh, MASTER_HEADERS, 1);
+    appendAuditLog(auth, 'createAccount', sheetName, 'Sheet gudang baru dibuat');
+  }
 
   return {
     ok: true,
@@ -828,12 +973,23 @@ function handleUpsertMaster(body, auth) {
         deduped.push(rowArr);
       }
     });
+    // Aman untuk semua ukuran sheet (termasuk bila sebelumnya hanya 1 baris data — tidak pernah crash deleteRows)
+    styleHeaderRow(sh, headers);
+    const maxDataSpan = Math.max(removedCount, deduped.length, 1);
     if (removedCount > 0) {
-      if (typeof sh.deleteRows === 'function') sh.deleteRows(2, removedCount);
-      else { for (let d = existing.length; d >= 2; d--) sh.deleteRow(d); }
+      sh.getRange(2, 1, removedCount, Math.max(headers.length, sh.getLastColumn())).clearContent();
     }
+    formatMasterSheetColumns(sh, headers, maxDataSpan);
     if (deduped.length) {
       sh.getRange(2, 1, deduped.length, headers.length).setValues(deduped);
+    }
+    if (removedCount > deduped.length) {
+      const excess = removedCount - deduped.length;
+      const startDelete = Math.max(2, deduped.length + 2);
+      const canDelete = Math.max(0, Math.min(excess, sh.getMaxRows() - startDelete + 1));
+      if (canDelete > 0 && sh.getMaxRows() - canDelete >= 2 && typeof sh.deleteRows === 'function') {
+        sh.deleteRows(startDelete, canDelete);
+      }
     }
     appendAuditLog(auth, 'upsertMaster:replace', sheetName, 'removed=' + removedCount + ', inserted=' + deduped.length);
     return {
@@ -880,6 +1036,8 @@ function handleUpsertMaster(body, auth) {
     }
   });
 
+  const totalAfter = Math.max(1, (existing.length > 1 ? existing.length - 1 : 0) + toAppend.length);
+  formatMasterSheetColumns(sh, headers, totalAfter);
   if (dirtyExisting && existing.length > 1) {
     sh.getRange(2, 1, existing.length - 1, headers.length).setValues(existing.slice(1));
   }
@@ -927,28 +1085,48 @@ function handleLogout(body) {
   const data = sh.getDataRange().getValues();
   for (let r = 1; r < data.length; r++) {
     if (data[r][0] === token) {
-      sh.deleteRow(r + 1);
+      safeDeleteRow(sh, r + 1);
       break;
     }
   }
   return { ok: true };
 }
 
-// ---- ADMIN: hapus sesi STO siapapun ----
+// ---- ADMIN: hapus sesi STO siapapun (termasuk bersihkan ringkasan, hasil detail, dan counts) ----
 function handleAdminDeleteSession(body, auth) {
   const sessionId = body.sessionId;
   if (!sessionId) return { ok: false, error: 'sessionId wajib diisi' };
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
-  if (!sh) return { ok: false, error: 'Belum ada sesi tersimpan' };
+  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'Belum ada sesi tersimpan' };
+
+  const sessHeaders = sh.getRange(1, 1, 1, Math.max(SESSION_HEADERS.length, sh.getLastColumn())).getValues()[0];
+  const sidCol = findHeaderCol(sessHeaders, 'sessionId', 0);
+  const shCol = findHeaderCol(sessHeaders, 'sheetName', 1);
+  const opCol = findHeaderCol(sessHeaders, 'operator', 5);
 
   const lastRow = sh.getLastRow();
-  const ids = lastRow > 1 ? sh.getRange(2, 1, lastRow - 1, 1).getValues() : [];
+  const ids = sh.getRange(2, sidCol + 1, lastRow - 1, 1).getValues();
   for (let i = 0; i < ids.length; i++) {
     if (ids[i][0] === sessionId) {
-      const sheetName = sh.getRange(i + 2, 2).getValue();
-      const owner = sh.getRange(i + 2, 6).getValue();
-      sh.deleteRow(i + 2);
+      const sheetName = sh.getRange(i + 2, shCol + 1).getValue();
+      const owner = sh.getRange(i + 2, opCol + 1).getValue();
+      safeDeleteRow(sh, i + 2);
+      // Hapus juga baris terkait di tabel laporan rapi (_Ringkasan_STO, _Hasil_STO) dan _Counts agar tidak ada yatim.
+      try {
+        const sumSh = getSS().getSheetByName(SUMMARY_SHEET);
+        if (sumSh && sumSh.getLastRow() >= 2) {
+          const sHdr = sumSh.getRange(1, 1, 1, Math.max(1, sumSh.getLastColumn())).getValues()[0];
+          deleteMatchingRowsSafe(sumSh, findHeaderCol(sHdr, 'ID Sesi', 1) + 1, sessionId);
+        }
+        const resSh = getSS().getSheetByName(RESULTS_SHEET);
+        if (resSh && resSh.getLastRow() >= 2) {
+          const rHdr = resSh.getRange(1, 1, 1, Math.max(1, resSh.getLastColumn())).getValues()[0];
+          deleteMatchingRowsSafe(resSh, findHeaderCol(rHdr, 'ID Sesi', 1) + 1, sessionId);
+        }
+        const cntSh = getSS().getSheetByName(COUNTS_SHEET);
+        if (cntSh && cntSh.getLastRow() >= 2) deleteMatchingRowsSafe(cntSh, 2, sessionId);
+      } catch (e) {}
       // Sesi di bawah baris ini bergeser naik 1 baris. Cache meta Sesi Bersama (shMeta) menyimpan
       // NOMOR BARIS, jadi buang cache sesi yang terdampak supaya "Selesai" tidak menulis ke baris yang salah.
       const keys = ['shmeta_' + sessionId];
@@ -970,21 +1148,27 @@ function handleDeleteDraft(body, auth) {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'Sesi tidak ditemukan' };
 
+  const sessHeaders = sh.getRange(1, 1, 1, Math.max(SESSION_HEADERS.length, sh.getLastColumn())).getValues()[0];
+  const sidCol = findHeaderCol(sessHeaders, 'sessionId', 0);
+  const shCol = findHeaderCol(sessHeaders, 'sheetName', 1);
+  const stCol = findHeaderCol(sessHeaders, 'status', 2);
+  const opCol = findHeaderCol(sessHeaders, 'operator', 5);
+
   const lastRow = sh.getLastRow();
-  const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+  const ids = sh.getRange(2, sidCol + 1, lastRow - 1, 1).getValues();
   for (let i = 0; i < ids.length; i++) {
     if (ids[i][0] === sessionId) {
       const row = i + 2;
-      const sheetName = sh.getRange(row, 2).getValue();
-      const st = sh.getRange(row, 3).getValue();
-      const owner = String(sh.getRange(row, 6).getValue() || '').trim();
+      const sheetName = sh.getRange(row, shCol + 1).getValue();
+      const st = sh.getRange(row, stCol + 1).getValue();
+      const owner = String(sh.getRange(row, opCol + 1).getValue() || '').trim();
       if (st !== 'draft') {
         return { ok: false, code: 'BAD_STATE', error: 'Hanya sesi draft yang dapat dibatalkan.' };
       }
       if (owner && auth && owner.toLowerCase() !== String(auth.username || '').toLowerCase() && auth.role !== 'admin') {
         return { ok: false, code: 'FORBIDDEN', error: 'Akses ditolak: hanya pemilik draft atau admin yang boleh membatalkan.' };
       }
-      sh.deleteRow(row);
+      safeDeleteRow(sh, row);
       const keys = ['shmeta_' + sessionId];
       for (let j = i + 1; j < ids.length; j++) keys.push('shmeta_' + ids[j][0]);
       const cache = CacheService.getScriptCache();
@@ -1022,6 +1206,7 @@ function handleAdminGetAuditLog(body) {
 }
 
 // ---- SESSION (progres STO, auto-save & lanjutkan) ----
+const SESSION_BASE_COLS = 11;
 const SESSION_HEADERS = [
   'sessionId',
   'sheetName',
@@ -1033,8 +1218,34 @@ const SESSION_HEADERS = [
   'area',
   'samplingType',
   'cloudSynced',
-  'updatedAt'
+  'updatedAt',
+  'dataJson_2',
+  'dataJson_3',
+  'dataJson_4',
+  'dataJson_5'
 ];
+
+function ensureSessionHeaders(sh) {
+  if (!sh) return SESSION_HEADERS;
+  const cols = Math.max(SESSION_HEADERS.length, sh.getLastColumn());
+  const cur = sh.getRange(1, 1, 1, cols).getValues()[0];
+  let dirty = false;
+  for (let i = 0; i < SESSION_HEADERS.length; i++) {
+    if (String(cur[i] || '').trim() !== SESSION_HEADERS[i]) {
+      cur[i] = SESSION_HEADERS[i];
+      dirty = true;
+    }
+  }
+  if (dirty) {
+    styleHeaderRow(sh, cur.slice(0, SESSION_HEADERS.length));
+    try {
+      [4, 5, 12, 13, 14, 15].forEach(c => {
+        if (c <= sh.getMaxColumns()) sh.setColumnWidth(c, 135);
+      });
+    } catch (e) {}
+  }
+  return cur;
+}
 
 function splitDataJson(str) {
   const s = String(str || '');
@@ -1046,10 +1257,12 @@ function splitDataJson(str) {
   return chunks;
 }
 
-function readDataJson(row, idxCol) {
+function readDataJson(row, idxCol, headers) {
   let out = String(row[idxCol] || '');
-  for (let c = SESSION_HEADERS.length; c < SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1; c++) {
-    if (c < row.length && row[c]) out += String(row[c]);
+  for (let k = 2; k <= DATAJSON_MAX_CHUNKS; k++) {
+    const namedCol = Array.isArray(headers) ? findHeaderCol(headers, 'dataJson_' + k, -1) : -1;
+    const c = namedCol >= 0 ? namedCol : (SESSION_BASE_COLS + (k - 2));
+    if (c >= 0 && c < row.length && row[c]) out += String(row[c]);
   }
   return out;
 }
@@ -1085,6 +1298,7 @@ function unpackSessionRows(rawJson) {
 
 function handleSaveSession(body, auth) {
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
+  const sessHeaders = ensureSessionHeaders(sh);
   const sessionId = body.sessionId || Utilities.getUuid();
   const sheetName = safeSheetName(body.sheetName);
   const status = (body.status === 'final') ? 'final' : 'draft';
@@ -1108,11 +1322,17 @@ function handleSaveSession(body, auth) {
     };
   }
 
-  // Cari baris sesi lewat kolom A saja (tidak memuat dataJson semua sesi).
+  const idxSid = findHeaderCol(sessHeaders, 'sessionId', 0);
+  const idxStatus = findHeaderCol(sessHeaders, 'status', 2);
+  const idxDocConfig = findHeaderCol(sessHeaders, 'docConfig', 3);
+  const idxOperator = findHeaderCol(sessHeaders, 'operator', 5);
+  const idxUpdatedAt = findHeaderCol(sessHeaders, 'updatedAt', 10);
+
+  // Cari baris sesi lewat kolom sessionId saja (tidak memuat dataJson semua sesi).
   const lastRow = sh.getLastRow();
   let rowIdx = -1;
   if (lastRow > 1) {
-    const ids = sh.getRange(2, 1, lastRow - 1, 1).getValues();
+    const ids = sh.getRange(2, idxSid + 1, lastRow - 1, 1).getValues();
     for (let i = 0; i < ids.length; i++) {
       if (ids[i][0] === sessionId) { rowIdx = i + 2; break; }
     }
@@ -1121,11 +1341,8 @@ function handleSaveSession(body, auth) {
   let cutOffAt = rawDocCfg.cutOffAt || now;
   let sessionTol = resolveTolerance(rawDocCfg.tolerancePercent, cfg.tolerancePercent);
   let sessionBlind = (rawDocCfg.blindCount !== undefined) ? !!rawDocCfg.blindCount : !!cfg.blindCount;
-  const sessHeaders = sh.getRange(1, 1, 1, Math.max(SESSION_HEADERS.length, sh.getLastColumn())).getValues()[0];
-  const idxStatus = findHeaderCol(sessHeaders, 'status', 2);
-  const idxDocConfig = findHeaderCol(sessHeaders, 'docConfig', 3);
-  const idxOperator = findHeaderCol(sessHeaders, 'operator', 5);
-  const idxUpdatedAt = findHeaderCol(sessHeaders, 'updatedAt', 10);
+  let sessionRequireTag = rawDocCfg.requireTag !== undefined ? !!rawDocCfg.requireTag : false;
+
   if (rowIdx > 0) {
     const rowWidth = Math.max(SESSION_HEADERS.length, sessHeaders.length);
     const existingRow = sh.getRange(rowIdx, 1, 1, rowWidth).getValues()[0];
@@ -1146,6 +1363,9 @@ function handleSaveSession(body, auth) {
       sessionTol = resolveTolerance(oldDocObj.tolerancePercent, cfg.tolerancePercent);
     }
     if (oldDocObj.blindCount !== undefined) sessionBlind = !!oldDocObj.blindCount;
+    if (rawDocCfg.requireTag === undefined && oldDocObj.requireTag !== undefined) {
+      sessionRequireTag = !!oldDocObj.requireTag;
+    }
 
     // Sesi final TERKUNCI PERMANEN (tidak bisa diturunkan jadi draft maupun ditimpa ulang).
     if (existingStatus === 'final') {
@@ -1158,14 +1378,6 @@ function handleSaveSession(body, auth) {
         savedAt: existingUpdatedAt || now
       };
     }
-  }
-
-  let sessionRequireTag = rawDocCfg.requireTag !== undefined ? !!rawDocCfg.requireTag : false;
-  if (rowIdx > 0 && rawDocCfg.requireTag === undefined) {
-    try {
-      const oldDocTag = JSON.parse(sh.getRange(rowIdx, 4).getValue() || '{}');
-      if (oldDocTag && oldDocTag.requireTag !== undefined) sessionRequireTag = !!oldDocTag.requireTag;
-    } catch (e) {}
   }
 
   const docConfigObj = {
@@ -1198,6 +1410,8 @@ function handleSaveSession(body, auth) {
   }
 
   if (status === 'final') {
+    const unpackedRows = unpackSessionRows(dataJson);
+    syncReadableSessionOutputs(sessionId, sheetName, 'final', docConfigObj, unpackedRows, now);
     appendAuditLog(auth, 'saveSession:final', sheetName, 'sessionId=' + sessionId + ', tol=' + sessionTol + '%');
   }
 
@@ -1271,13 +1485,13 @@ function handleLoadSession(body) {
         try {
           let baseRows = null;
           if (docConfig && docConfig.hasBaseline) {
-            const parsedBase = unpackSessionRows(readDataJson(data[i], idxDataJson) || '[]');
+            const parsedBase = unpackSessionRows(readDataJson(data[i], idxDataJson, headers) || '[]');
             if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
           }
           rows = shBuildAuthoritativeRows(sheetName, sessionId, sessionTol, baseRows);
         } catch (e) { rows = []; }
       } else {
-        rows = unpackSessionRows(readDataJson(data[i], idxDataJson) || '[]');
+        rows = unpackSessionRows(readDataJson(data[i], idxDataJson, headers) || '[]');
       }
       const partInfo = extractSessionParticipants(rows, op);
       const presNames = st === 'shared'
@@ -1522,13 +1736,13 @@ function handleListGroupSessions(body) {
       try {
         let baseRows = null;
         if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = unpackSessionRows(readDataJson(row, djCol) || '[]');
+          const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
         rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
       } catch (e) { rows = []; }
     } else {
-      rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
+      rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
     }
     const partInfo = extractSessionParticipants(rows, row[opCol]);
     const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
@@ -1589,13 +1803,13 @@ function handleListActiveSessions(body, auth) {
       try {
         let baseRows = null;
         if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = unpackSessionRows(readDataJson(row, djCol) || '[]');
+          const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
         rows = shBuildAuthoritativeRows(sheetName, row[sidCol], sessionTol, baseRows);
       } catch (e) { rows = []; }
     } else {
-      rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
+      rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
     }
 
     const partInfo = extractSessionParticipants(rows, op);
@@ -1655,7 +1869,7 @@ function handleGetTrend(body) {
     let docCfg = {};
     try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
-    const rows = unpackSessionRows(readDataJson(row, djCol) || '[]');
+    const rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
     const stats = computeSessionStats(rows, sessionTol);
     const resolvedIso = toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt);
     const date = resolvedIso ? resolvedIso.slice(0, 10) : 'tanpa-tanggal';
@@ -1669,16 +1883,289 @@ function handleGetTrend(body) {
   return { ok: true, trend: trend };
 }
 
+// ---- TABEL HASIL STO SIAP BACA (_Ringkasan_STO & _Hasil_STO) ----
+function mapStatusLabelId(status) {
+  switch (status) {
+    case 'match': return 'Sesuai';
+    case 'minor': return 'Selisih Minor';
+    case 'major': return 'Selisih Mayor (Hitung Ulang)';
+    case 'unrecorded': return 'Tidak Tercatat';
+    case 'criticalShort': return 'Stok Hilang (Kritis)';
+    default: return 'Belum Dihitung';
+  }
+}
+
+function mapSamplingTypeId(type) {
+  switch (String(type || '').toLowerCase()) {
+    case 'shared': return 'Sesi Bersama';
+    case 'walk': return 'Mode Jalan';
+    case 'all': return 'Semua Item';
+    case 'random': return 'Sampling Acak';
+    case 'lokasi': return 'Per Lokasi';
+    case 'kategori': return 'Per Kategori';
+    case 'manual': return 'Manual';
+    default: return type ? String(type) : 'Manual';
+  }
+}
+
+function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, rows, savedAtIso) {
+  if (status !== 'final') return;
+  try {
+    const docCfg = (docConfigObj && typeof docConfigObj === 'object') ? docConfigObj : {};
+    const list = Array.isArray(rows) ? rows : [];
+    const srvCfg = getServerConfig();
+    const tol = resolveTolerance(docCfg.tolerancePercent, srvCfg.tolerancePercent);
+    const stats = computeSessionStats(list, tol);
+    const partInfo = extractSessionParticipants(list, docCfg.operator || '');
+    const finishedDisplay = formatTsLocal(docCfg.finishedAt || savedAtIso || new Date().toISOString());
+    const cutOffDisplay = formatTsLocal(docCfg.cutOffAt || '');
+    const tipeLabel = mapSamplingTypeId(docCfg.samplingType || 'manual');
+    const picText = partInfo.participants.join(', ') || String(docCfg.operator || '');
+
+    // 1) Upsert 1 baris ringkasan di _Ringkasan_STO
+    const sumSh = getOrCreateSheet(SUMMARY_SHEET, SUMMARY_HEADERS);
+    if (sumSh.getLastRow() < 1 || String(sumSh.getRange(1, 1).getValue() || '') !== SUMMARY_HEADERS[0]) {
+      styleHeaderRow(sumSh, SUMMARY_HEADERS);
+    }
+    const sumRow = [
+      finishedDisplay,
+      String(sessionId || ''),
+      sanitizeCell(String(sheetName || '')),
+      sanitizeCell(String(docCfg.company || srvCfg.company || '')),
+      tipeLabel,
+      sanitizeCell(picText),
+      tol,
+      docCfg.blindCount ? 'Ya' : 'Tidak',
+      stats.total,
+      Math.max(0, stats.total - stats.pending),
+      stats.match,
+      stats.over,
+      stats.short,
+      stats.needRecount,
+      stats.ira,
+      cutOffDisplay,
+      'Selesai (Final)'
+    ];
+    let sumRowNum = -1;
+    const sumLast = sumSh.getLastRow();
+    if (sumLast > 1) {
+      const sumHeaders = sumSh.getRange(1, 1, 1, Math.max(SUMMARY_HEADERS.length, sumSh.getLastColumn())).getValues()[0];
+      const sumSidCol = findHeaderCol(sumHeaders, 'ID Sesi', 1) + 1;
+      const sumIds = sumSh.getRange(2, sumSidCol, sumLast - 1, 1).getValues();
+      for (let i = 0; i < sumIds.length; i++) {
+        if (String(sumIds[i][0] || '') === String(sessionId || '')) {
+          sumRowNum = i + 2;
+          break;
+        }
+      }
+    }
+    if (sumRowNum < 2) sumRowNum = Math.max(2, sumLast + 1);
+    sumSh.getRange(sumRowNum, 1, 1, SUMMARY_HEADERS.length).setValues([sumRow]);
+    sumSh.getRange(sumRowNum, 1).setNumberFormat('@');
+    sumSh.getRange(sumRowNum, 2, 1, 5).setNumberFormat('@');
+    sumSh.getRange(sumRowNum, 7).setNumberFormat('0.##');
+    sumSh.getRange(sumRowNum, 9, 1, 6).setNumberFormat('#,##0');
+    sumSh.getRange(sumRowNum, 15).setNumberFormat('0.0');
+    sumSh.getRange(sumRowNum, 16).setNumberFormat('@');
+
+    // 2) Tulis detail item di _Hasil_STO (idempotent: hapus baris ID Sesi lama dulu, lalu tulis ulang)
+    const resSh = getOrCreateSheet(RESULTS_SHEET, RESULTS_HEADERS);
+    if (resSh.getLastRow() < 1 || String(resSh.getRange(1, 1).getValue() || '') !== RESULTS_HEADERS[0]) {
+      styleHeaderRow(resSh, RESULTS_HEADERS);
+    }
+    const resHeaders = resSh.getRange(1, 1, 1, Math.max(RESULTS_HEADERS.length, resSh.getLastColumn())).getValues()[0];
+    const resSidCol = findHeaderCol(resHeaders, 'ID Sesi', 1) + 1;
+    deleteMatchingRowsSafe(resSh, resSidCol, sessionId);
+
+    if (list.length) {
+      // Pre-compute group walk totals selaras dengan buildStoExportRows di frontend
+      const gm = {};
+      list.forEach(r => {
+        const gk = rowGroupKeyBackend(r);
+        if (!gm[gk]) gm[gk] = { sistem: 0, fisik: 0, counted: false, walk: false };
+        const g = gm[gk];
+        g.sistem += Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
+        if (hasStokValBackend(r.stokFisik)) {
+          g.fisik += Number(r.stokFisik) || 0;
+          g.counted = true;
+        }
+        if (r.walk) g.walk = true;
+      });
+
+      const detailRows = list.map(r => {
+        const sistem = Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
+        const gk = rowGroupKeyBackend(r);
+        const g = gm[gk];
+        const wg = !!(g && g.walk);
+        const own = hasStokValBackend(r.stokFisik);
+        const hasVal = own || (wg && g.counted);
+        const fis = own ? (Number(r.stokFisik) || 0) : 0;
+        let selisihVal = '';
+        let varPctVal = '';
+        let st = 'pending';
+        let needRecount = false;
+        if (hasVal) {
+          const c = wg ? classifyVariance(g.fisik, g.sistem, tol) : classifyVariance(fis, sistem, tol);
+          selisihVal = wg ? (fis - sistem) : c.selisih;
+          varPctVal = (c.variancePercent !== null && c.variancePercent !== undefined && isFinite(Number(c.variancePercent)))
+            ? (Math.round(Number(c.variancePercent) * 10) / 10)
+            : '';
+          st = c.status;
+          needRecount = !!c.needRecount;
+        }
+        const reasonParts = [];
+        if (r.reasonCode) reasonParts.push(String(r.reasonCode).trim());
+        if (r.recounted) reasonParts.push(r.recountedBy ? ('Hitung ulang oleh ' + String(r.recountedBy).trim()) : 'Sudah hitung ulang');
+        const noteText = r.calcNote ? String(r.calcNote).trim() : (hasVal && !own ? 'Tidak ditemukan di lokasi ini' : '');
+        return [
+          finishedDisplay,
+          String(sessionId || ''),
+          sanitizeCell(String(sheetName || '')),
+          tipeLabel,
+          sanitizeCell(picText),
+          sanitizeCell(String(r['Material Code'] || r.kode || '').trim()),
+          sanitizeCell(String(r['Material Name'] || r.nama || '')),
+          sanitizeCell(String(r['Spesifikasi'] || r.spesifikasi || '')),
+          sanitizeCell(String(r['Supplier'] || r.supplier || '')),
+          sanitizeCell(String(r['Batch'] || r.batch || '').trim()),
+          sanitizeCell(String(r['Lokasi'] || r.lokasi || '').trim()),
+          sanitizeCell(String(r['Unit'] || r.unit || '').trim()),
+          sistem,
+          hasVal ? fis : '',
+          selisihVal,
+          varPctVal,
+          mapStatusLabelId(st),
+          needRecount ? 'Ya' : 'Tidak',
+          sanitizeCell(reasonParts.join(' | ')),
+          sanitizeCell(String(r.tagNo || '').trim()),
+          sanitizeCell(String(r.countedBy || docCfg.operator || '').trim()),
+          formatTsLocal(r.countedAt || ''),
+          sanitizeCell(noteText)
+        ];
+      });
+
+      const startRow = Math.max(2, resSh.getLastRow() + 1);
+      resSh.getRange(startRow, 1, detailRows.length, 12).setNumberFormat('@');
+      resSh.getRange(startRow, 13, detailRows.length, 3).setNumberFormat('#,##0.##');
+      resSh.getRange(startRow, 16, detailRows.length, 1).setNumberFormat('0.0');
+      resSh.getRange(startRow, 17, detailRows.length, 7).setNumberFormat('@');
+      resSh.getRange(startRow, 1, detailRows.length, RESULTS_HEADERS.length).setValues(detailRows);
+    }
+  } catch (e) {
+    Logger.log('syncReadableSessionOutputs error: ' + (e && e.stack || e));
+  }
+}
+
+// ---- PERAWATAN MANUAL: rapikan semua sheet & isi ulang _Ringkasan_STO/_Hasil_STO dari sesi final lama ----
+function ADMIN_rapikanSpreadsheet() {
+  const ss = getSS();
+  const sysDefs = [
+    { name: USERS_SHEET, headers: USER_HEADERS, compact: [2, 3] },
+    { name: TOKENS_SHEET, headers: TOKEN_HEADERS, compact: [1] },
+    { name: CONFIG_SHEET, headers: CONFIG_HEADERS, compact: [] },
+    { name: AUDIT_SHEET, headers: AUDIT_HEADERS, compact: [] },
+    { name: SESSIONS_SHEET, headers: SESSION_HEADERS, compact: [4, 5, 12, 13, 14, 15] },
+    { name: COUNTS_SHEET, headers: COUNT_HEADERS, compact: [] },
+    { name: SUMMARY_SHEET, headers: SUMMARY_HEADERS, compact: [] },
+    { name: RESULTS_SHEET, headers: RESULTS_HEADERS, compact: [] }
+  ];
+
+  sysDefs.forEach(def => {
+    const sh = ss.getSheetByName(def.name);
+    if (!sh) return;
+    if (def.name === SESSIONS_SHEET) ensureSessionHeaders(sh);
+    if (def.name === COUNTS_SHEET) ensureCountTagColumn(sh);
+    styleHeaderRow(sh, def.headers);
+    const maxR = Math.max(2, sh.getLastRow());
+    if (def.compact && def.compact.length && maxR >= 2) {
+      def.compact.forEach(c => {
+        if (c <= sh.getMaxColumns()) {
+          sh.setColumnWidth(c, 135);
+          sh.getRange(2, c, maxR - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+        }
+      });
+    }
+  });
+
+  // Rapikan semua sheet gudang (master data)
+  ss.getSheets().forEach(sh => {
+    const name = sh.getName();
+    if (RESERVED_SHEETS.indexOf(name) !== -1) return;
+    const cols = Math.max(MASTER_HEADERS.length, sh.getLastColumn());
+    const curHdr = sh.getRange(1, 1, 1, cols).getValues()[0];
+    const hdr = curHdr.some(Boolean) ? curHdr : MASTER_HEADERS;
+    styleHeaderRow(sh, hdr);
+    formatMasterSheetColumns(sh, hdr, Math.max(1, sh.getLastRow() - 1));
+    try {
+      for (let c = 1; c <= hdr.length; c++) {
+        sh.autoResizeColumn(c);
+        const w = sh.getColumnWidth(c);
+        if (w < 100) sh.setColumnWidth(c, 100);
+        else if (w > 320) sh.setColumnWidth(c, 320);
+      }
+    } catch (e) {}
+  });
+
+  // Backfill _Ringkasan_STO dan _Hasil_STO untuk sesi final yang sudah ada di _Sessions
+  const sessSh = ss.getSheetByName(SESSIONS_SHEET);
+  let syncedCount = 0;
+  if (sessSh && sessSh.getLastRow() > 1) {
+    const data = sessSh.getDataRange().getValues();
+    const headers = data[0] || SESSION_HEADERS;
+    const idxSid = findHeaderCol(headers, 'sessionId', 0);
+    const idxSh = findHeaderCol(headers, 'sheetName', 1);
+    const idxSt = findHeaderCol(headers, 'status', 2);
+    const idxDc = findHeaderCol(headers, 'docConfig', 3);
+    const idxDj = findHeaderCol(headers, 'dataJson', 4);
+    const idxOp = findHeaderCol(headers, 'operator', 5);
+    const idxUpd = findHeaderCol(headers, 'updatedAt', 10);
+    for (let i = 1; i < data.length; i++) {
+      const r = data[i];
+      if (String(r[idxSt] || '') !== 'final') continue;
+      const sid = String(r[idxSid] || '');
+      const sName = String(r[idxSh] || '');
+      if (!sid) continue;
+      let docCfg = {};
+      try { docCfg = JSON.parse(r[idxDc] || '{}'); } catch (e) {}
+      if (!docCfg.operator && r[idxOp]) docCfg.operator = String(r[idxOp]);
+      const rows = unpackSessionRows(readDataJson(r, idxDj, headers) || '[]');
+      const savedIso = toIsoSafe(r[idxUpd]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt);
+      syncReadableSessionOutputs(sid, sName, 'final', docCfg, rows, savedIso);
+      syncedCount++;
+    }
+  }
+
+  // Lebar kolom nyaman untuk _Ringkasan_STO dan _Hasil_STO
+  [SUMMARY_SHEET, RESULTS_SHEET].forEach(n => {
+    const sh = ss.getSheetByName(n);
+    if (!sh) return;
+    try {
+      const cols = sh.getLastColumn();
+      for (let c = 1; c <= cols; c++) {
+        sh.autoResizeColumn(c);
+        const w = sh.getColumnWidth(c);
+        if (w < 95) sh.setColumnWidth(c, 95);
+        else if (w > 280) sh.setColumnWidth(c, 280);
+      }
+    } catch (e) {}
+  });
+
+  Logger.log('ADMIN_rapikanSpreadsheet selesai. Sesi final disinkronkan ke _Ringkasan_STO & _Hasil_STO: ' + syncedCount);
+  return syncedCount;
+}
+
 // ---- PERAWATAN MANUAL: cek ukuran data sesi yang sudah ada ----
 // Jalankan dari editor (pilih fungsi -> Run -> View > Logs). Menjawab: "adakah sesi yang mendekati
 // batas penyimpanan multi-kolom?"
 function CEK_ukuranDataJson() {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) { Logger.log('Belum ada sesi tersimpan.'); return; }
-  const cols = Math.min(sh.getLastColumn(), SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1);
+  const cols = Math.min(sh.getLastColumn(), SESSION_HEADERS.length);
+  const headers = sh.getRange(1, 1, 1, cols).getValues()[0];
+  const idxDj = findHeaderCol(headers, 'dataJson', 4);
   const data = sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues();
   const top = data
-    .map(function (r) { return { id: r[0], gudang: r[1], status: r[2], operator: r[5], len: readDataJson(r, 4).length }; })
+    .map(function (r) { return { id: r[0], gudang: r[1], status: r[2], operator: r[5], len: readDataJson(r, idxDj, headers).length }; })
     .sort(function (a, b) { return b.len - a.len; })
     .slice(0, 5);
   Logger.log('Batas per sel Sheets: 50000 kar. Batas multi-kolom aplikasi: ' + DATAJSON_MAX_CHARS + '.\n' +
@@ -1742,22 +2229,33 @@ function shMeta(sessionId) {
   if (hit) { try { return JSON.parse(hit); } catch (e) {} }
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) return null;
+  const headers = sh.getRange(1, 1, 1, Math.max(SESSION_BASE_COLS, sh.getLastColumn())).getValues()[0];
+  const idxSid = findHeaderCol(headers, 'sessionId', 0);
+  const idxSh = findHeaderCol(headers, 'sheetName', 1);
+  const idxSt = findHeaderCol(headers, 'status', 2);
+  const idxDc = findHeaderCol(headers, 'docConfig', 3);
+  const idxOp = findHeaderCol(headers, 'operator', 5);
+  const idxUpd = findHeaderCol(headers, 'updatedAt', 10);
   const n = sh.getLastRow() - 1;
-  const ids = sh.getRange(2, 1, n, 1).getValues();
+  const ids = sh.getRange(2, idxSid + 1, n, 1).getValues();
   for (let i = 0; i < n; i++) {
     if (ids[i][0] === sessionId) {
       const row = i + 2;
+      const rowVals = sh.getRange(row, 1, 1, Math.max(SESSION_BASE_COLS, headers.length)).getValues()[0];
       let docConfig = null;
-      try { docConfig = JSON.parse(sh.getRange(row, 4).getValue() || 'null'); } catch (e) {}
+      try { docConfig = JSON.parse(rowVals[idxDc] || 'null'); } catch (e) {}
       const meta = {
         row: row,
-        sheetName: sh.getRange(row, 2).getValue(),
-        status: sh.getRange(row, 3).getValue(),
-        creator: sh.getRange(row, 6).getValue(),
+        sheetName: rowVals[idxSh],
+        status: rowVals[idxSt],
+        creator: rowVals[idxOp],
         docConfig: docConfig
       };
       if (meta.status !== 'shared' && meta.status !== 'final') return null; // bukan sesi bersama
-      if (meta.status === 'final') { try { meta.finishedAt = new Date(sh.getRange(row, 11).getValue()).toISOString(); } catch (e) {} } // v3.5: jam selesai dari server
+      if (meta.status === 'final') {
+        const finIso = toIsoSafe(rowVals[idxUpd]) || toIsoSafe(docConfig && docConfig.finishedAt);
+        if (finIso) meta.finishedAt = finIso;
+      } // v3.5: jam selesai dari server
       cache.put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
       return meta;
     }
@@ -1843,14 +2341,20 @@ function shRow(eid, sessionId, seq, e, operator, nowIso) {
 function handleSharedStart(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
+  const sessHeaders = ensureSessionHeaders(sh);
+  const idxSid = findHeaderCol(sessHeaders, 'sessionId', 0);
+  const idxSh = findHeaderCol(sessHeaders, 'sheetName', 1);
+  const idxSt = findHeaderCol(sessHeaders, 'status', 2);
+  const idxDc = findHeaderCol(sessHeaders, 'docConfig', 3);
+  const idxOp = findHeaderCol(sessHeaders, 'operator', 5);
   const last = sh.getLastRow();
   if (last > 1) {
-    const rows = sh.getRange(2, 1, last - 1, 6).getValues();
+    const rows = sh.getRange(2, 1, last - 1, Math.max(6, idxOp + 1)).getValues();
     for (let i = 0; i < rows.length; i++) {
-      if (rows[i][1] === sheetName && rows[i][2] === 'shared') {
+      if (rows[i][idxSh] === sheetName && rows[i][idxSt] === 'shared') {
         let existingDocCfg = null;
-        try { existingDocCfg = JSON.parse(rows[i][3] || 'null'); } catch (e) {}
-        return { ok: true, sessionId: rows[i][0], creator: rows[i][5], existing: true, docConfig: existingDocCfg };
+        try { existingDocCfg = JSON.parse(rows[i][idxDc] || 'null'); } catch (e) {}
+        return { ok: true, sessionId: rows[i][idxSid], creator: rows[i][idxOp], existing: true, docConfig: existingDocCfg };
       }
     }
   }
@@ -1914,8 +2418,11 @@ function handleSharedAbort(body, auth) {
   }
   if (meta.status !== 'shared') return { ok: false, code: 'BAD_STATE', error: 'Sesi ini sudah diselesaikan.' };
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
-  sh.getRange(meta.row, 3).setValue('aborted');
-  sh.getRange(meta.row, 11).setValue(new Date().toISOString());
+  const sessHeaders = ensureSessionHeaders(sh);
+  const idxSt = findHeaderCol(sessHeaders, 'status', 2);
+  const idxUpd = findHeaderCol(sessHeaders, 'updatedAt', 10);
+  sh.getRange(meta.row, idxSt + 1).setValue('aborted');
+  sh.getRange(meta.row, idxUpd + 1).setValue(new Date().toISOString());
   CacheService.getScriptCache().remove('shmeta_' + sessionId);
   appendAuditLog(auth, 'sharedAbort', String(meta.sheetName || sessionId), 'sessionId=' + sessionId);
   return { ok: true };
@@ -1924,17 +2431,24 @@ function handleSharedList(body) {
   const sheetName = safeSheetName(body.sheetName);
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) return { ok: true, sessions: [] };
+  const headers = sh.getRange(1, 1, 1, Math.max(SESSION_BASE_COLS, sh.getLastColumn())).getValues()[0];
+  const idxSid = findHeaderCol(headers, 'sessionId', 0);
+  const idxSh = findHeaderCol(headers, 'sheetName', 1);
+  const idxSt = findHeaderCol(headers, 'status', 2);
+  const idxDc = findHeaderCol(headers, 'docConfig', 3);
+  const idxOp = findHeaderCol(headers, 'operator', 5);
+  const idxUpd = findHeaderCol(headers, 'updatedAt', 10);
   const n = sh.getLastRow() - 1;
-  const rows = sh.getRange(2, 1, n, 11).getValues();
+  const rows = sh.getRange(2, 1, n, headers.length).getValues();
   const out = [];
   for (let i = 0; i < n; i++) {
     const r = rows[i];
-    if (r[1] === sheetName && r[2] === 'shared') {
-      const pres = shPresence(r[0], null).filter(function (p) { return p.ago < 90; });
+    if (r[idxSh] === sheetName && r[idxSt] === 'shared') {
+      const pres = shPresence(r[idxSid], null).filter(function (p) { return p.ago < 90; });
       let docCfg = {};
-      try { docCfg = JSON.parse(r[3] || '{}'); } catch (e) {}
-      const startedAt = toIsoSafe(r[10]) || toIsoSafe(docCfg.cutOffAt) || '';
-      out.push({ sessionId: r[0], creator: r[5], startedAt: startedAt, active: pres.length });
+      try { docCfg = JSON.parse(r[idxDc] || '{}'); } catch (e) {}
+      const startedAt = toIsoSafe(r[idxUpd]) || toIsoSafe(docCfg.cutOffAt) || '';
+      out.push({ sessionId: r[idxSid], creator: r[idxOp], startedAt: startedAt, active: pres.length });
     }
   }
   return { ok: true, sessions: out };
@@ -2302,13 +2816,19 @@ function handleSharedFinish(body, auth) {
   }
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  const sessHeaders = ensureSessionHeaders(sh);
+  const idxSt = findHeaderCol(sessHeaders, 'status', 2);
+  const idxDc = findHeaderCol(sessHeaders, 'docConfig', 3);
+  const idxDj = findHeaderCol(sessHeaders, 'dataJson', 4);
+  const idxUpd = findHeaderCol(sessHeaders, 'updatedAt', 10);
+
   let docCfg = {};
   let baselineRows = null;
   try {
-    const sRow = sh.getRange(meta.row, 1, 1, SESSION_HEADERS.length + DATAJSON_MAX_CHUNKS - 1).getValues()[0];
-    docCfg = JSON.parse(sRow[3] || '{}');
+    const sRow = sh.getRange(meta.row, 1, 1, Math.max(SESSION_HEADERS.length, sessHeaders.length)).getValues()[0];
+    docCfg = JSON.parse(sRow[idxDc] || '{}');
     if (docCfg && docCfg.hasBaseline) {
-      const parsedBase = unpackSessionRows(readDataJson(sRow, 4) || '[]');
+      const parsedBase = unpackSessionRows(readDataJson(sRow, idxDj, sessHeaders) || '[]');
       if (Array.isArray(parsedBase) && parsedBase.length) baselineRows = parsedBase;
     }
   } catch (e) {}
@@ -2340,7 +2860,7 @@ function handleSharedFinish(body, auth) {
   let dataJson = JSON.stringify(finalRows);
   if ((!finalRows || !finalRows.length) && typeof body.dataJson === 'string') {
     dataJson = body.dataJson;
-    try { finalRows = JSON.parse(dataJson); } catch (e) { finalRows = null; }
+    finalRows = unpackSessionRows(dataJson);
   }
   if (dataJson !== null && dataJson.length > DATAJSON_MAX_CHARS) {
     return { ok: false, code: 'TOO_LARGE', error: 'Hasil sesi terlalu besar (' + dataJson.length + ' karakter, batas ' + DATAJSON_MAX_CHARS + ').' };
@@ -2353,18 +2873,25 @@ function handleSharedFinish(body, auth) {
   docCfg.finishedBy = auth.username;
   if (!docCfg.cutOffAt) docCfg.cutOffAt = now;
 
-  sh.getRange(meta.row, 3).setValue('final');
-  sh.getRange(meta.row, 4).setValue(JSON.stringify(docCfg));
+  sh.getRange(meta.row, idxSt + 1).setValue('final');
+  sh.getRange(meta.row, idxDc + 1).setValue(JSON.stringify(docCfg));
   if (dataJson !== null) {
     const chunks = splitDataJson(dataJson);
-    sh.getRange(meta.row, 5).setValue(chunks[0]);
-    sh.getRange(meta.row, SESSION_HEADERS.length + 1, 1, DATAJSON_MAX_CHUNKS - 1).setValues([chunks.slice(1)]);
+    sh.getRange(meta.row, idxDj + 1).setValue(chunks[0]);
+    for (let ck = 2; ck <= DATAJSON_MAX_CHUNKS; ck++) {
+      const ovCol = findHeaderCol(sessHeaders, 'dataJson_' + ck, SESSION_BASE_COLS + (ck - 2));
+      sh.getRange(meta.row, ovCol + 1).setValue(chunks[ck - 1]);
+    }
   }
-  sh.getRange(meta.row, 11).setValue(now);
+  sh.getRange(meta.row, idxUpd + 1).setValue(now);
   meta.status = 'final';
   meta.finishedAt = now;
   meta.docConfig = docCfg;
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
+
+  // Tulis hasil siap baca ke _Ringkasan_STO & _Hasil_STO
+  syncReadableSessionOutputs(sessionId, meta.sheetName, 'final', docCfg, finalRows, now);
+
   shAutoCleanupCounts();
   appendAuditLog(auth, 'sharedFinish', String(meta.sheetName || sessionId), 'sessionId=' + sessionId + ', tol=' + tol + '%');
   return { ok: true, savedAt: now, rows: finalRows, docConfig: docCfg, usedLiveMaster: !baselineRows };
@@ -2384,19 +2911,23 @@ function shAutoCleanupCounts() {
       return;
     }
     const cutoff = Date.now() - 30 * 86400000;
-    const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
+    const sHeaders = ss.getRange(1, 1, 1, Math.max(SESSION_BASE_COLS, ss.getLastColumn())).getValues()[0];
+    const idxSid = findHeaderCol(sHeaders, 'sessionId', 0);
+    const idxSt = findHeaderCol(sHeaders, 'status', 2);
+    const idxUpd = findHeaderCol(sHeaders, 'updatedAt', 10);
+    const sess = ss.getRange(2, 1, ss.getLastRow() - 1, sHeaders.length).getValues();
     const old = {};
     sess.forEach(function (r) {
-      if (r[2] === 'final' || r[2] === 'aborted') {
-        const ts = Date.parse(toIsoSafe(r[10]));
-        if (!isNaN(ts) && ts < cutoff) old[r[0]] = true;
+      if (r[idxSt] === 'final' || r[idxSt] === 'aborted') {
+        const ts = Date.parse(toIsoSafe(r[idxUpd]));
+        if (!isNaN(ts) && ts < cutoff) old[r[idxSid]] = true;
       }
     });
     const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
     let removed = 0;
     for (let i = ids.length - 1; i >= 0 && removed < 150; i--) {
       if (old[ids[i][0]]) {
-        cs.deleteRow(i + 2);
+        safeDeleteRow(cs, i + 2);
         removed++;
       }
     }
@@ -2409,15 +2940,19 @@ function SHARED_bersihkanCounts() {
   const DAYS = 30;
   const cs = getSS().getSheetByName(COUNTS_SHEET), ss = getSS().getSheetByName(SESSIONS_SHEET);
   if (!cs || !ss || cs.getLastRow() < 2 || ss.getLastRow() < 2) { Logger.log('Tidak ada yang dibersihkan.'); return; }
-  const sess = ss.getRange(2, 1, ss.getLastRow() - 1, 11).getValues();
+  const sHeaders = ss.getRange(1, 1, 1, Math.max(SESSION_BASE_COLS, ss.getLastColumn())).getValues()[0];
+  const idxSid = findHeaderCol(sHeaders, 'sessionId', 0);
+  const idxSt = findHeaderCol(sHeaders, 'status', 2);
+  const idxUpd = findHeaderCol(sHeaders, 'updatedAt', 10);
+  const sess = ss.getRange(2, 1, ss.getLastRow() - 1, sHeaders.length).getValues();
   const old = {};
   sess.forEach(function (r) {
-    const iso = toIsoSafe(r[10]);
+    const iso = toIsoSafe(r[idxUpd]);
     const ts = iso ? Date.parse(iso) : NaN;
-    if ((r[2] === 'final' || r[2] === 'aborted') && !isNaN(ts) && Date.now() - ts > DAYS * 86400000) old[r[0]] = true;
+    if ((r[idxSt] === 'final' || r[idxSt] === 'aborted') && !isNaN(ts) && Date.now() - ts > DAYS * 86400000) old[r[idxSid]] = true;
   });
   const ids = cs.getRange(2, 2, cs.getLastRow() - 1, 1).getValues();
   let removed = 0;
-  for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { cs.deleteRow(i + 2); removed++; } }
+  for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { safeDeleteRow(cs, i + 2); removed++; } }
   Logger.log('SHARED_bersihkanCounts: ' + removed + ' catatan dihapus.');
 }
