@@ -1155,7 +1155,7 @@ function handleDeleteDraft(body, auth) {
   if (!sessionId) return { ok: false, error: 'sessionId wajib diisi' };
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
-  if (!sh || sh.getLastRow() < 2) return { ok: false, error: 'Sesi tidak ditemukan' };
+  if (!sh || sh.getLastRow() < 2) return { ok: false, code: 'NOT_FOUND', error: 'Sesi tidak ditemukan' };
 
   const sessHeaders = sh.getRange(1, 1, 1, Math.max(SESSION_HEADERS.length, sh.getLastColumn())).getValues()[0];
   const sidCol = findHeaderCol(sessHeaders, 'sessionId', 0);
@@ -1186,7 +1186,7 @@ function handleDeleteDraft(body, auth) {
       return { ok: true, deleted: sessionId };
     }
   }
-  return { ok: false, error: 'Sesi tidak ditemukan' };
+  return { ok: false, code: 'NOT_FOUND', error: 'Sesi tidak ditemukan' };
 }
 
 // ---- ADMIN: baca jejak audit aktivitas (_AuditLog) ----
@@ -2397,7 +2397,7 @@ function ADMIN_rapikanSpreadsheet() {
     if (RESERVED_SHEETS.indexOf(nm) === -1) existingMasters[nm] = true;
   });
 
-  // 3) Rapikan _Sessions: hapus sesi 'aborted' & draft yatim tanpa sheet master; perbaiki typo company di docConfig
+  // 3) Rapikan _Sessions: hapus sesi 'aborted', draft yatim tanpa sheet master, & draft kosong (> 3 hari tanpa 1 pun item terhitung)
   const sessSh = ss.getSheetByName(SESSIONS_SHEET);
   const activeSharedIds = {};
   if (sessSh && sessSh.getLastRow() > 1) {
@@ -2406,13 +2406,26 @@ function ADMIN_rapikanSpreadsheet() {
     const idxSh = findHeaderCol(headers, 'sheetName', 1);
     const idxSt = findHeaderCol(headers, 'status', 2);
     const idxDc = findHeaderCol(headers, 'docConfig', 3);
+    const idxDj = findHeaderCol(headers, 'dataJson', 4);
+    const idxUpd = findHeaderCol(headers, 'updatedAt', 10);
     const data = sessSh.getDataRange().getValues();
+    const staleEmptyCutoff = Date.now() - 3 * 86400000;
     for (let r = data.length - 1; r >= 1; r--) {
       const sid = String(data[r][idxSid] || '');
       const sName = String(data[r][idxSh] || '');
       const st = String(data[r][idxSt] || '');
       const isOrphanDraft = (st === 'draft' && sName && !existingMasters[sName]);
-      if (st === 'aborted' || isOrphanDraft) {
+      let isStaleEmptyDraft = false;
+      if (st === 'draft' && !isOrphanDraft) {
+        const updIso = toIsoSafe(data[r][idxUpd]);
+        const updMs = updIso ? Date.parse(updIso) : NaN;
+        if (!isNaN(updMs) && updMs < staleEmptyCutoff) {
+          const dRows = unpackSessionRows(readDataJson(data[r], idxDj, headers) || '[]');
+          const hasAnyCount = Array.isArray(dRows) && dRows.some(x => x && hasStokValBackend(x.stokFisik));
+          if (!hasAnyCount) isStaleEmptyDraft = true;
+        }
+      }
+      if (st === 'aborted' || isOrphanDraft || isStaleEmptyDraft) {
         safeDeleteRow(sessSh, r + 1);
         continue;
       }

@@ -3369,27 +3369,35 @@ async function renderHomeResumeSlot() {
     try {
       const all = await StoLocalDB.getAll();
       const myLow = myUser.toLowerCase();
+      const validWh = new Set((appState.accounts || []).map(a => a && a.sheetName).filter(Boolean));
       const drafts = (all || []).filter(rec => {
         if (!rec || rec.isSharedSnapshot || !rec.payload || !rec.payload.dataJson) return false;
         if (rec.payload.status === 'final' || isFinalSid(rec.sessionId)) return false;
         const recUser = String(rec.user || rec.payload.operator || '').toLowerCase();
         if (myLow && recUser && recUser !== myLow) return false;
+        const shName = rec.payload.sheetName || '';
+        if (validWh.size && shName && !validWh.has(shName) && rec.synced) return false;
         return true;
       }).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
       if (drafts.length) {
         const d = drafts[0];
         const rows = unpackSessionRowsClient(d.payload.dataJson);
         if (Array.isArray(rows) && rows.length) {
-          candidate = {
-            sessionId: d.sessionId,
-            sheetName: d.payload.sheetName || '',
-            warehouseName: homeWarehouseDisplayName(d.payload.sheetName || ''),
-            filled: rows.filter(r => hasStokValue(r.stokFisik)).length,
-            total: rows.length,
-            isShared: false,
-            unsynced: !d.synced,
-            isDirectActive: false
-          };
+          const filled = rows.filter(r => hasStokValue(r.stokFisik)).length;
+          const shName = d.payload.sheetName || '';
+          const isOrphanEmpty = validWh.size && shName && !validWh.has(shName) && filled === 0;
+          if (!isOrphanEmpty) {
+            candidate = {
+              sessionId: d.sessionId,
+              sheetName: shName,
+              warehouseName: homeWarehouseDisplayName(shName),
+              filled,
+              total: rows.length,
+              isShared: false,
+              unsynced: !d.synced,
+              isDirectActive: false
+            };
+          }
         }
       }
     } catch (e) {}
@@ -3480,9 +3488,103 @@ async function homeCollectLocalActiveSessions() {
   return out;
 }
 
+async function homePruneStaleLocalDrafts(cloudList) {
+  if (!Array.isArray(cloudList) || navigator.onLine === false || !appState.auth.token) return false;
+  if (typeof StoLocalDB === 'undefined' || !StoLocalDB || typeof StoLocalDB.getAll !== 'function') return false;
+  try {
+    const all = await StoLocalDB.getAll();
+    if (!all || !all.length) return false;
+    const cloudIds = new Set(cloudList.map(s => s && s.sessionId).filter(Boolean));
+    const validSheets = new Set((appState.accounts || []).map(a => a && a.sheetName).filter(Boolean));
+    const now = Date.now();
+    let pruned = false;
+    for (const rec of all) {
+      if (!rec || !rec.sessionId || rec.isSharedSnapshot || !rec.payload) continue;
+      const sid = rec.sessionId;
+      // Jangan hapus sesi yang sedang terbuka aktif di layar
+      if (sid === appState.sessionId && Array.isArray(appState.rows) && appState.rows.length && !isFinalSid(sid)) continue;
+      const ageMs = now - (Number(rec.updatedAt) || 0);
+      if (ageMs < 30000) continue; // hindari race dengan autosave yang baru dibuat
+      if (cloudIds.has(sid)) continue;
+
+      let countedCount = 0;
+      try {
+        const rows = unpackSessionRowsClient(rec.payload.dataJson);
+        if (Array.isArray(rows)) countedCount = rows.filter(r => hasStokValue(r.stokFisik)).length;
+      } catch (e) {}
+
+      const shName = rec.payload.sheetName || '';
+      const isOrphanSheet = validSheets.size > 0 && shName && !validSheets.has(shName);
+      const isSyncedGoneFromServer = !!rec.synced;
+      const isFinalGone = isFinalSid(sid) || rec.payload.status === 'final';
+      const isStaleEmptyDraft = countedCount === 0 && ageMs > 12 * 3600 * 1000;
+
+      if (isFinalGone || isSyncedGoneFromServer || (isOrphanSheet && countedCount === 0) || isStaleEmptyDraft) {
+        try { await StoLocalDB.remove(sid); pruned = true; } catch (e) {}
+        if (localStorage.getItem('sto_session_id') === sid) localStorage.removeItem('sto_session_id');
+      }
+    }
+    return pruned;
+  } catch (e) {
+    return false;
+  }
+}
+
+async function homeCancelLiveSession(sessionId, mode, sheetName, whLabel) {
+  if (!sessionId) return;
+  const isShared = mode === 'shared';
+  const label = whLabel || sheetName || 'gudang ini';
+  const ok = await confirmDialog({
+    title: isShared ? 'Tutup sesi bersama?' : 'Batalkan sesi draft?',
+    html: isShared
+      ? `Sesi bersama untuk <b>${escapeHtml(label)}</b> akan ditutup tanpa hasil dan hilang dari daftar aktif semua HP.`
+      : `Sesi draft untuk <b>${escapeHtml(label)}</b> akan dihapus dari daftar aktif dan perangkat ini.`,
+    okText: isShared ? 'Tutup Sesi' : 'Batalkan Draft',
+    cancelText: 'Kembali'
+  });
+  if (ok !== 'ok') return;
+
+  if (isShared) {
+    const res = await callApi('sharedAbort', { sessionId }, { timeout: 20000 });
+    if (res && res.authExpired) return;
+    if (!res.ok && res.code !== 'NOT_FOUND' && !/tidak ditemukan/i.test(String(res.error || ''))) {
+      showToast(res.error || 'Gagal menutup sesi bersama', 'error');
+      return;
+    }
+    try { shMarkLocalSnapStatus(sessionId, 'aborted'); } catch (e) {}
+    if (typeof SH !== 'undefined' && SH && SH.sid === sessionId) {
+      try { shStop(); resetSamplingState(); } catch (e) {}
+    }
+  } else {
+    if (appState.config.cloudSyncUrl && navigator.onLine !== false && appState.auth.token) {
+      const res = await callApi('deleteDraft', { sessionId }, { timeout: 20000 });
+      if (res && res.authExpired) return;
+      const notOnServer = res && (res.code === 'NOT_FOUND' || /tidak ditemukan/i.test(String(res.error || '')));
+      if (!res.ok && !notOnServer) {
+        showToast(res.error || 'Gagal membatalkan draft', 'error');
+        return;
+      }
+    }
+    try { await StoLocalDB.remove(sessionId); } catch (e) {}
+    if (localStorage.getItem('sto_session_id') === sessionId) {
+      localStorage.removeItem('sto_session_id');
+      if (appState.sessionId === sessionId) {
+        try { resetSamplingState(); } catch (e) {}
+      }
+    }
+  }
+  _homeLiveCache.items = (_homeLiveCache.items || []).filter(s => s && s.sessionId !== sessionId);
+  if (typeof historySessions !== 'undefined' && Array.isArray(historySessions)) {
+    historySessions = historySessions.filter(x => x && x.sessionId !== sessionId);
+  }
+  showToast(isShared ? 'Sesi bersama ditutup' : 'Sesi draft dibatalkan', 'success');
+  await homeLoadLiveSessions(true);
+  await renderHomeResumeSlot();
+}
+
 async function homeFetchActiveSessionsFromCloud() {
   const tol = getTol(appState.config.tolerancePercent);
-  const res = await callApi('listActiveSessions', { tolerancePercent: tol }, { timeout: 15000 });
+  const res = await callApi('listActiveSessions', { tolerancePercent: tol }, { timeout: 30000 });
   if (res && res.ok && Array.isArray(res.sessions)) {
     return res.sessions.map(s => ({
       ...s,
@@ -3609,6 +3711,7 @@ function renderHomeLiveList(sessions, opts) {
           <button type="button" class="btn btn-primary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="openSessionDetail(this.dataset.sid,{live:true,sheetName:this.dataset.sheet})">Pantau Live</button>
           ${isShared ? `<button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeJoinSharedSession(this.dataset.sid,this.dataset.sheet)">Gabung Hitung</button>` : ''}
           ${isOwnDraft ? `<button type="button" class="btn btn-secondary btn-sm" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}" onclick="homeContinueOwnDraft(this.dataset.sid,this.dataset.sheet)">Lanjutkan</button>` : ''}
+          ${(appState.auth.role === 'admin' || isOwnDraft || (isShared && myLow && String(s.operator || '').toLowerCase() === myLow)) ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-sid="${escapeHtml(s.sessionId)}" data-mode="${isShared ? 'shared' : 'draft'}" data-sheet="${escapeHtml(s.sheetName || '')}" data-name="${escapeHtml(whLabel)}" onclick="homeCancelLiveSession(this.dataset.sid,this.dataset.mode,this.dataset.sheet,this.dataset.name)">Batalkan</button>` : ''}
         </div>
       </div>
     </div>`;
@@ -3642,8 +3745,13 @@ async function homeLoadLiveSessions(force) {
     const cloud = await homeFetchActiveSessionsFromCloud();
     if (seq !== _homeLiveSeq) return;
     if (cloud !== null) {
+      const pruned = await homePruneStaleLocalDrafts(cloud);
+      if (seq !== _homeLiveSeq) return;
+      const latestLocal = pruned ? await homeCollectLocalActiveSessions() : localActive;
+      if (seq !== _homeLiveSeq) return;
       _homeLiveCache = { ts: Date.now(), items: cloud };
-      renderHomeLiveList(homeMergeLiveSessions(localActive, cloud));
+      renderHomeLiveList(homeMergeLiveSessions(latestLocal, cloud));
+      if (pruned) renderHomeResumeSlot();
     } else if (!localActive.length && !_homeLiveCache.items.length) {
       renderHomeLiveList([]);
     }
@@ -4796,7 +4904,8 @@ async function deleteDraftSession(sessionId) {
   if (ok !== 'ok') return;
   const res = await callApi('deleteDraft', { sessionId });
   if (res.authExpired) return;
-  if (!res.ok) {
+  const notOnServer = res && (res.code === 'NOT_FOUND' || /tidak ditemukan/i.test(String(res.error || '')));
+  if (!res.ok && !notOnServer) {
     showToast(res.error || 'Gagal membatalkan draft', 'error');
     return;
   }
@@ -4807,6 +4916,8 @@ async function deleteDraftSession(sessionId) {
   }
   historySessions = historySessions.filter(x => x.sessionId !== sessionId);
   renderHistoryList();
+  homeLoadLiveSessions(true);
+  renderHomeResumeSlot();
   showToast('Sesi draft dibatalkan', 'success');
 }
 
@@ -7229,10 +7340,27 @@ async function flushPendingStoSessions() {
   try {
     const pending = await StoLocalDB.getAllPending();
     const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
+    const validSheets = new Set((appState.accounts || []).map(a => a && a.sheetName).filter(Boolean));
     for (const rec of pending) {
       try {
         const recUser = String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase();
         if (myLow && recUser && recUser !== myLow && appState.auth.role !== 'admin') continue;
+        if (rec.payload && rec.payload.status === 'draft' && rec.sessionId !== appState.sessionId) {
+          let countedCount = 0;
+          try {
+            const pRows = unpackSessionRowsClient(rec.payload.dataJson);
+            if (Array.isArray(pRows)) countedCount = pRows.filter(r => hasStokValue(r.stokFisik)).length;
+          } catch (e) {}
+          const ageMs = Date.now() - (Number(rec.updatedAt) || 0);
+          const shName = rec.payload.sheetName || '';
+          const isOrphanEmpty = validSheets.size > 0 && shName && !validSheets.has(shName) && countedCount === 0;
+          const isStaleEmpty = countedCount === 0 && ageMs > 12 * 3600 * 1000;
+          if (isOrphanEmpty || isStaleEmpty) {
+            try { await StoLocalDB.remove(rec.sessionId); } catch (e) {}
+            if (localStorage.getItem('sto_session_id') === rec.sessionId) localStorage.removeItem('sto_session_id');
+            continue;
+          }
+        }
         if (rec.payload && rec.payload.dataJson && typeof rec.payload.dataJson === 'string' &&
             rec.payload.dataJson.indexOf('"__v":2') !== -1 && !(appState.serverCaps && appState.serverCaps.compactSession)) {
           const unpacked = unpackSessionRowsClient(rec.payload.dataJson);
