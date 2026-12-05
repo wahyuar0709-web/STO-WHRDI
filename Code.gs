@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  RDI-STO — Backend Google Apps Script v4.0 (file utuh: Code.gs)
+ *  RDI-STO — Backend Google Apps Script v4.2 (file utuh: Code.gs)
  *  ============================================================
  *  Riwayat:
  *  v2.1  Klasifikasi selisih standar cycle counting (match/minor/major/unrecorded/criticalShort),
@@ -44,6 +44,10 @@
  *        - sharedAbort langsung menghapus catatan sesi batal di _Counts; ADMIN_rapikanSpreadsheet()
  *          membersihkan sesi aborted/draft yatim, menormalisasi Tanggal Kedatangan Date -> 'yyyy-MM-dd',
  *          mewarnai status di _Hasil_STO, dan membangun ulang tabel laporan dari nol.
+ *  v4.2  DUKUNGAN GUDANG BESAR (> 6.500 ITEM):
+ *        - Kompresi JSON baris sesi (packSessionRowsV2 dengan pengurutan kolom & pangkas null ekor) di handleSharedStart & handleSharedFinish.
+ *        - Kapasitas multi-kolom dataJson naik dari 240.000 menjadi 2.880.000 karakter (hingga 60 kolom overflow
+ *          dinamis dataJson_2..dataJson_60 di _Sessions) + pembersihan trailing chunk saat update baris.
  *
  *  SETUP AWAL LOGIN (WAJIB, SEKALI SAJA):
  *  1. Di fungsi ADMIN_createFirstAdmin(), ganti PASSWORD dengan password kuat milik Anda.
@@ -81,8 +85,8 @@ const AUDIT_SHEET = '_AuditLog';
 const MASTER_PREFIX = '';
 const LOCK_TIMEOUT_MS = 10000;          // < CLOUD_TIMEOUT_MS klien (15 dtk) supaya BUSY terkirim sebelum klien menyerah
 const SHEET_CELL_CHUNK = 48000;         // batas aman 1 sel Google Sheets (< 50.000 karakter)
-const DATAJSON_MAX_CHUNKS = 5;          // 1 kolom utama (dataJson) + 4 kolom overflow = maks 240.000 karakter
-const DATAJSON_MAX_CHARS = SHEET_CELL_CHUNK * DATAJSON_MAX_CHUNKS; // 240.000 karakter
+const DATAJSON_MAX_CHUNKS = 60;         // 1 kolom utama (dataJson) + hingga 59 kolom overflow dinamis = maks 2.880.000 karakter
+const DATAJSON_MAX_CHARS = SHEET_CELL_CHUNK * DATAJSON_MAX_CHUNKS; // 2.880.000 karakter
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // token expire 24 jam sejak login
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SECONDS = 300;      // 5 menit
@@ -793,7 +797,7 @@ function sheetToObjects(sh) {
 }
 
 // ---- VERSION ----
-const BACKEND_VERSION = '4.1';
+const BACKEND_VERSION = '4.2';
 
 // ---- TEMPLATE & VALIDATION ----
 function handleGetTemplate(body) {
@@ -1252,14 +1256,112 @@ function ensureSessionHeaders(sh) {
   return cur;
 }
 
+function ensureSessionOverflowCols(sh, totalChunksNeeded) {
+  const cur = ensureSessionHeaders(sh);
+  const clampedChunks = Math.max(5, Math.min(DATAJSON_MAX_CHUNKS, Number(totalChunksNeeded) || 5));
+  const targetLen = SESSION_BASE_COLS + clampedChunks - 1;
+  if (!sh) return cur;
+  const out = cur.slice();
+  let dirty = false;
+  for (let k = 2; k <= clampedChunks; k++) {
+    const colIdx = SESSION_BASE_COLS + (k - 2);
+    const hdrName = 'dataJson_' + k;
+    if (String(out[colIdx] || '').trim() !== hdrName) {
+      out[colIdx] = hdrName;
+      dirty = true;
+    }
+  }
+  if (dirty || sh.getLastColumn() < targetLen) {
+    const hdrSlice = out.slice(0, Math.max(SESSION_HEADERS.length, targetLen));
+    styleHeaderRow(sh, hdrSlice);
+    try {
+      const maxR = Math.max(2, sh.getLastRow());
+      for (let c = SESSION_HEADERS.length + 1; c <= hdrSlice.length; c++) {
+        sh.setColumnWidth(c, 135);
+        sh.getRange(2, c, maxR - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+      }
+    } catch (e) {}
+  }
+  return out;
+}
+
 function splitDataJson(str) {
   const s = String(str || '');
+  const needed = Math.max(5, Math.min(DATAJSON_MAX_CHUNKS, Math.ceil(s.length / SHEET_CELL_CHUNK)));
   const chunks = [];
-  for (let i = 0; i < DATAJSON_MAX_CHUNKS; i++) {
+  for (let i = 0; i < needed; i++) {
     const start = i * SHEET_CELL_CHUNK;
     chunks.push(start < s.length ? s.slice(start, start + SHEET_CELL_CHUNK) : '');
   }
   return chunks;
+}
+
+function compactRowBackend(row) {
+  const out = {};
+  const keys = Object.keys(row || {});
+  for (let i = 0; i < keys.length; i++) {
+    const k = keys[i];
+    if (k === 'Stok Inventory' && row.stokSistem !== undefined) continue;
+    const v = row[k];
+    if (v === undefined || v === null || v === '') continue;
+    if (k === 'needRecount' && v === false) continue;
+    if (k === 'status' && v === 'pending' && !hasStokValBackend(row.stokFisik)) continue;
+    out[k] = v;
+  }
+  if (out.stokSistem === undefined) {
+    out.stokSistem = Number(row && (row.stokSistem !== undefined ? row.stokSistem : row['Stok Inventory'])) || 0;
+  }
+  return out;
+}
+
+function packSessionRowsV2(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const cleanRows = list.map(compactRowBackend);
+  if (cleanRows.length > 350) {
+    const colFreq = {};
+    for (let i = 0; i < cleanRows.length; i++) {
+      const keys = Object.keys(cleanRows[i]);
+      for (let j = 0; j < keys.length; j++) {
+        colFreq[keys[j]] = (colFreq[keys[j]] || 0) + 1;
+      }
+    }
+    const cols = Object.keys(colFreq).sort((a, b) => (colFreq[b] - colFreq[a]) || (a < b ? -1 : (a > b ? 1 : 0)));
+    const tuples = new Array(cleanRows.length);
+    for (let i = 0; i < cleanRows.length; i++) {
+      const r = cleanRows[i];
+      const t = new Array(cols.length);
+      let lastNonNull = -1;
+      for (let j = 0; j < cols.length; j++) {
+        const v = r[cols[j]];
+        const norm = (v === undefined) ? null : v;
+        t[j] = norm;
+        if (norm !== null) lastNonNull = j;
+      }
+      t.length = lastNonNull + 1;
+      tuples[i] = t;
+    }
+    return JSON.stringify({ __v: 2, cols: cols, rows: tuples });
+  }
+  return JSON.stringify(cleanRows);
+}
+
+function buildSessionRowArray(fullHeaders, fieldMap, chunks) {
+  const len = Math.max(SESSION_HEADERS.length, fullHeaders.length);
+  const out = new Array(len);
+  for (let i = 0; i < len; i++) {
+    const h = String(fullHeaders[i] || SESSION_HEADERS[i] || '').trim();
+    if (h === 'dataJson') {
+      out[i] = chunks[0] || '';
+    } else if (/^dataJson_(\d+)$/.test(h)) {
+      const k = Number(h.match(/^dataJson_(\d+)$/)[1]);
+      out[i] = (k >= 2 && k <= chunks.length) ? (chunks[k - 1] || '') : '';
+    } else if (Object.prototype.hasOwnProperty.call(fieldMap, h)) {
+      out[i] = fieldMap[h];
+    } else {
+      out[i] = '';
+    }
+  }
+  return out;
 }
 
 function readDataJson(row, idxCol, headers) {
@@ -1317,7 +1419,7 @@ function handleSaveSession(body, auth) {
   const cloudSynced = body.cloudSynced ? 'yes' : 'no';
   const now = new Date().toISOString();
 
-  // Batas 5 kolom Google Sheets (5 x 48.000 = 240.000 karakter). Tolak dengan pesan jelas bila terlampaui.
+  // Batas multi-kolom Google Sheets (hingga 25 x 48.000 = 1.200.000 karakter). Tolak dengan pesan jelas bila terlampaui.
   if (dataJson.length > DATAJSON_MAX_CHARS) {
     return {
       ok: false,
@@ -1400,18 +1502,24 @@ function handleSaveSession(body, auth) {
   const docConfig = JSON.stringify(docConfigObj);
 
   const chunks = splitDataJson(dataJson);
-  const rowValues = [
-    sessionId, sheetName, status, docConfig, chunks[0], operator,
-    groupId, area, samplingType, cloudSynced, now,
-    chunks[1], chunks[2], chunks[3], chunks[4]
-  ];
+  const fullHeaders = ensureSessionOverflowCols(sh, chunks.length);
+  const rowValues = buildSessionRowArray(fullHeaders, {
+    sessionId: sessionId,
+    sheetName: sheetName,
+    status: status,
+    docConfig: docConfig,
+    operator: operator,
+    groupId: groupId,
+    area: area,
+    samplingType: samplingType,
+    cloudSynced: cloudSynced,
+    updatedAt: now
+  }, chunks);
 
   if (rowIdx > 0) {
     sh.getRange(rowIdx, 1, 1, rowValues.length).setValues([rowValues]);
-    if (idxUpdatedAt >= 0 && idxUpdatedAt !== 10) sh.getRange(rowIdx, idxUpdatedAt + 1).setValue(now);
   } else {
     sh.appendRow(rowValues);
-    if (idxUpdatedAt >= 0 && idxUpdatedAt !== 10) sh.getRange(sh.getLastRow(), idxUpdatedAt + 1).setValue(now);
   }
 
   if (status === 'final') {
@@ -2342,7 +2450,24 @@ function ADMIN_rapikanSpreadsheet() {
   sysDefs.forEach(def => {
     const sh = ss.getSheetByName(def.name);
     if (!sh) return;
-    if (def.name === SESSIONS_SHEET) ensureSessionHeaders(sh);
+    if (def.name === SESSIONS_SHEET) {
+      const lastC = Math.max(SESSION_HEADERS.length, sh.getLastColumn());
+      const extraChunks = Math.max(5, Math.min(DATAJSON_MAX_CHUNKS, lastC - SESSION_BASE_COLS + 1));
+      const fullHdr = ensureSessionOverflowCols(sh, extraChunks);
+      styleHeaderRow(sh, fullHdr.slice(0, Math.max(SESSION_HEADERS.length, sh.getLastColumn())));
+      const maxR = Math.max(2, sh.getLastRow());
+      [4, 5].forEach(c => {
+        if (c <= sh.getMaxColumns()) {
+          sh.setColumnWidth(c, 135);
+          sh.getRange(2, c, maxR - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+        }
+      });
+      for (let c = 12; c <= sh.getLastColumn(); c++) {
+        sh.setColumnWidth(c, 135);
+        sh.getRange(2, c, maxR - 1, 1).setWrapStrategy(SpreadsheetApp.WrapStrategy.CLIP);
+      }
+      return;
+    }
     if (def.name === COUNTS_SHEET) ensureCountTagColumn(sh);
     styleHeaderRow(sh, def.headers);
     const maxR = Math.max(2, sh.getLastRow());
@@ -2505,7 +2630,7 @@ function ADMIN_auditDataMaster() {
 function CEK_ukuranDataJson() {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) { Logger.log('Belum ada sesi tersimpan.'); return; }
-  const cols = Math.min(sh.getLastColumn(), SESSION_HEADERS.length);
+  const cols = Math.min(sh.getLastColumn(), SESSION_BASE_COLS + DATAJSON_MAX_CHUNKS - 1);
   const headers = sh.getRange(1, 1, 1, cols).getValues()[0];
   const idxDj = findHeaderCol(headers, 'dataJson', 4);
   const data = sh.getRange(2, 1, sh.getLastRow() - 1, cols).getValues();
@@ -2722,13 +2847,14 @@ function handleSharedStart(body, auth) {
   let baselineJson = '[]';
   let hasBaseline = false;
   if (compactMaster.length) {
-    const candidate = JSON.stringify(compactMaster);
+    const candidate = packSessionRowsV2(compactMaster);
     if (candidate.length <= DATAJSON_MAX_CHARS) {
       baselineJson = candidate;
       hasBaseline = true;
     }
   }
   const chunks = splitDataJson(baselineJson);
+  const fullHeaders = ensureSessionOverflowCols(sh, chunks.length);
   const docCfg = {
     company: cfg.company || '',
     operator: auth.username,
@@ -2740,11 +2866,19 @@ function handleSharedStart(body, auth) {
     hasBaseline: hasBaseline,
     totalMasterCount: compactMaster.length
   };
-  sh.appendRow([
-    sessionId, sheetName, 'shared', JSON.stringify(docCfg), chunks[0], auth.username,
-    sheetName, '', 'shared', 'yes', now,
-    chunks[1], chunks[2], chunks[3], chunks[4]
-  ]);
+  const startRowValues = buildSessionRowArray(fullHeaders, {
+    sessionId: sessionId,
+    sheetName: sheetName,
+    status: 'shared',
+    docConfig: JSON.stringify(docCfg),
+    operator: auth.username,
+    groupId: sheetName,
+    area: '',
+    samplingType: 'shared',
+    cloudSynced: 'yes',
+    updatedAt: now
+  }, chunks);
+  sh.appendRow(startRowValues);
   getOrCreateSheet(COUNTS_SHEET, COUNT_HEADERS);
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify({ row: sh.getLastRow(), sheetName: sheetName, status: 'shared', creator: auth.username, docConfig: docCfg }), SH_CACHE_TTL);
   shAutoCleanupCounts();
@@ -3206,7 +3340,7 @@ function handleSharedFinish(body, auth) {
       }
     });
   }
-  let dataJson = JSON.stringify(finalRows);
+  let dataJson = packSessionRowsV2(finalRows);
   if ((!finalRows || !finalRows.length) && typeof body.dataJson === 'string') {
     dataJson = body.dataJson;
     finalRows = unpackSessionRows(dataJson);
@@ -3226,10 +3360,22 @@ function handleSharedFinish(body, auth) {
   sh.getRange(meta.row, idxDc + 1).setValue(JSON.stringify(docCfg));
   if (dataJson !== null) {
     const chunks = splitDataJson(dataJson);
-    sh.getRange(meta.row, idxDj + 1).setValue(chunks[0]);
-    for (let ck = 2; ck <= DATAJSON_MAX_CHUNKS; ck++) {
-      const ovCol = findHeaderCol(sessHeaders, 'dataJson_' + ck, SESSION_BASE_COLS + (ck - 2));
-      sh.getRange(meta.row, ovCol + 1).setValue(chunks[ck - 1]);
+    const fullHeaders = ensureSessionOverflowCols(sh, chunks.length);
+    sh.getRange(meta.row, idxDj + 1).setValue(chunks[0] || '');
+    const maxOvK = Math.max(DATAJSON_MAX_CHUNKS, fullHeaders.length - SESSION_BASE_COLS + 1);
+    const ovCols = [];
+    for (let ck = 2; ck <= maxOvK; ck++) {
+      const ovCol = findHeaderCol(fullHeaders, 'dataJson_' + ck, -1);
+      if (ovCol >= 0) ovCols.push({ col0: ovCol, val: chunks[ck - 1] || '' });
+    }
+    if (ovCols.length) {
+      const firstCol = ovCols[0].col0;
+      const isContiguous = ovCols.every((x, idx) => x.col0 === firstCol + idx);
+      if (isContiguous) {
+        sh.getRange(meta.row, firstCol + 1, 1, ovCols.length).setValues([ovCols.map(x => x.val)]);
+      } else {
+        ovCols.forEach(x => sh.getRange(meta.row, x.col0 + 1).setValue(x.val));
+      }
     }
   }
   sh.getRange(meta.row, idxUpd + 1).setValue(now);

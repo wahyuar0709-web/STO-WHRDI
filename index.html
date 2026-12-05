@@ -4178,9 +4178,9 @@ function renderAccountsList() {
 // ====== SAMPLING STO ======
 let samplingSaveTimer = null;
 let _savePending = false;       // true = ada ketikan yang belum sempat di-autosave (timer 1,5 dtk masih jalan)
-// Server memecah dataJson ke hingga 5 kolom Google Sheets (5 x 48.000 = 240.000 karakter) agar bebas batas 50k per sel.
-const DATAJSON_MAX_CHARS = 240000;
-const DATAJSON_WARN_CHARS = 200000;
+// Server memecah dataJson ke hingga 60 kolom Google Sheets (60 x 48.000 = 2.880.000 karakter) agar bebas batas 50k per sel.
+const DATAJSON_MAX_CHARS = 2880000;
+const DATAJSON_WARN_CHARS = 2400000;
 let _sizeWarnedFor = '';        // sessionId yang sudah diberi peringatan ukuran (supaya toast tidak berulang)
 
 // Jadwalkan autosave (debounce 1,5 dtk). `after` dijalankan setelah simpan dipicu.
@@ -7014,8 +7014,10 @@ function _runCloudSend(payload, resolvers) {
   // Token selalu diambil saat KIRIM (bukan saat payload dibuat), supaya antrian lama
   // tidak membawa token basi. Tanpa token = belum login ulang: jangan menembak server.
   payload.token = appState.auth.token || '';
+  const bodyStr = payload.token ? JSON.stringify(payload) : '';
+  const sendTimeoutMs = (payload.status === 'final' || bodyStr.length > 150000) ? 90000 : CLOUD_TIMEOUT_MS;
   const kirim = payload.token
-    ? fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify(payload))
+    ? fetchJsonTimeout(appState.config.cloudSyncUrl, bodyStr, sendTimeoutMs)
     : Promise.resolve({ ok: false, authExpired: true, error: 'Sesi habis atau belum login' });
   kirim
     .then(data => {
@@ -7077,20 +7079,24 @@ function compactRowObject(row) {
 function encodeSessionDataJson(enrichedRows, allowV2) {
   const cleanRows = enrichedRows.map(compactRowObject);
   if (allowV2 && cleanRows.length > 350) {
-    const colSet = new Set();
+    const colFreq = new Map();
     for (let i = 0; i < cleanRows.length; i++) {
       const keys = Object.keys(cleanRows[i]);
-      for (let j = 0; j < keys.length; j++) colSet.add(keys[j]);
+      for (let j = 0; j < keys.length; j++) colFreq.set(keys[j], (colFreq.get(keys[j]) || 0) + 1);
     }
-    const cols = [...colSet];
+    const cols = [...colFreq.keys()].sort((a, b) => (colFreq.get(b) - colFreq.get(a)) || (a < b ? -1 : (a > b ? 1 : 0)));
     const tuples = new Array(cleanRows.length);
     for (let i = 0; i < cleanRows.length; i++) {
       const r = cleanRows[i];
       const t = new Array(cols.length);
+      let lastNonNull = -1;
       for (let j = 0; j < cols.length; j++) {
         const v = r[cols[j]];
-        t[j] = (v === undefined) ? null : v;
+        const norm = (v === undefined) ? null : v;
+        t[j] = norm;
+        if (norm !== null) lastNonNull = j;
       }
+      t.length = lastNonNull + 1;
       tuples[i] = t;
     }
     return JSON.stringify({ __v: 2, cols, rows: tuples });
@@ -7242,7 +7248,9 @@ async function flushPendingStoSessions() {
           continue;
         }
         rec.payload.token = appState.auth.token; // token terbaru, bukan token beku saat disimpan
-        const data = await fetchJsonTimeout(appState.config.cloudSyncUrl, JSON.stringify(rec.payload));
+        const recStr = JSON.stringify(rec.payload);
+        const flushTimeoutMs = (rec.payload.status === 'final' || recStr.length > 150000) ? 90000 : CLOUD_TIMEOUT_MS;
+        const data = await fetchJsonTimeout(appState.config.cloudSyncUrl, recStr, flushTimeoutMs);
         if (isAuthExpired(data)) { handleAuthExpired(); break; }
         if (data.ok) await StoLocalDB.markSynced(rec.sessionId, rec.rev);
       } catch (e) { /* masih offline, coba lagi nanti */ }
@@ -8134,11 +8142,12 @@ async function sharedFinish(btn) {
     if (choice === 'extra') { walkShowPending = true; renderWalkLog(); return; }
     if (choice !== 'ok') return;
     setBtn('Menyimpan...');
-    const dataJson = JSON.stringify(shEnrichRows());
+    const canCompactV2 = !!(appState.serverCaps && appState.serverCaps.compactSession);
+    const dataJson = encodeSessionDataJson(shEnrichRows(), canCompactV2);
     const seqSeen = SH.since; // v4.46: dibaca sinkron dengan rows; server menolak STALE bila ada catatan lebih baru
     const rowAnnotations = {};
     if (SH.annotations && SH.annotations.size) SH.annotations.forEach((v, k) => { rowAnnotations[k] = v; });
-    const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson, seq: seqSeen, rowAnnotations }, { timeout: 30000 });
+    const d = await callApi('sharedFinish', { sessionId: SH.sid, dataJson, seq: seqSeen, rowAnnotations }, { timeout: 90000 });
     if (d && d.ok) {
       markFinalSid(SH.sid);
       shMarkLocalSnapStatus(SH.sid, 'final');
