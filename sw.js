@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rdi-sto-v4.70';
+const CACHE_NAME = 'rdi-sto-v4.74';
 const APP_SHELL = [
   './',
   './index.html',

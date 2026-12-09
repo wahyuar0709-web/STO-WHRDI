@@ -26,6 +26,7 @@ RDI-STO adalah aplikasi PWA offline-first untuk penghitungan stok fisik gudang (
 | `xlsx-worker.js` | Web Worker parsing file `.xlsx`/`.xls`/`.csv` | Dijalankan off-thread saat upload data master besar. |
 | `xlsx.min.js`, `jspdf.min.js` | Library vendor SheetJS & jsPDF | Jangan modifikasi manual. |
 | `manifest.json`, `metadata.json` | Metadata PWA & AI Studio applet | Jaga keselarasan `name` & `description`. |
+| `agents.md`, `agent.md` | Aturan wajib (`Bikin → Tes → Review`) & panduan teknis | Diblokir dari akses publik oleh `server.js` (`404`). |
 | `.env.example`, `.gitignore` | Template env & proteksi file sensitif Git | Jangan pernah commit `.env`, kunci rahasia, atau tangkapan layar uji. |
 
 ---
