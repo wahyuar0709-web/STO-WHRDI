@@ -2124,8 +2124,8 @@ body.dark .smp-mb-badge{color:#061220}
       <input type="hidden" id="cloud-sync-url" value="">
       <div id="cloud-sync-status" style="display:none"></div>
 
-      <!-- TEST KONEKSI sebagai list-row -->
-      <div class="section-label" style="margin-top:0">Koneksi Server</div>
+      <!-- KONEKSI & SUARA -->
+      <div class="section-label" style="margin-top:0">Koneksi &amp; Preferensi Perangkat</div>
       <div class="list-card">
         <button type="button" class="list-row" onclick="testCloudConnection()">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></div>
@@ -2135,6 +2135,18 @@ body.dark .smp-mb-badge{color:#061220}
           </div>
           <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
         </button>
+        <div class="list-row" onclick="event.stopPropagation()">
+          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg></div>
+          <div class="list-row-tx">
+            <div class="t">Bunyi Notifikasi Transaksi</div>
+            <div class="s" id="settings-sound-desc">Aktif — bunyi konfirmasi saat input, simpan, selesai, &amp; error</div>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0;min-height:36px;padding:0 10px;font-size:12px" onclick="testTxSound()">Tes</button>
+          <label class="switch">
+            <input type="checkbox" id="settings-sound-toggle" aria-label="Bunyi Notifikasi Transaksi" onchange="setSoundEnabled(this.checked)">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
       </div>
       <div id="cloud-test-result" style="margin-top:10px"></div>
 
@@ -2237,7 +2249,7 @@ body.dark .smp-mb-badge{color:#061220}
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.75</div>
+          <div class="list-row-val" id="about-app-version">4.76</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -2657,6 +2669,14 @@ body.dark .smp-mb-badge{color:#061220}
             <span class="switch-slider"></span>
           </label>
         </div>
+        <div class="list-row" onclick="event.stopPropagation()">
+          <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/></svg></div>
+          <div class="list-row-tx"><div class="t">Bunyi Transaksi</div><div class="s" id="sound-mode-desc">Aktif — nada konfirmasi di setiap transaksi</div></div>
+          <label class="switch">
+            <input type="checkbox" id="sound-mode-toggle" aria-label="Bunyi Notifikasi Transaksi" onchange="setSoundEnabled(this.checked)">
+            <span class="switch-slider"></span>
+          </label>
+        </div>
         <button type="button" class="list-row" id="menu-pwa-install-row" onclick="triggerPwaInstall();toggleSettingsMenu()" style="display:none">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
           <div class="list-row-tx"><div class="t">Install Aplikasi</div><div class="s">Tambahkan ke layar utama HP/Desktop</div></div>
@@ -2864,7 +2884,7 @@ body.dark .smp-mb-badge{color:#061220}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.75';
+const APP_VERSION = '4.76';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
 function _loadScriptOnce(src, checkFn) {
@@ -2929,6 +2949,120 @@ function flashCardEl(el) {
   void el.offsetWidth;
   el.classList.add('just-counted');
 }
+
+// ====== NOTIFIKASI BUNYI TRANSAKSI (WEB AUDIO OFFLINE-READY) ======
+let _txAudioCtx = null;
+let _txSoundAt = 0;
+let _txSoundKind = '';
+let _txSoundKey = '';
+let _txSoundKeyAt = 0;
+const _rowSoundAt = new WeakMap();
+
+function isSoundEnabled() {
+  try { return localStorage.getItem('sto_sound_enabled') !== '0'; } catch (e) { return true; }
+}
+function syncSoundToggleUi(on) {
+  const txt = on ? 'Aktif — nada konfirmasi di setiap transaksi' : 'Senyap — bunyi transaksi dimatikan';
+  ['sound-mode-toggle', 'settings-sound-toggle'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.checked = !!on;
+  });
+  ['sound-mode-desc', 'settings-sound-desc'].forEach(id => {
+    const el = document.getElementById(id);
+    if (el) el.textContent = txt;
+  });
+}
+function setSoundEnabled(on, persist = true) {
+  const enabled = !!on;
+  if (persist) {
+    try { localStorage.setItem('sto_sound_enabled', enabled ? '1' : '0'); } catch (e) {}
+  }
+  syncSoundToggleUi(enabled);
+  if (enabled && persist) playTxSound('info', 'sound-on');
+}
+function _getTxAudioCtx() {
+  const Ctx = window.AudioContext || window.webkitAudioContext;
+  if (!Ctx) return null;
+  if (!_txAudioCtx) _txAudioCtx = new Ctx();
+  if (_txAudioCtx.state === 'suspended') {
+    try { _txAudioCtx.resume(); } catch (e) {}
+  }
+  return _txAudioCtx;
+}
+function unlockTxAudio() {
+  try { _getTxAudioCtx(); } catch (e) {}
+}
+['pointerdown', 'keydown'].forEach(ev => {
+  try { document.addEventListener(ev, unlockTxAudio, { once: true, passive: true }); } catch (e) {}
+});
+function _scheduleTone(ctx, freq, startOffset, dur, type, peakGain) {
+  const t0 = ctx.currentTime + Math.max(0, startOffset || 0);
+  const osc = ctx.createOscillator();
+  const gain = ctx.createGain();
+  osc.type = type || 'sine';
+  osc.frequency.setValueAtTime(freq, t0);
+  gain.gain.setValueAtTime(0.0001, t0);
+  gain.gain.linearRampToValueAtTime(peakGain || 0.06, t0 + 0.01);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + Math.max(0.035, dur));
+  osc.connect(gain);
+  gain.connect(ctx.destination);
+  osc.start(t0);
+  osc.stop(t0 + Math.max(0.04, dur) + 0.015);
+}
+function playTxSound(kind = 'count', cooldownKey = '') {
+  if (!isSoundEnabled()) return false;
+  const now = Date.now();
+  if (cooldownKey && cooldownKey === _txSoundKey && (now - _txSoundKeyAt) < 320) return false;
+  if (kind === 'error' && _txSoundKind === 'error' && (now - _txSoundAt) < 220) return false;
+  if ((now - _txSoundAt) < 85 && kind === _txSoundKind) return false;
+  if (kind === 'error' && (_txSoundKind === 'warn' || _txSoundKind === 'done') && (now - _txSoundAt) < 160) return false;
+  try {
+    const ctx = _getTxAudioCtx();
+    if (!ctx) return false;
+    const patterns = {
+      count: [
+        { f: 587.33, off: 0, dur: 0.055, type: 'sine', g: 0.055 },
+        { f: 880.0, off: 0.052, dur: 0.075, type: 'sine', g: 0.06 }
+      ],
+      warn: [
+        { f: 440.0, off: 0, dur: 0.08, type: 'triangle', g: 0.065 },
+        { f: 369.99, off: 0.085, dur: 0.11, type: 'triangle', g: 0.065 }
+      ],
+      done: [
+        { f: 523.25, off: 0, dur: 0.07, type: 'sine', g: 0.055 },
+        { f: 659.25, off: 0.068, dur: 0.075, type: 'sine', g: 0.06 },
+        { f: 783.99, off: 0.138, dur: 0.14, type: 'sine', g: 0.068 }
+      ],
+      info: [
+        { f: 659.25, off: 0, dur: 0.06, type: 'sine', g: 0.05 },
+        { f: 783.99, off: 0.058, dur: 0.09, type: 'sine', g: 0.055 }
+      ],
+      error: [
+        { f: 329.63, off: 0, dur: 0.085, type: 'triangle', g: 0.07 },
+        { f: 246.94, off: 0.09, dur: 0.125, type: 'triangle', g: 0.07 }
+      ]
+    };
+    const notes = patterns[kind] || patterns.count;
+    const play = () => notes.forEach(n => _scheduleTone(ctx, n.f, n.off, n.dur, n.type, n.g));
+    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
+      ctx.resume().then(play).catch(() => {});
+    } else {
+      play();
+    }
+    _txSoundAt = now;
+    _txSoundKind = kind;
+    if (cooldownKey) { _txSoundKey = cooldownKey; _txSoundKeyAt = now; }
+    return true;
+  } catch (e) {
+    return false;
+  }
+}
+function testTxSound() {
+  if (!isSoundEnabled()) setSoundEnabled(true, true);
+  else playTxSound('done', 'test-sound');
+  showToast('Notifikasi bunyi aktif', 'info');
+}
+syncSoundToggleUi(isSoundEnabled());
 
 // ====== MODE MALAM ======
 function setDarkMode(on, persist = true) {
@@ -3911,6 +4045,7 @@ async function homeCancelLiveSession(sessionId, mode, sheetName, whLabel) {
     historySessions = historySessions.filter(x => x && x.sessionId !== sessionId);
   }
   showToast(isShared ? 'Sesi bersama ditutup' : 'Sesi draft dibatalkan', 'success');
+  playTxSound('info', 'cancel-session');
   await homeLoadLiveSessions(true);
   await renderHomeResumeSlot();
 }
@@ -4538,6 +4673,7 @@ function saveNewAccount() {
       if (data.ok) {
         account.cloudSynced = true;
         finishSaveLocal();
+        playTxSound('info', 'add-account');
         showToast('Gudang "' + name + '" & sheet berhasil dibuat di spreadsheet', 'success');
       } else {
         finishSaveLocal();
@@ -4600,6 +4736,7 @@ async function deleteAccount(id, evt) {
   renderAccountsList();
   refreshHomeSummary();
   updateAccountBars();
+  playTxSound('info', 'del-account');
   showToast('Gudang dihapus dari daftar perangkat ini', 'success');
 }
 
@@ -5081,6 +5218,7 @@ async function startSampling(triggerBtn) {
     renderSamplingList();
     saveSamplingSession('draft', true);
     const modeLabel = mode === 'random' ? `sample ${percent}%` : (mode === 'zone' ? `area ${zoneRaw}` : 'full count');
+    playTxSound('done', 'start-sampling');
     showToast(`STO dimulai: ${appState.rows.length} item (${modeLabel})`, 'success');
   })
   .catch(err => showToast(err.message, 'error'))
@@ -6548,6 +6686,11 @@ function setStokInputs(idx, val) {
 function onQuickKey(e, i) {
   if (e.key !== 'Enter') return;
   e.preventDefault();
+  const r = appState.rows && appState.rows[i];
+  if (r && hasStokValue(r.stokFisik)) {
+    const needWarn = !isSessionBlind() && classifyRow(r).needRecount;
+    if (playTxSound(needWarn ? 'warn' : 'count', 'row-' + i)) _rowSoundAt.set(r, Date.now());
+  }
   focusNextQuickInput(i);
 }
 
@@ -7091,6 +7234,8 @@ async function walkSave() {
   scheduleAutosave();
   scheduleIraRefresh();
   hapticTap(10);
+  const walkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
+  playTxSound(walkNeedWarn ? 'warn' : 'count', 'walk-add');
   showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
 }
@@ -7230,10 +7375,12 @@ function walkClearRow(i, el) {
     groupRows.forEach(x => { x.walk = false; });
     walkRecent = walkRecent.filter(x => x !== k);
   }
+  _rowSoundAt.delete(r);
   invalidateGroups();
   scheduleAutosave();
   scheduleIraRefresh();
   renderWalkLog();
+  playTxSound('info', 'clear-' + i);
 }
 
 function walkTogglePending() { walkShowPending = !walkShowPending; renderWalkLog(); }
@@ -7572,6 +7719,7 @@ function saveNewItem() {
     expandedGroups.add(code.toLowerCase());
     closeNewItemModal();
     renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
+    playTxSound('count', 'new-item');
     showToast('Item baru tercatat di sesi bersama', 'success');
     return;
   }
@@ -7608,6 +7756,7 @@ function saveNewItem() {
   renderSamplingList();
   scheduleAutosave();
   scheduleIraRefresh();
+  playTxSound('count', 'new-item');
   showToast('Item baru ditambahkan ke sesi (otomatis tersimpan)', 'success');
 }
 
@@ -7823,10 +7972,13 @@ function updateTagNo(idx, rawVal, el) {
 function commitTagNo(idx, rawVal, el) {
   const r = appState.rows[idx];
   if (!r) return;
+  const prevTag = r.tagNo || '';
   const formatted = formatTagTokens(rawVal);
+  let hasConflict = false;
   if (formatted) {
     const cf = findTagConflict(formatted, idx);
     if (cf) {
+      hasConflict = true;
       showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}! Gunakan No Tag unik agar tidak dobel hitung.`, 'error');
     }
     r.tagNo = formatted;
@@ -7842,6 +7994,7 @@ function commitTagNo(idx, rawVal, el) {
   refreshTagLookupUi(appState.rows || []);
   refreshScopedUi(appState.rows || []);
   scheduleAutosave();
+  if (!hasConflict && (r.tagNo || '') !== prevTag && r.tagNo) playTxSound('info', 'tag-' + idx);
 }
 
 function updateItemField(idx, field, value) {
@@ -7890,11 +8043,15 @@ function saveItemNow(idx) {
       if (r) {
         const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(r, idx))}`);
         flashCardEl(gcard);
+        const needWarn = !isSessionBlind() && hasStokValue(r.stokFisik) && classifyRow(r).needRecount;
+        if (playTxSound(needWarn ? 'warn' : 'count', 'save-item-' + idx)) _rowSoundAt.set(r, Date.now());
+      } else {
+        playTxSound('count', 'save-item-' + idx);
       }
     }
-    else if (data && data.tooLarge) setLbl('Terlalu besar ⚠');
+    else if (data && data.tooLarge) { setLbl('Terlalu besar ⚠'); playTxSound('error', 'save-err'); }
     else if (data && data.authExpired) setLbl('Login ulang ⚠');
-    else setLbl('Di HP, belum sinkron');
+    else { setLbl('Di HP, belum sinkron'); playTxSound('info', 'save-local-' + idx); }
     setTimeout(() => setLbl('Simpan'), 2500);
   });
 }
@@ -7915,6 +8072,7 @@ function updateStokFisik(idx, value) {
   const trimmed = String(value ?? '').trim();
   if (trimmed === '') {
     r.stokFisik = '';
+    _rowSoundAt.delete(r);
     delete r.countedBy;
     delete r.countedAt;
     delete r.recounted;
@@ -7994,6 +8152,7 @@ function toggleRowRecounted(idx) {
     const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(r, idx))}`);
     flashCardEl(gcard);
   }
+  playTxSound(next ? 'count' : 'info', 'recount-' + idx);
   showToast(next ? 'Ditandai sudah hitung ulang' : 'Tanda hitung ulang dibatalkan', next ? 'success' : 'info');
 }
 
@@ -8021,20 +8180,27 @@ function setRowReasonCode(idx, val) {
     refreshItemBadge(idx);
     scheduleAutosave();
   }
+  if (clean) playTxSound('info', 'reason-' + idx);
 }
 
 // Notifikasi TEGAS (toast, bukan cuma badge warna di kartu) kalau hasil hitung
 // selisihnya signifikan — supaya tidak kelewat saat operator scroll cepat di HP.
 // Di-debounce bareng autosave (nunggu 1 detik setelah berhenti ngetik) supaya
-// tidak berisik memicu toast di setiap digit yang diketik.
+// tidak berisik memicu bunyi/toast di setiap digit yang diketik.
 function notifyIfBadVariance(idx) {
-  // Dulu toast tiap item (berisik, diabaikan). Sekarang petunjuk menetap di bawah input + kartu oranye
-  // + hitungan di filter; di sini cukup getar singkat SEKALI saat item berubah jadi perlu hitung ulang.
   const r = appState.rows[idx];
   if (!r || !hasStokValue(r.stokFisik)) return;
   const c = classifyRow(r);
-  if (!c.needRecount) { _recountAlerted.delete(r); return; }
-  if (_recountAlerted.has(r)) return;
+  const blind = (typeof isSessionBlind === 'function') ? isSessionBlind() : false;
+  const lastExplicit = _rowSoundAt.get(r) || 0;
+  const recentlyChimed = (Date.now() - lastExplicit) < 1600;
+  if (!c.needRecount) {
+    _recountAlerted.delete(r);
+    if (!recentlyChimed && playTxSound('count', 'var-ok-' + idx)) _rowSoundAt.set(r, Date.now());
+    return;
+  }
+  if (!recentlyChimed && playTxSound(blind ? 'count' : 'warn', 'var-warn-' + idx)) _rowSoundAt.set(r, Date.now());
+  if (blind || _recountAlerted.has(r)) return;
   _recountAlerted.add(r);
   try { if (navigator.vibrate) navigator.vibrate([90, 50, 90]); } catch (e) {}
 }
@@ -8338,6 +8504,7 @@ async function flushPendingStoSessions() {
   if (document.hidden || !navigator.onLine) return; // tidak ada gunanya saat background/offline
   if (!appState.auth.token) return; // belum login (atau sesi habis): tunggu login ulang
   stoFlushInFlight = true;
+  let flushedCount = 0;
   try {
     const pending = await StoLocalDB.getAllPending();
     const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
@@ -8373,7 +8540,8 @@ async function flushPendingStoSessions() {
         // balapan di server dan versi lama menimpa yang baru.
         if (rec.sessionId === appState.sessionId && appState.rows.length &&
             rec.payload.sheetName === (appState.currentAccount && appState.currentAccount.sheetName)) {
-          await saveSamplingSession(rec.payload.status || 'draft', true);
+          const resCur = await saveSamplingSession(rec.payload.status || 'draft', true);
+          if (resCur && resCur.ok) flushedCount++;
           continue;
         }
         rec.payload.token = appState.auth.token; // token terbaru, bukan token beku saat disimpan
@@ -8381,9 +8549,10 @@ async function flushPendingStoSessions() {
         const flushTimeoutMs = (rec.payload.status === 'final' || recStr.length > 150000) ? 90000 : CLOUD_TIMEOUT_MS;
         const data = await fetchJsonTimeout(appState.config.cloudSyncUrl, recStr, flushTimeoutMs);
         if (isAuthExpired(data)) { handleAuthExpired(); break; }
-        if (data.ok) await StoLocalDB.markSynced(rec.sessionId, rec.rev);
+        if (data.ok) { await StoLocalDB.markSynced(rec.sessionId, rec.rev); flushedCount++; }
       } catch (e) { /* masih offline, coba lagi nanti */ }
     }
+    if (flushedCount > 0) playTxSound('done', 'flush-sync');
   } finally {
     stoFlushInFlight = false;
   }
@@ -8730,6 +8899,8 @@ function shWalkSave(batch, lok, qty, tagNo) {
   let msg = prev !== null ? `Ditambahkan: ${prev} + ${qty} = ${prev + qty}` : 'Tersimpan';
   if (tagNo) msg += ` · Tag ${tagNo}`;
   if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')} (dijumlahkan)`;
+  const shWalkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
+  playTxSound(shWalkNeedWarn ? 'warn' : 'count', 'sh-walk-save');
   showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) {} }, 50);
 }
@@ -8779,6 +8950,7 @@ function shEditQty(i, v, el, note) {
   const nr = appState.rows[ji >= 0 ? ji : i];
   if (nr) refreshWalkGroupFor(nr);
   scheduleIraRefresh();
+  playTxSound('count', 'sh-edit-' + i);
 }
 
 async function shClearRow(i) {
@@ -8793,6 +8965,7 @@ async function shClearRow(i) {
   }
   shSetMine({ code: cur.code, name: cur.name, spek: cur.spek, unit: cur.unit, supplier: cur.supplier }, cur.batch, cur.lokasi, Number(cur.qty) || 0, 'del');
   shUpdateStats(); renderWalkLog(); scheduleIraRefresh();
+  playTxSound('info', 'sh-clear-' + i);
 }
 
 // ---- tampilan
@@ -9167,6 +9340,7 @@ async function sharedStartOrJoin(knownSid) {
     shRenderBar();
     shSchedulePoll();
     shSchedulePush(300);
+    playTxSound('done', 'sh-join');
     showToast(`Sesi bersama: ${appState.rows.length} item · ${Math.max(1, (SH.parts || []).length)} operator`, 'success');
   } catch (e) {
     if (knownSid && !e._terminal) {
@@ -9320,6 +9494,7 @@ async function sharedFinish(btn) {
       };
       shStop();
       if (typeof invalidateDashboardCache === 'function') invalidateDashboardCache(appState.lastResultMeta.sheetName, finishedSid);
+      playTxSound('done', 'sh-finish');
       renderSamplingResult(finTs);
     } else if (d && d.code === 'STALE') {
       showToast('Ada hitungan baru dari operator lain. Data dimuat ulang — tekan Selesai STO lagi.', 'info');
@@ -9363,6 +9538,7 @@ function shOnClosedByOther() {
   };
   shStop();
   if (typeof invalidateDashboardCache === 'function') invalidateDashboardCache(appState.lastResultMeta.sheetName, sid);
+  playTxSound('done', 'sh-closed-other');
   showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success');
   renderSamplingResult(finTs);
 }
@@ -9763,6 +9939,10 @@ function applyMultiLocResult() {
   hapticTap(10);
   const gcard = document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(appState.rows[idx], idx))}`);
   flashCardEl(gcard);
+  if (appState.rows[idx]) {
+    const needWarn = !isSessionBlind() && classifyRow(appState.rows[idx]).needRecount;
+    if (playTxSound(needWarn ? 'warn' : 'count', 'calc-multi-' + idx)) _rowSoundAt.set(appState.rows[idx], Date.now());
+  }
   showToast(`Stok fisik diisi: ${total} (dari ${validRows.length} lokasi)`, 'success');
 }
 
@@ -9833,6 +10013,10 @@ function applyCalcResult(target) {
   hapticTap(10);
   const gcard = appState.rows[idx] ? document.getElementById(`smp-groupcard-${groupDomId(materialGroupKey(appState.rows[idx], idx))}`) : null;
   flashCardEl(gcard);
+  if (appState.rows[idx]) {
+    const needWarn = !isSessionBlind() && classifyRow(appState.rows[idx]).needRecount;
+    if (playTxSound(needWarn ? 'warn' : 'count', 'calc-apply-' + idx)) _rowSoundAt.set(appState.rows[idx], Date.now());
+  }
   showToast(`Stok fisik diisi: ${val}`, 'success');
 }
 
@@ -9968,6 +10152,7 @@ async function finishSampling() {
     appState.lastResultMeta = {
       warehouseName: appState.currentAccount ? appState.currentAccount.name : '',
       sheetName: appState.currentAccount ? appState.currentAccount.sheetName : '',
+      company: finCfg.company || appState.config.company || '',
       operator: localStorage.getItem('sto_username') || appState.config.username || appState.auth.username || '',
       isShared: false,
       status: 'final',
@@ -9981,6 +10166,7 @@ async function finishSampling() {
       tolerancePercent: finTol,
       updatedAt: data.savedAt || new Date().toISOString()
     };
+    playTxSound('done', 'finish-solo');
     renderSamplingResult(data.savedAt || undefined);
   } else if (data && data.tooLarge) {
     showToast('Sesi terlalu besar untuk disimpan ke server. Progres aman di HP. Hubungi admin sebelum menutup aplikasi.', 'error');
@@ -12539,6 +12725,7 @@ async function dashExportExcel() {
   XLSX.utils.book_append_sheet(wb, ws, 'Dashboard STO');
   const safeWh = String(_dash.warehouseKey || 'export').replace(/[^\w.-]+/g, '_');
   XLSX.writeFile(wb, `Dashboard_STO_${safeWh}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  playTxSound('info', 'export-dash-xls');
   showToast('Excel Dashboard berhasil diexport', 'success');
 }
 
@@ -12647,6 +12834,7 @@ async function dashExportPdf() {
 
   const safeWh = String(_dash.warehouseKey || 'export').replace(/[^\w.-]+/g, '_');
   doc.save(`Dashboard_STO_${safeWh}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  playTxSound('info', 'export-dash-pdf');
   showToast('PDF Dashboard berhasil diexport', 'success');
 }
 
@@ -12894,6 +13082,7 @@ function showToast(msg, type = 'info') {
   const icon = type === 'success' ? SVG.check : type === 'error' ? SVG.error : SVG.info;
   t.innerHTML = `${icon}<span>${escapeHtml(msg)}</span>`;
   t.className = `toast toast-${type} show`;
+  if (type === 'error') playTxSound('error', 'toast-err');
   if (toastTimer) clearTimeout(toastTimer);
   toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
 }
@@ -12986,6 +13175,7 @@ async function saveGeneralSettings() {
   } else {
     showToast('Pengaturan tersimpan di HP ini', 'success');
   }
+  playTxSound('info', 'save-settings');
 }
 
 async function downloadTemplate() {
@@ -13427,6 +13617,7 @@ async function confirmAndUploadExcel() {
     const detailTxt = mode === 'replace'
       ? `Snapshot diganti total: ${data.inserted !== undefined ? data.inserted : n} baris baru (${data.removed || 0} baris lama diganti)`
       : `${data.upserted !== undefined ? data.upserted : n} baris diproses (${data.updated || 0} diperbarui, ${data.inserted || 0} baru)`;
+    playTxSound('done', 'upload-master');
     showToast(detailTxt, 'success');
     vd.innerHTML = `<div class="list-card" style="border-color:var(--green)"><div style="padding:14px 16px">
       <div class="settings-status success" style="margin-bottom:10px">${SVG.check}<span>${escapeHtml(detailTxt)} · ${new Date().toLocaleString('id-ID')}</span></div>
@@ -13835,6 +14026,7 @@ async function exportPdf(rowsArg, exportMeta) {
 
   const pdfSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
   doc.save(`STO_${pdfSafeSheet}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  playTxSound('info', 'export-pdf');
   showToast('PDF berhasil diexport', 'success');
 }
 
@@ -13939,6 +14131,7 @@ async function exportExcel(rowsArg, exportMeta) {
   XLSX.utils.book_append_sheet(wb, ws, 'STO');
   const xlsSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
   XLSX.writeFile(wb, `STO_${xlsSafeSheet}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  playTxSound('info', 'export-xls');
   showToast('Excel berhasil diexport', 'success');
 }
 
@@ -14135,6 +14328,7 @@ async function doLogin() {
     const ov = document.getElementById('login-overlay');
     if (ov) ov.style.display = 'none';
     restoreModalFocus('login-overlay');
+    playTxSound('info', 'login-ok');
     showToast(`Selamat datang, ${res.username}`, 'success');
     if (lanjutSesi) {
       loadConfig();
@@ -14298,6 +14492,7 @@ function loadConfig() {
   document.getElementById('account-username').textContent = appState.auth.username || '-';
   document.getElementById('account-role').textContent = isAdmin ? 'Admin' : 'Operator';
   document.getElementById('account-admin-row').style.display = isAdmin ? 'flex' : 'none';
+  syncSoundToggleUi(isSoundEnabled());
 }
 
 function initAppAfterLogin() {
