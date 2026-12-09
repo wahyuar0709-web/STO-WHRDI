@@ -2249,7 +2249,7 @@ body.dark .smp-mb-badge{color:#061220}
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.76</div>
+          <div class="list-row-val" id="about-app-version">4.77</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -2884,7 +2884,7 @@ body.dark .smp-mb-badge{color:#061220}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.76';
+const APP_VERSION = '4.77';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
 function _loadScriptOnce(src, checkFn) {
@@ -10442,6 +10442,8 @@ function buildStoAuditData(rows, meta) {
   };
 }
 
+const _stoSearchTimers = new Map();
+
 function renderStoAuditReport(containerId, rows, meta, callbacks) {
   const container = document.getElementById(containerId);
   if (!container) return;
@@ -10456,14 +10458,37 @@ function renderStoAuditReport(containerId, rows, meta, callbacks) {
     sortDir: 'asc',
     limit: 100
   };
+  if (callbacks && callbacks.preserveState) {
+    const liveSearchEl = container.querySelector('[data-sto-search]');
+    if (liveSearchEl && document.activeElement === liveSearchEl && state.query !== liveSearchEl.value) {
+      state.query = liveSearchEl.value;
+    }
+  }
   const reg = { audit, state, callbacks: callbacks || {} };
   _stoReportRegistry.set(containerId, reg);
   paintStoAuditReport(containerId);
 }
 
+function onStoSearchInput(containerId, val) {
+  if (!containerId) return;
+  const reg = _stoReportRegistry.get(containerId);
+  if (!reg) return;
+  reg.state.query = val;
+  reg.state.limit = 100;
+  if (_stoSearchTimers.has(containerId)) clearTimeout(_stoSearchTimers.get(containerId));
+  _stoSearchTimers.set(containerId, setTimeout(() => {
+    _stoSearchTimers.delete(containerId);
+    paintStoAuditReport(containerId);
+  }, 90));
+}
+
 function updateStoReportState(containerId, patch) {
   const reg = _stoReportRegistry.get(containerId);
   if (!reg) return;
+  if (patch && patch.query !== undefined && _stoSearchTimers.has(containerId)) {
+    clearTimeout(_stoSearchTimers.get(containerId));
+    _stoSearchTimers.delete(containerId);
+  }
   Object.assign(reg.state, patch);
   if (patch.tab !== undefined || patch.lokasi !== undefined || patch.operator !== undefined || patch.query !== undefined) {
     reg.state.limit = 100;
@@ -10567,11 +10592,6 @@ function paintStoAuditReport(containerId) {
   if (!container || !reg) return;
   const { audit, state, callbacks } = reg;
   const { summary: sm, counts, locationSummary, operatorSummary, meta } = audit;
-
-  const activeEl = document.activeElement;
-  const preserveSearch = !!(activeEl && activeEl.dataset && activeEl.dataset.stoSearch === containerId);
-  const searchSelStart = preserveSearch && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
-  const searchSelEnd = preserveSearch && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
 
   const q = (state.query || '').trim().toLowerCase();
   const filtered = audit.items.filter(it => {
@@ -10770,7 +10790,7 @@ function paintStoAuditReport(containerId) {
     callbacks.onHome ? `<button type="button" class="btn btn-ghost btn-sm" data-cid="${eid}" data-action="onHome" onclick="handleStoReportClick(this,'action')">Ke Beranda</button>` : ''
   ].filter(Boolean).join('');
 
-  container.innerHTML = `
+  const heroInnerHtml = `
     <div class="sto-rpt-hero">
       <div class="sto-rpt-head-top">
         <div style="min-width:0;flex:1">
@@ -10815,8 +10835,9 @@ function paintStoAuditReport(containerId) {
           <div class="sto-rpt-kpi-sub">${blindMask ? 'Qty sistem disembunyikan (Blind)' : `Selisih bersih: ${esc(netSign)}${fmtNumId(audit.netSelisih)}`}</div>
         </div>
       </div>
-    </div>
+    </div>`;
 
+  const panelsInnerHtml = `
     <div class="sto-rpt-panels">
       <div class="sto-rpt-panel">
         <div class="sto-rpt-panel-head">
@@ -10832,27 +10853,18 @@ function paintStoAuditReport(containerId) {
         </div>
         <div class="sto-rpt-panel-list">${opRowsHtml}</div>
       </div>
-    </div>
+    </div>`;
 
-    <div class="sto-rpt-toolbar">
-      <div class="sto-rpt-tabs" role="tablist" aria-label="Filter status hasil STO">
-        <button type="button" class="sto-rpt-tab ${state.tab === 'all' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="all" onclick="handleStoReportClick(this,'filter')">Semua (${counts.all})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'counted' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="counted" onclick="handleStoReportClick(this,'filter')">Sudah (${counts.counted})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'diff' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="diff" onclick="handleStoReportClick(this,'filter')">Selisih (${counts.diff})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'recount' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="recount" onclick="handleStoReportClick(this,'filter')">Perlu Ulang (${counts.recount})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'match' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="match" onclick="handleStoReportClick(this,'filter')">Sesuai (${counts.match})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'pending' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="pending" onclick="handleStoReportClick(this,'filter')">Belum (${counts.pending})</button>
-        <button type="button" class="sto-rpt-tab ${state.tab === 'tagged' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="tagged" onclick="handleStoReportClick(this,'filter')">Bertag (${counts.tagged || 0})</button>
-      </div>
-      <div class="sto-rpt-filters">
-        <select class="field-input" aria-label="Filter lokasi" data-cid="${eid}" onchange="updateStoReportState(this.dataset.cid, { lokasi: this.value })">
-          ${locOptionsHtml}
-        </select>
-        <input type="text" class="field-input" aria-label="Cari No Tag STO, kode, nama, batch, atau operator" placeholder="Cari No Tag STO, kode, nama, batch, operator..." value="${esc(state.query)}"
-          data-sto-search="${eid}" oninput="updateStoReportState(this.dataset.stoSearch, { query: this.value })">
-      </div>
-    </div>
+  const tabsInnerHtml = `
+    <button type="button" class="sto-rpt-tab ${state.tab === 'all' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="all" onclick="handleStoReportClick(this,'filter')">Semua (${counts.all})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'counted' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="counted" onclick="handleStoReportClick(this,'filter')">Sudah (${counts.counted})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'diff' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="diff" onclick="handleStoReportClick(this,'filter')">Selisih (${counts.diff})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'recount' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="recount" onclick="handleStoReportClick(this,'filter')">Perlu Ulang (${counts.recount})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'match' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="match" onclick="handleStoReportClick(this,'filter')">Sesuai (${counts.match})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'pending' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="pending" onclick="handleStoReportClick(this,'filter')">Belum (${counts.pending})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'tagged' ? 'active' : ''}" data-cid="${eid}" data-field="tab" data-val="tagged" onclick="handleStoReportClick(this,'filter')">Bertag (${counts.tagged || 0})</button>`;
 
+  const resultsInnerHtml = `
     ${activeFilterBar}
     ${rptTagSpotlightHtml}
 
@@ -10881,15 +10893,46 @@ function paintStoAuditReport(containerId) {
       </div>
     </div>`;
 
-  if (preserveSearch) {
-    const newInput = container.querySelector('[data-sto-search]');
-    if (newInput) {
-      newInput.focus({ preventScroll: true });
-      if (searchSelStart !== null && typeof newInput.setSelectionRange === 'function') {
-        try { newInput.setSelectionRange(searchSelStart, searchSelEnd ?? searchSelStart); } catch (e) {}
-      }
+  const locOptsSig = locationSummary.map(l => `${l.key}:${l.rowCount}`).join('|');
+  const heroZone = container.querySelector('[data-sto-zone="hero"]');
+  const panelsZone = container.querySelector('[data-sto-zone="panels"]');
+  const tabsZone = container.querySelector('[data-sto-zone="tabs"]');
+  const resultsZone = container.querySelector('[data-sto-zone="results"]');
+  const locSelect = container.querySelector('[data-sto-loc]');
+  const shellSearch = container.querySelector('[data-sto-search]');
+
+  if (heroZone && panelsZone && tabsZone && resultsZone && locSelect && shellSearch) {
+    heroZone.innerHTML = heroInnerHtml;
+    panelsZone.innerHTML = panelsInnerHtml;
+    tabsZone.innerHTML = tabsInnerHtml;
+    if (locSelect.dataset.optsSig !== locOptsSig && document.activeElement !== locSelect) {
+      locSelect.innerHTML = locOptionsHtml;
+      locSelect.dataset.optsSig = locOptsSig;
     }
+    locSelect.value = state.lokasi || '';
+    if (document.activeElement !== shellSearch && shellSearch.value !== (state.query || '')) {
+      shellSearch.value = state.query || '';
+    }
+    resultsZone.innerHTML = resultsInnerHtml;
+    return;
   }
+
+  container.innerHTML = `
+    <div data-sto-zone="hero">${heroInnerHtml}</div>
+    <div data-sto-zone="panels">${panelsInnerHtml}</div>
+
+    <div class="sto-rpt-toolbar">
+      <div class="sto-rpt-tabs" role="tablist" aria-label="Filter status hasil STO" data-sto-zone="tabs">${tabsInnerHtml}</div>
+      <div class="sto-rpt-filters">
+        <select class="field-input" aria-label="Filter lokasi" data-sto-loc="${eid}" data-cid="${eid}" data-opts-sig="${esc(locOptsSig)}" onchange="updateStoReportState(this.dataset.cid, { lokasi: this.value })">
+          ${locOptionsHtml}
+        </select>
+        <input type="text" class="field-input" aria-label="Cari No Tag STO, kode, nama, batch, atau operator" placeholder="Cari No Tag STO, kode, nama, batch, operator..." value="${esc(state.query)}"
+          autocomplete="off" autocorrect="off" spellcheck="false" data-sto-search="${eid}" oninput="onStoSearchInput(this.dataset.stoSearch, this.value)">
+      </div>
+    </div>
+
+    <div data-sto-zone="results">${resultsInnerHtml}</div>`;
 }
 
 // #7: layar hasil setelah sesi berhasil ditandai selesai.
@@ -11385,7 +11428,9 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
   }
 }
 
+let _dashSearchTimer = null;
 function dashResetFilters() {
+  if (_dashSearchTimer) { clearTimeout(_dashSearchTimer); _dashSearchTimer = null; }
   _dash.f = {
     datePreset: 'all',
     dateExact: '',
@@ -11406,6 +11451,10 @@ function dashResetFilters() {
 }
 
 function dashUpdateFilter(patch, skipAutoLoad) {
+  if (patch && patch.query !== undefined && _dashSearchTimer) {
+    clearTimeout(_dashSearchTimer);
+    _dashSearchTimer = null;
+  }
   Object.assign(_dash.f, patch || {});
   if (patch && patch.datePreset !== undefined && patch.datePreset !== 'all') {
     _dash.f.dateExact = '';
@@ -11428,12 +11477,12 @@ function dashUpdateFilter(patch, skipAutoLoad) {
   }
 }
 
-const _dashDebouncedSearch = debounce((val) => {
-  dashUpdateFilter({ query: val }, true);
-}, 180);
-
 function dashOnSearchInput(val) {
-  _dashDebouncedSearch(val);
+  if (_dashSearchTimer) clearTimeout(_dashSearchTimer);
+  _dashSearchTimer = setTimeout(() => {
+    _dashSearchTimer = null;
+    dashUpdateFilter({ query: val }, true);
+  }, 140);
 }
 
 function dashToggleMobileFilter() {
@@ -11822,12 +11871,6 @@ function renderDashboard() {
   const root = document.getElementById('dashboard-root');
   if (!root) return;
   const esc = escapeHtml;
-
-  const activeEl = document.activeElement;
-  const preserveSearch = !!(activeEl && activeEl.dataset && activeEl.dataset.dashSearch === '1');
-  const activeSearchId = (preserveSearch && activeEl.id) ? activeEl.id : '';
-  const selStart = preserveSearch && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
-  const selEnd = preserveSearch && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
 
   const accounts = appState.accounts || [];
   if (!accounts.length) {
@@ -12427,7 +12470,7 @@ function renderDashboard() {
     (f.rowCondition ? 1 : 0) +
     ((f.rowTab && f.rowTab !== 'all' && f.rowTab !== 'diff') ? 1 : 0);
 
-  root.innerHTML = `
+  const dashTopHtml = `
     <div class="dash-hero">
       <div class="dash-hero-top">
         <div style="min-width:0;flex:1">
@@ -12506,124 +12549,104 @@ function renderDashboard() {
         </div>
         ${periodTabsHtml}
       </div>
+    </div>`;
+
+  const dashMobActionsHtml = `
+    <button type="button" class="dash-mobile-filter-btn ${f.rowTab === 'diff' ? 'on' : ''}" data-val="${f.rowTab === 'diff' ? 'all' : 'diff'}" onclick="dashHandleClick(this,'rowTab')" aria-pressed="${f.rowTab === 'diff' ? 'true' : 'false'}">Selisih (${tabCounts.diff})</button>
+    <button type="button" id="dash-mobile-filter-btn" class="dash-mobile-filter-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" onclick="dashToggleMobileFilter()" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">Filter${dashAdvFilterCount > 0 ? ` (${dashAdvFilterCount})` : ''}</button>`;
+
+  const dashAdvSec1Html = `
+    <div class="dash-filter-lbl">
+      <span>1. Filter per Tanggal &amp; Sesi STO</span>
+      <span style="font-size:12px;font-weight:600;color:var(--tx3)">Periode aktif: <b style="color:var(--tx)">${esc(periodSummaryLabel)}</b></span>
     </div>
-
-    <div class="dash-filter-card">
-      <div class="dash-mobile-bar">
-        <div class="dash-search-wrap">
-          <input type="text" id="dash-f-search-mob" class="field-input" aria-label="Cari No Tag STO, kode, nama, atau batch" placeholder="Cari No Tag STO, kode, batch..." value="${esc(f.query)}"
-            data-dash-search="1" oninput="dashOnSearchInput(this.value)">
-        </div>
-        <button type="button" class="dash-mobile-filter-btn ${f.rowTab === 'diff' ? 'on' : ''}" data-val="${f.rowTab === 'diff' ? 'all' : 'diff'}" onclick="dashHandleClick(this,'rowTab')" aria-pressed="${f.rowTab === 'diff' ? 'true' : 'false'}">Selisih (${tabCounts.diff})</button>
-        <button type="button" id="dash-mobile-filter-btn" class="dash-mobile-filter-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" onclick="dashToggleMobileFilter()" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">Filter${dashAdvFilterCount > 0 ? ` (${dashAdvFilterCount})` : ''}</button>
+    <div class="dash-filter-grid">
+      <div>
+        <label class="dash-field-lbl" for="dash-f-dateexact">Pilih Tanggal STO</label>
+        <select id="dash-f-dateexact" class="field-input" onchange="dashUpdateFilter({ dateExact: this.value })">
+          <option value="">Semua Tanggal (${allDateList.length})</option>
+          ${allDateList.map(d => `<option value="${esc(d.key)}" ${f.dateExact === d.key ? 'selected' : ''}>${esc(d.label)} (${d.sessionCount} sesi)</option>`).join('')}
+        </select>
       </div>
-      <div id="dash-filter-advanced" class="dash-filter-advanced ${_dash.mobileFilterOpen ? 'is-open' : ''}">
-        <div class="dash-filter-section">
-          <div class="dash-filter-lbl">
-            <span>1. Filter per Tanggal &amp; Sesi STO</span>
-            <span style="font-size:12px;font-weight:600;color:var(--tx3)">Periode aktif: <b style="color:var(--tx)">${esc(periodSummaryLabel)}</b></span>
-          </div>
-          <div class="dash-filter-grid">
-            <div>
-              <label class="dash-field-lbl" for="dash-f-dateexact">Pilih Tanggal STO</label>
-              <select id="dash-f-dateexact" class="field-input" onchange="dashUpdateFilter({ dateExact: this.value })">
-                <option value="">Semua Tanggal (${allDateList.length})</option>
-                ${allDateList.map(d => `<option value="${esc(d.key)}" ${f.dateExact === d.key ? 'selected' : ''}>${esc(d.label)} (${d.sessionCount} sesi)</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-from">Dari Tanggal</label>
-              <input type="date" id="dash-f-from" class="field-input" value="${esc(f.dateFrom)}" onchange="dashUpdateFilter({ dateFrom: this.value })">
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-to">Sampai Tanggal</label>
-              <input type="date" id="dash-f-to" class="field-input" value="${esc(f.dateTo)}" onchange="dashUpdateFilter({ dateTo: this.value })">
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-status">Status Sesi</label>
-              <select id="dash-f-status" class="field-input" onchange="dashUpdateFilter({ sessionStatus: this.value })">
-                <option value="all" ${!f.sessionStatus || f.sessionStatus === 'all' ? 'selected' : ''}>Semua Status (Final + Live)</option>
-                <option value="final" ${f.sessionStatus === 'final' ? 'selected' : ''}>Hanya Final (Selesai)</option>
-                <option value="draft" ${f.sessionStatus === 'draft' ? 'selected' : ''}>Hanya Draft</option>
-                <option value="shared" ${f.sessionStatus === 'shared' ? 'selected' : ''}>Hanya Sesi Bersama (Live)</option>
-              </select>
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-session">Pilih Sesi STO</label>
-              <select id="dash-f-session" class="field-input" onchange="dashUpdateFilter({ sessionId: this.value })">
-                <option value="">Semua Sesi (${sessionDropdownList.length})</option>
-                ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="dash-filter-section">
-          <div class="dash-filter-lbl"><span>2. Filter per Item &amp; 3. Filter per Baris</span></div>
-          <div class="dash-filter-grid">
-            <div>
-              <label class="dash-field-lbl" for="dash-f-item">Pilih Item (Material)</label>
-              <select id="dash-f-item" class="field-input" onchange="dashUpdateFilter({ itemCode: this.value }, true)">
-                <option value="">Semua Item (${allItemsOpt.length})</option>
-                ${allItemsOpt.map(it => `<option value="${esc(it.code)}" ${f.itemCode.toLowerCase() === it.code.toLowerCase() ? 'selected' : ''}>${esc(it.code)} — ${esc(it.name)} (${it.count})</option>`).join('')}
-              </select>
-            </div>
-            <div class="dash-mobile-search-desktop-only">
-              <label class="dash-field-lbl" for="dash-f-search">Cari No Tag / Item / Batch</label>
-              <input type="text" id="dash-f-search" class="field-input" placeholder="Cari No Tag STO, kode, nama, batch..." value="${esc(f.query)}"
-                data-dash-search="1" oninput="dashOnSearchInput(this.value)">
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-lokasi">Lokasi / Rak (per Baris)</label>
-              <select id="dash-f-lokasi" class="field-input" onchange="dashUpdateFilter({ lokasi: this.value }, true)">
-                <option value="">Semua Lokasi (${allLocsOpt.length})</option>
-                ${allLocsOpt.map(l => `<option value="${esc(l.key)}" ${f.lokasi === l.key ? 'selected' : ''}>${esc(l.label)} (${l.count})</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-operator">Operator (per Baris)</label>
-              <select id="dash-f-operator" class="field-input" onchange="dashUpdateFilter({ operator: this.value }, true)">
-                <option value="">Semua Operator (${allOpsOpt.length})</option>
-                ${allOpsOpt.map(op => `<option value="${esc(op)}" ${f.operator.toLowerCase() === op.toLowerCase() ? 'selected' : ''}>${esc(op)}</option>`).join('')}
-              </select>
-            </div>
-            <div>
-              <label class="dash-field-lbl" for="dash-f-cond">Kondisi Baris</label>
-              <select id="dash-f-cond" class="field-input" onchange="dashUpdateFilter({ rowCondition: this.value }, true)">
-                <option value="">Semua Kondisi Baris</option>
-                <option value="selisih" ${f.rowCondition === 'selisih' ? 'selected' : ''}>Hanya Baris Berselisih</option>
-                <option value="tagged" ${f.rowCondition === 'tagged' ? 'selected' : ''}>Memiliki No Tag STO</option>
-                <option value="rakAdded" ${f.rowCondition === 'rakAdded' ? 'selected' : ''}>Temuan Lokasi Baru</option>
-                <option value="newItem" ${f.rowCondition === 'newItem' ? 'selected' : ''}>Item Baru (Luar Master)</option>
-                <option value="moved" ${f.rowCondition === 'moved' ? 'selected' : ''}>Pindah Lokasi</option>
-                <option value="zeroFisik" ${f.rowCondition === 'zeroFisik' ? 'selected' : ''}>Qty Fisik = 0</option>
-                <option value="zeroSistem" ${f.rowCondition === 'zeroSistem' ? 'selected' : ''}>Qty Sistem = 0</option>
-                <option value="aged180" ${f.rowCondition === 'aged180' ? 'selected' : ''}>Stok Lama (≥180 hari)</option>
-                <option value="unverifiedRecount" ${f.rowCondition === 'unverifiedRecount' ? 'selected' : ''}>Wajib Ulang Belum Verifikasi</option>
-              </select>
-            </div>
-          </div>
-        </div>
-
-        <div class="dash-filter-section" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between">
-          <div class="sto-rpt-tabs" role="tablist" aria-label="Status per baris STO">
-            <button type="button" role="tab" aria-selected="${f.rowTab === 'all'}" class="sto-rpt-tab ${f.rowTab === 'all' ? 'active' : ''}" data-val="all" onclick="dashHandleClick(this,'rowTab')">Semua Baris (${tabCounts.all})</button>
-            <button type="button" role="tab" aria-selected="${f.rowTab === 'diff'}" class="sto-rpt-tab ${f.rowTab === 'diff' ? 'active' : ''}" data-val="diff" onclick="dashHandleClick(this,'rowTab')">Selisih (${tabCounts.diff})</button>
-            <button type="button" role="tab" aria-selected="${f.rowTab === 'recount'}" class="sto-rpt-tab ${f.rowTab === 'recount' ? 'active' : ''}" data-val="recount" onclick="dashHandleClick(this,'rowTab')">Perlu Ulang (${tabCounts.recount})</button>
-            <button type="button" role="tab" aria-selected="${f.rowTab === 'match'}" class="sto-rpt-tab ${f.rowTab === 'match' ? 'active' : ''}" data-val="match" onclick="dashHandleClick(this,'rowTab')">Sesuai (${tabCounts.match})</button>
-            <button type="button" role="tab" aria-selected="${f.rowTab === 'pending'}" class="sto-rpt-tab ${f.rowTab === 'pending' ? 'active' : ''}" data-val="pending" onclick="dashHandleClick(this,'rowTab')">Belum (${tabCounts.pending})</button>
-          </div>
-          <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-            <div class="sto-rpt-tabs" role="tablist" aria-label="Mode tampilan dashboard">
-              <button type="button" role="tab" aria-selected="${_dash.viewMode === 'rows'}" class="sto-rpt-tab ${_dash.viewMode === 'rows' ? 'active' : ''}" data-val="rows" onclick="dashHandleClick(this,'viewMode')">Tampilan Per Baris</button>
-              <button type="button" role="tab" aria-selected="${_dash.viewMode === 'items'}" class="sto-rpt-tab ${_dash.viewMode === 'items' ? 'active' : ''}" data-val="items" onclick="dashHandleClick(this,'viewMode')">Rekap Per Item</button>
-            </div>
-            ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" onclick="dashResetFilters()">Reset Semua Filter</button>` : ''}
-          </div>
-        </div>
+      <div>
+        <label class="dash-field-lbl" for="dash-f-from">Dari Tanggal</label>
+        <input type="date" id="dash-f-from" class="field-input" value="${esc(f.dateFrom)}" onchange="dashUpdateFilter({ dateFrom: this.value })">
       </div>
+      <div>
+        <label class="dash-field-lbl" for="dash-f-to">Sampai Tanggal</label>
+        <input type="date" id="dash-f-to" class="field-input" value="${esc(f.dateTo)}" onchange="dashUpdateFilter({ dateTo: this.value })">
+      </div>
+      <div>
+        <label class="dash-field-lbl" for="dash-f-status">Status Sesi</label>
+        <select id="dash-f-status" class="field-input" onchange="dashUpdateFilter({ sessionStatus: this.value })">
+          <option value="all" ${!f.sessionStatus || f.sessionStatus === 'all' ? 'selected' : ''}>Semua Status (Final + Live)</option>
+          <option value="final" ${f.sessionStatus === 'final' ? 'selected' : ''}>Hanya Final (Selesai)</option>
+          <option value="draft" ${f.sessionStatus === 'draft' ? 'selected' : ''}>Hanya Draft</option>
+          <option value="shared" ${f.sessionStatus === 'shared' ? 'selected' : ''}>Hanya Sesi Bersama (Live)</option>
+        </select>
+      </div>
+      <div>
+        <label class="dash-field-lbl" for="dash-f-session">Pilih Sesi STO</label>
+        <select id="dash-f-session" class="field-input" onchange="dashUpdateFilter({ sessionId: this.value })">
+          <option value="">Semua Sesi (${sessionDropdownList.length})</option>
+          ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
+        </select>
+      </div>
+    </div>`;
+
+  const dashAdvItemHtml = `
+    <label class="dash-field-lbl" for="dash-f-item">Pilih Item (Material)</label>
+    <select id="dash-f-item" class="field-input" onchange="dashUpdateFilter({ itemCode: this.value }, true)">
+      <option value="">Semua Item (${allItemsOpt.length})</option>
+      ${allItemsOpt.map(it => `<option value="${esc(it.code)}" ${f.itemCode.toLowerCase() === it.code.toLowerCase() ? 'selected' : ''}>${esc(it.code)} — ${esc(it.name)} (${it.count})</option>`).join('')}
+    </select>`;
+
+  const dashAdvLokasiHtml = `
+    <label class="dash-field-lbl" for="dash-f-lokasi">Lokasi / Rak (per Baris)</label>
+    <select id="dash-f-lokasi" class="field-input" onchange="dashUpdateFilter({ lokasi: this.value }, true)">
+      <option value="">Semua Lokasi (${allLocsOpt.length})</option>
+      ${allLocsOpt.map(l => `<option value="${esc(l.key)}" ${f.lokasi === l.key ? 'selected' : ''}>${esc(l.label)} (${l.count})</option>`).join('')}
+    </select>`;
+
+  const dashAdvOperatorHtml = `
+    <label class="dash-field-lbl" for="dash-f-operator">Operator (per Baris)</label>
+    <select id="dash-f-operator" class="field-input" onchange="dashUpdateFilter({ operator: this.value }, true)">
+      <option value="">Semua Operator (${allOpsOpt.length})</option>
+      ${allOpsOpt.map(op => `<option value="${esc(op)}" ${f.operator.toLowerCase() === op.toLowerCase() ? 'selected' : ''}>${esc(op)}</option>`).join('')}
+    </select>`;
+
+  const dashAdvCondHtml = `
+    <label class="dash-field-lbl" for="dash-f-cond">Kondisi Baris</label>
+    <select id="dash-f-cond" class="field-input" onchange="dashUpdateFilter({ rowCondition: this.value }, true)">
+      <option value="">Semua Kondisi Baris</option>
+      <option value="selisih" ${f.rowCondition === 'selisih' ? 'selected' : ''}>Hanya Baris Berselisih</option>
+      <option value="tagged" ${f.rowCondition === 'tagged' ? 'selected' : ''}>Memiliki No Tag STO</option>
+      <option value="rakAdded" ${f.rowCondition === 'rakAdded' ? 'selected' : ''}>Temuan Lokasi Baru</option>
+      <option value="newItem" ${f.rowCondition === 'newItem' ? 'selected' : ''}>Item Baru (Luar Master)</option>
+      <option value="moved" ${f.rowCondition === 'moved' ? 'selected' : ''}>Pindah Lokasi</option>
+      <option value="zeroFisik" ${f.rowCondition === 'zeroFisik' ? 'selected' : ''}>Qty Fisik = 0</option>
+      <option value="zeroSistem" ${f.rowCondition === 'zeroSistem' ? 'selected' : ''}>Qty Sistem = 0</option>
+      <option value="aged180" ${f.rowCondition === 'aged180' ? 'selected' : ''}>Stok Lama (≥180 hari)</option>
+      <option value="unverifiedRecount" ${f.rowCondition === 'unverifiedRecount' ? 'selected' : ''}>Wajib Ulang Belum Verifikasi</option>
+    </select>`;
+
+  const dashAdvSec3Html = `
+    <div class="sto-rpt-tabs" role="tablist" aria-label="Status per baris STO">
+      <button type="button" role="tab" aria-selected="${f.rowTab === 'all'}" class="sto-rpt-tab ${f.rowTab === 'all' ? 'active' : ''}" data-val="all" onclick="dashHandleClick(this,'rowTab')">Semua Baris (${tabCounts.all})</button>
+      <button type="button" role="tab" aria-selected="${f.rowTab === 'diff'}" class="sto-rpt-tab ${f.rowTab === 'diff' ? 'active' : ''}" data-val="diff" onclick="dashHandleClick(this,'rowTab')">Selisih (${tabCounts.diff})</button>
+      <button type="button" role="tab" aria-selected="${f.rowTab === 'recount'}" class="sto-rpt-tab ${f.rowTab === 'recount' ? 'active' : ''}" data-val="recount" onclick="dashHandleClick(this,'rowTab')">Perlu Ulang (${tabCounts.recount})</button>
+      <button type="button" role="tab" aria-selected="${f.rowTab === 'match'}" class="sto-rpt-tab ${f.rowTab === 'match' ? 'active' : ''}" data-val="match" onclick="dashHandleClick(this,'rowTab')">Sesuai (${tabCounts.match})</button>
+      <button type="button" role="tab" aria-selected="${f.rowTab === 'pending'}" class="sto-rpt-tab ${f.rowTab === 'pending' ? 'active' : ''}" data-val="pending" onclick="dashHandleClick(this,'rowTab')">Belum (${tabCounts.pending})</button>
     </div>
+    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+      <div class="sto-rpt-tabs" role="tablist" aria-label="Mode tampilan dashboard">
+        <button type="button" role="tab" aria-selected="${_dash.viewMode === 'rows'}" class="sto-rpt-tab ${_dash.viewMode === 'rows' ? 'active' : ''}" data-val="rows" onclick="dashHandleClick(this,'viewMode')">Tampilan Per Baris</button>
+        <button type="button" role="tab" aria-selected="${_dash.viewMode === 'items'}" class="sto-rpt-tab ${_dash.viewMode === 'items' ? 'active' : ''}" data-val="items" onclick="dashHandleClick(this,'viewMode')">Rekap Per Item</button>
+      </div>
+      ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" onclick="dashResetFilters()">Reset Semua Filter</button>` : ''}
+    </div>`;
 
+  const dashResultsHtml = `
     ${activeChips.length ? `
       <div class="sto-rpt-active-bar">
         <span>Filter aktif: ${activeChips.join(' · ')} (${filtered.length} baris ditemukan)</span>
@@ -12659,15 +12682,69 @@ function renderDashboard() {
       </div>
     </div>`;
 
-  if (preserveSearch) {
-    const newInput = (activeSearchId && document.getElementById(activeSearchId)) || root.querySelector('[data-dash-search="1"]');
-    if (newInput) {
-      newInput.focus({ preventScroll: true });
-      if (selStart !== null && typeof newInput.setSelectionRange === 'function') {
-        try { newInput.setSelectionRange(selStart, selEnd ?? selStart); } catch (e) {}
-      }
-    }
+  const zTop = root.querySelector('[data-dash-zone="top"]');
+  const zMob = root.querySelector('[data-dash-zone="mob-actions"]');
+  const zAdv = document.getElementById('dash-filter-advanced');
+  const zSec1 = root.querySelector('[data-dash-zone="adv-sec1"]');
+  const zItem = root.querySelector('[data-dash-zone="adv-item"]');
+  const zLok = root.querySelector('[data-dash-zone="adv-lokasi"]');
+  const zOp = root.querySelector('[data-dash-zone="adv-operator"]');
+  const zCond = root.querySelector('[data-dash-zone="adv-cond"]');
+  const zSec3 = root.querySelector('[data-dash-zone="adv-sec3"]');
+  const zRes = root.querySelector('[data-dash-zone="results"]');
+  const mobInp = document.getElementById('dash-f-search-mob');
+  const deskInp = document.getElementById('dash-f-search');
+
+  if (zTop && zMob && zAdv && zSec1 && zItem && zLok && zOp && zCond && zSec3 && zRes && mobInp && deskInp) {
+    if (!zTop.contains(document.activeElement)) zTop.innerHTML = dashTopHtml;
+    zMob.innerHTML = dashMobActionsHtml;
+    zAdv.classList.toggle('is-open', !!_dash.mobileFilterOpen);
+    if (!zSec1.contains(document.activeElement)) zSec1.innerHTML = dashAdvSec1Html;
+    if (!zItem.contains(document.activeElement)) zItem.innerHTML = dashAdvItemHtml;
+    if (!zLok.contains(document.activeElement)) zLok.innerHTML = dashAdvLokasiHtml;
+    if (!zOp.contains(document.activeElement)) zOp.innerHTML = dashAdvOperatorHtml;
+    if (!zCond.contains(document.activeElement)) zCond.innerHTML = dashAdvCondHtml;
+    zSec3.innerHTML = dashAdvSec3Html;
+    if (document.activeElement !== mobInp && mobInp.value !== (f.query || '')) mobInp.value = f.query || '';
+    if (document.activeElement !== deskInp && deskInp.value !== (f.query || '')) deskInp.value = f.query || '';
+    zRes.innerHTML = dashResultsHtml;
+    return;
   }
+
+  root.innerHTML = `
+    <div data-dash-zone="top">${dashTopHtml}</div>
+
+    <div class="dash-filter-card">
+      <div class="dash-mobile-bar">
+        <div class="dash-search-wrap">
+          <input type="text" id="dash-f-search-mob" class="field-input" aria-label="Cari No Tag STO, kode, nama, atau batch" placeholder="Cari No Tag STO, kode, batch..." value="${esc(f.query)}"
+            autocomplete="off" autocorrect="off" spellcheck="false" data-dash-search="1" oninput="dashOnSearchInput(this.value)">
+        </div>
+        <span data-dash-zone="mob-actions" style="display:contents">${dashMobActionsHtml}</span>
+      </div>
+      <div id="dash-filter-advanced" class="dash-filter-advanced ${_dash.mobileFilterOpen ? 'is-open' : ''}">
+        <div class="dash-filter-section" data-dash-zone="adv-sec1">${dashAdvSec1Html}</div>
+
+        <div class="dash-filter-section">
+          <div class="dash-filter-lbl"><span>2. Filter per Item &amp; 3. Filter per Baris</span></div>
+          <div class="dash-filter-grid">
+            <div data-dash-zone="adv-item">${dashAdvItemHtml}</div>
+            <div class="dash-mobile-search-desktop-only">
+              <label class="dash-field-lbl" for="dash-f-search">Cari No Tag / Item / Batch</label>
+              <input type="text" id="dash-f-search" class="field-input" placeholder="Cari No Tag STO, kode, nama, batch..." value="${esc(f.query)}"
+                autocomplete="off" autocorrect="off" spellcheck="false" data-dash-search="1" oninput="dashOnSearchInput(this.value)">
+            </div>
+            <div data-dash-zone="adv-lokasi">${dashAdvLokasiHtml}</div>
+            <div data-dash-zone="adv-operator">${dashAdvOperatorHtml}</div>
+            <div data-dash-zone="adv-cond">${dashAdvCondHtml}</div>
+          </div>
+        </div>
+
+        <div class="dash-filter-section" style="display:flex;flex-wrap:wrap;gap:10px;align-items:center;justify-content:space-between" data-dash-zone="adv-sec3">${dashAdvSec3Html}</div>
+      </div>
+    </div>
+
+    <div data-dash-zone="results">${dashResultsHtml}</div>`;
 }
 
 async function dashExportExcel() {
