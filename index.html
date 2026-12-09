@@ -125,6 +125,11 @@ button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,[t
 @keyframes valPop{0%{transform:scale(1)}40%{transform:scale(1.1)}100%{transform:scale(1)}}
 @keyframes cardFlash{0%{box-shadow:0 0 0 0 rgba(4,120,87,.36)}55%{box-shadow:0 0 0 4px rgba(4,120,87,.16)}100%{box-shadow:var(--sh)}}
 @keyframes barSweep{0%{transform:translateX(-100%)}100%{transform:translateX(220%)}}
+@keyframes barGrowIn{0%{transform:scaleX(0);opacity:.65}100%{transform:scaleX(1);opacity:1}}
+@keyframes progDonePulse{0%{box-shadow:0 0 0 0 rgba(4,120,87,.42)}60%{box-shadow:0 0 0 6px rgba(4,120,87,.12)}100%{box-shadow:0 0 0 0 rgba(4,120,87,0)}}
+@keyframes ringReveal{0%{opacity:0;transform:scale(.82)}65%{opacity:1;transform:scale(1.04)}100%{opacity:1;transform:scale(1)}}
+@keyframes ringSpinIn{0%{transform:rotate(-132deg);opacity:.72}100%{transform:rotate(-90deg);opacity:1}}
+@keyframes ringAuraOk{0%,100%{filter:drop-shadow(0 0 4px rgba(134,239,172,.35))}50%{filter:drop-shadow(0 0 8px rgba(134,239,172,.68))}}
 @keyframes skelShimmer{0%{background-position:100% 0}100%{background-position:-100% 0}}
 
 /* ===== OFFLINE BANNER ===== */
@@ -325,23 +330,27 @@ body.dark .home-wh-sub{color:var(--tx2)}
 .home-hero-ring{
   position:relative;width:60px;height:60px;flex-shrink:0;
   display:flex;align-items:center;justify-content:center;
-  transition:opacity .2s ease,transform .2s var(--ease-out)
+  transition:opacity .32s var(--ease-out),transform .38s var(--ease-spring),width .28s var(--ease-out)
 }
-.home-hero-ring.is-hidden{opacity:0;transform:scale(.88);pointer-events:none;width:0;overflow:hidden;margin:0}
-.home-hero-ring svg{width:60px;height:60px;transform:rotate(-90deg)}
-.home-hero-ring-bg{fill:none;stroke:rgba(255,255,255,.18);stroke-width:5}
+.home-hero-ring:not(.is-hidden){animation:ringReveal .52s var(--ease-spring) both}
+.home-hero-ring.is-hidden{opacity:0;transform:scale(.84);pointer-events:none;width:0;overflow:hidden;margin:0}
+.home-hero-ring svg{width:60px;height:60px;transform:rotate(-90deg);transition:transform .55s var(--ease-out)}
+.home-hero-ring.is-revealing svg{animation:ringSpinIn .75s var(--ease-out) both}
+.home-hero-ring-bg{fill:none;stroke:rgba(255,255,255,.18);stroke-width:5;transition:stroke .25s ease}
 body.dark .home-hero-ring-bg{stroke:rgba(255,255,255,.12)}
 .home-hero-ring-fg{
   fill:none;stroke:#FFFFFF;stroke-width:5;stroke-linecap:round;
-  transition:stroke-dashoffset .55s var(--ease-out),stroke .25s ease
+  transition:stroke-dashoffset .85s var(--ease-out),stroke .38s ease,filter .38s ease
 }
-.home-hero-ring-fg.ok{stroke:#86EFAC}
-.home-hero-ring-fg.warn{stroke:#FDE68A}
-.home-hero-ring-fg.bad{stroke:#FCA5A5}
+.home-hero-ring-fg.ok{stroke:#86EFAC;animation:ringAuraOk 3.2s ease-in-out infinite}
+.home-hero-ring-fg.warn{stroke:#FDE68A;filter:drop-shadow(0 0 5px rgba(253,230,138,.36))}
+.home-hero-ring-fg.bad{stroke:#FCA5A5;filter:drop-shadow(0 0 5px rgba(252,165,165,.4))}
 .home-hero-ring-val{
   position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;
-  font-size:12.5px;font-weight:800;line-height:1.05;color:#FFFFFF;font-variant-numeric:tabular-nums
+  font-size:12.5px;font-weight:800;line-height:1.05;color:#FFFFFF;font-variant-numeric:tabular-nums;
+  transition:transform .28s var(--ease-spring),opacity .25s ease
 }
+.home-hero-ring-val.is-popped{animation:valPop .34s var(--ease-spring)}
 .home-hero-ring-val small{font-size:9px;font-weight:700;opacity:.82;letter-spacing:.03em;text-transform:uppercase;margin-top:1px}
 .home-wh-foot{
   display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;
@@ -389,13 +398,19 @@ body.dark .home-wh-foot strong{color:var(--tx)}
   border:1px solid var(--divider);overflow:hidden;margin:10px 0 8px
 }
 .home-live-fill{
-  position:relative;overflow:hidden;
-  height:100%;background:var(--blue);border-radius:999px;transition:width .35s var(--ease-out)
+  position:relative;overflow:hidden;transform-origin:left center;
+  height:100%;background:var(--blue);border-radius:999px;
+  transition:width .55s var(--ease-out),background-color .35s ease;
+  animation:barGrowIn .58s var(--ease-out) both
 }
-.home-live-fill::after{
+.home-live-fill:not(.done)::after{
   content:'';position:absolute;inset:0;width:45%;
   background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);
   animation:barSweep 2s ease-in-out infinite
+}
+.home-live-fill.done{
+  background:var(--green);
+  animation:barGrowIn .58s var(--ease-out) both,progDonePulse .95s var(--ease-out) .2s
 }
 .home-live-foot{
   display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;
@@ -819,15 +834,16 @@ body.dark .smp-step.cur{color:#061220}
 .smp-stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .smp-stat{
   background:var(--surface2);border-radius:var(--r-md);padding:10px 8px;border:1px solid var(--divider);
-  text-align:center
+  text-align:center;transition:background-color .3s ease,border-color .3s ease,transform .22s var(--ease-out)
 }
 .smp-stat-ic{
   width:28px;height:28px;border-radius:var(--r-xs);background:var(--blue-lt);color:var(--blue);
-  display:flex;align-items:center;justify-content:center;margin:0 auto 5px
+  display:flex;align-items:center;justify-content:center;margin:0 auto 5px;
+  transition:background-color .3s ease,color .3s ease
 }
 .smp-stat-label{font-size:11.5px;color:var(--tx3);margin-bottom:2px;font-weight:700}
-.smp-stat-value{font-size:20px;font-weight:800;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.02em;display:inline-block}
-.smp-stat-value.is-popped{animation:valPop .26s var(--ease-spring)}
+.smp-stat-value{font-size:20px;font-weight:800;color:var(--tx);font-variant-numeric:tabular-nums;letter-spacing:-.02em;display:inline-block;transition:color .28s ease}
+.smp-stat-value.is-popped{animation:valPop .28s var(--ease-spring)}
 .smp-stat.ira-good .smp-stat-value{color:var(--green)}
 .smp-stat.ira-warn .smp-stat-value{color:var(--warn)}
 .smp-stat.ira-bad .smp-stat-value{color:var(--err)}
@@ -836,21 +852,27 @@ body.dark .smp-step.cur{color:#061220}
   display:flex;align-items:center;justify-content:space-between;gap:8px;
   font-size:12px;font-weight:700;color:var(--tx2);margin-bottom:6px;font-variant-numeric:tabular-nums
 }
+#smp-prog-label{display:inline-block;transition:color .28s ease}
+#smp-prog-label.is-done{color:var(--green)}
+#smp-prog-label.is-popped{animation:valPop .28s var(--ease-spring)}
 .smp-prog-track{
   height:7px;width:100%;border-radius:999px;background:var(--surface2);
   border:1px solid var(--divider);overflow:hidden
 }
 .smp-prog-fill{
-  position:relative;overflow:hidden;
+  position:relative;overflow:hidden;transform-origin:left center;
   height:100%;width:0%;border-radius:999px;background:var(--blue);
-  transition:width .32s var(--ease-out),background .25s ease
+  transition:width .55s var(--ease-out),background-color .35s ease,box-shadow .35s ease
 }
 .smp-prog-fill:not(.done)::after{
   content:'';position:absolute;inset:0;width:45%;
-  background:linear-gradient(90deg,transparent,rgba(255,255,255,.38),transparent);
-  animation:barSweep 2s ease-in-out infinite
+  background:linear-gradient(90deg,transparent,rgba(255,255,255,.42),transparent);
+  animation:barSweep 1.9s ease-in-out infinite
 }
-.smp-prog-fill.done{background:var(--green)}
+.smp-prog-fill.done{
+  background:var(--green);
+  animation:progDonePulse .95s var(--ease-out)
+}
 
 .smp-group-card{
   background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);
@@ -1899,6 +1921,7 @@ body.dark .smp-mb-badge{color:#061220}
 @media (prefers-reduced-motion:reduce){
   *,*::before,*::after{animation-duration:.01ms!important;animation-iteration-count:1!important;transition-duration:.01ms!important}
   .home-live-fill::after,.smp-prog-fill::after{display:none!important}
+  .home-hero-ring-fg.ok{animation:none!important}
 }
 </style>
 </head>
@@ -2214,7 +2237,7 @@ body.dark .smp-mb-badge{color:#061220}
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">4.74</div>
+          <div class="list-row-val" id="about-app-version">4.75</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -2841,7 +2864,7 @@ body.dark .smp-mb-badge{color:#061220}
 <script>
 // ====== APP INFO (satu-satunya tempat ubah nama/versi aplikasi) ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '4.74';
+const APP_VERSION = '4.75';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
 function _loadScriptOnce(src, checkFn) {
@@ -4015,7 +4038,7 @@ function renderHomeLiveList(sessions, opts) {
           <span>${done}/${total} item</span>
         </div>
       </div>
-      <div class="home-live-track" aria-hidden="true"><div class="home-live-fill" style="width:${pct}%"></div></div>
+      <div class="home-live-track" aria-hidden="true"><div class="home-live-fill${pct >= 100 ? ' done' : ''}" style="width:${pct}%"></div></div>
       <div class="home-live-foot">
         <div class="home-live-stat">${isBlindMasked ? 'Blind Count aktif — angka sistem &amp; akurasi tertutup hingga selesai' : `<b>${st.match || 0}</b> sesuai · <b>${diff}</b> selisih · Akurasi ${iraLabel(st.ira, done)}`}</div>
         <div class="home-live-acts">
@@ -4153,22 +4176,44 @@ function renderHomeRecentList(sessions, opts) {
   box.innerHTML = `<div class="list-card">${rowsHtml}</div>`;
 }
 
+let _heroRingAnimSeq = 0;
 function updateHomeHeroRing(pct, tone, label) {
   const ringEl = document.getElementById('home-hero-ring');
   const fgEl = document.getElementById('home-hero-ring-fg');
   const valEl = document.getElementById('home-hero-ring-val');
   if (!ringEl || !fgEl || !valEl) return;
+  const seq = ++_heroRingAnimSeq;
   if (pct === null || pct === undefined || isNaN(Number(pct))) {
     ringEl.classList.add('is-hidden');
+    ringEl.classList.remove('is-revealing');
     return;
   }
   const p = Math.max(0, Math.min(100, Number(pct)));
   const circ = 150.8;
+  const targetOffset = (circ * (1 - p / 100)).toFixed(1);
+  const wasHidden = ringEl.classList.contains('is-hidden');
+  const rounded = Math.round(p * 10) / 10;
+  const nextValHtml = `<span>${rounded}%</span><small>${escapeHtml(label || 'IRA')}</small>`;
+  const valChanged = valEl.innerHTML !== nextValHtml;
   ringEl.classList.remove('is-hidden');
   fgEl.setAttribute('class', 'home-hero-ring-fg' + (tone ? ' ' + tone : ''));
-  fgEl.style.strokeDashoffset = (circ * (1 - p / 100)).toFixed(1);
-  const rounded = Math.round(p * 10) / 10;
-  valEl.innerHTML = `<span>${rounded}%</span><small>${escapeHtml(label || 'IRA')}</small>`;
+  valEl.innerHTML = nextValHtml;
+  if (wasHidden && !prefersReducedMotion()) {
+    ringEl.classList.remove('is-revealing');
+    void ringEl.offsetWidth;
+    ringEl.classList.add('is-revealing');
+    fgEl.style.strokeDashoffset = String(circ);
+    requestAnimationFrame(() => {
+      if (seq !== _heroRingAnimSeq) return;
+      requestAnimationFrame(() => {
+        if (seq !== _heroRingAnimSeq || ringEl.classList.contains('is-hidden')) return;
+        fgEl.style.strokeDashoffset = targetOffset;
+      });
+    });
+  } else {
+    fgEl.style.strokeDashoffset = targetOffset;
+  }
+  if (valChanged) triggerPop(valEl);
 }
 
 function updateHomeHeroMetricFromSessions(sessions) {
@@ -6352,13 +6397,20 @@ function updateSamplingStatsUi(rows) {
     else iraCard.classList.add(needRecount > 0 ? 'ira-warn' : 'ira-good');
   }
   const pct = total > 0 ? Math.min(100, Math.round((counted / total) * 100)) : 0;
+  const isDone = total > 0 && counted >= total;
   const fillEl = document.getElementById('smp-prog-fill');
   const lblEl = document.getElementById('smp-prog-label');
   if (fillEl) {
     fillEl.style.width = `${pct}%`;
-    fillEl.classList.toggle('done', total > 0 && counted >= total);
+    fillEl.classList.toggle('done', isDone);
   }
-  if (lblEl) lblEl.textContent = total > 0 ? `${pct}% selesai (${counted}/${total})` : '0% selesai';
+  if (lblEl) {
+    const nextLbl = total > 0 ? `${pct}% selesai (${counted}/${total})` : '0% selesai';
+    const prevLbl = lblEl.textContent;
+    lblEl.textContent = nextLbl;
+    lblEl.classList.toggle('is-done', isDone);
+    if (prevLbl && prevLbl !== nextLbl) triggerPop(lblEl);
+  }
 }
 
 function renderSamplingList() {
