@@ -1,4 +1,4 @@
-const CACHE_NAME = 'rdi-sto-v4.65';
+const CACHE_NAME = 'rdi-sto-v4.70';
 const APP_SHELL = [
   './',
   './index.html',
@@ -42,6 +42,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
+  if (url.pathname === '/app-config.json') return;
 
   // Navigation requests (HTML shell): Network-First with cache fallback for offline support
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {

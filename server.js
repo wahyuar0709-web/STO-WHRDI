@@ -38,6 +38,11 @@ for (const [routePath, meta] of PUBLIC_FILES.entries()) {
   });
 }
 
+app.get('/app-config.json', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ cloudSyncUrl: String(process.env.STO_CLOUD_URL || '').trim() });
+});
+
 app.get(['/', '/index.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');
   res.sendFile(path.join(__dirname, 'index.html'));

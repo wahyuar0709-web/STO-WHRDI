@@ -229,16 +229,16 @@ function doPost(e) {
         break;
       case 'load':
       case 'loadSession':
-        result = handleLoadSession(body);
+        result = handleLoadSession(body, auth);
         break;
       case 'listGroupSessions':
-        result = handleListGroupSessions(body);
+        result = handleListGroupSessions(body, auth);
         break;
       case 'listActiveSessions':
         result = handleListActiveSessions(body, auth);
         break;
       case 'getTrend':
-        result = handleGetTrend(body);
+        result = handleGetTrend(body, auth);
         break;
       case 'getTemplate':
         result = handleGetTemplate(body);
@@ -797,7 +797,7 @@ function sheetToObjects(sh) {
 }
 
 // ---- VERSION ----
-const BACKEND_VERSION = '4.2';
+const BACKEND_VERSION = '4.3';
 
 // ---- TEMPLATE & VALIDATION ----
 function handleGetTemplate(body) {
@@ -1584,7 +1584,34 @@ function extractSessionParticipants(rows, fallbackOp) {
   return { participants: names, lastCountAt: maxRowTs, firstCountAt: minRowTs };
 }
 
-function handleLoadSession(body) {
+function isSessionBlindBackend(docCfg, serverConfig) {
+  const dc = (docCfg && typeof docCfg === 'object') ? docCfg : null;
+  if (dc && dc.blindCount !== undefined && dc.blindCount !== null) return !!dc.blindCount;
+  const cfg = serverConfig || getServerConfig();
+  return !!(cfg && cfg.blindCount);
+}
+
+function maskBlindStats(stats) {
+  const s = stats || {};
+  const total = Number(s.total) || 0;
+  const counted = s.counted !== undefined ? (Number(s.counted) || 0) : ((Number(s.match) || 0) + (Number(s.over) || 0) + (Number(s.short) || 0));
+  const pending = s.pending !== undefined ? (Number(s.pending) || 0) : Math.max(0, total - counted);
+  return {
+    total: total,
+    counted: counted,
+    pending: pending,
+    match: 0,
+    over: 0,
+    short: 0,
+    minor: 0,
+    major: 0,
+    needRecount: 0,
+    ira: null,
+    blindMasked: true
+  };
+}
+
+function handleLoadSession(body, auth) {
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh) return { ok: false, error: 'Belum ada sesi tersimpan' };
 
@@ -1599,13 +1626,19 @@ function handleLoadSession(body) {
   const idxOperator = findHeaderCol(headers, 'operator', 5);
   const idxUpdatedAt = findHeaderCol(headers, 'updatedAt', 10);
   const idxCloudSynced = findHeaderCol(headers, 'cloudSynced', 9);
-  const serverTol = getServerConfig().tolerancePercent;
+  const serverCfg = getServerConfig();
+  const serverTol = serverCfg.tolerancePercent;
+  const isAdmin = !!(auth && auth.role === 'admin');
+  const myLow = String((auth && auth.username) || '').toLowerCase();
 
   for (let i = 1; i < data.length; i++) {
     if (data[i][idxSessionId] === sessionId) {
       const sheetName = String(data[i][idxSheetName] || '');
       const st = String(data[i][idxStatus] || 'final');
       const op = String(data[i][idxOperator] || '');
+      if (st === 'draft' && !isAdmin && myLow && op && op.toLowerCase() !== myLow) {
+        return { ok: false, code: 'FORBIDDEN', error: 'Draft milik operator lain hanya dapat dibuka oleh admin.' };
+      }
       let docConfig = {};
       let rows = [];
       try { docConfig = JSON.parse(data[i][idxDocConfig] || '{}'); } catch (e) {}
@@ -1633,6 +1666,8 @@ function handleLoadSession(body) {
         if (!partLow[String(n).toLowerCase()]) { partLow[String(n).toLowerCase()] = true; mergedParticipants.push(n); }
       });
       const resolvedUpdatedAt = partInfo.lastCountAt || toIsoSafe(data[i][idxUpdatedAt]) || toIsoSafe(docConfig.finishedAt) || toIsoSafe(docConfig.cutOffAt) || '';
+      const rawStats = computeSessionStats(rows, sessionTol);
+      const maskBlind = !isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docConfig, serverCfg);
       return {
         ok: true,
         sessionId: sessionId,
@@ -1642,7 +1677,7 @@ function handleLoadSession(body) {
         participants: mergedParticipants,
         docConfig: docConfig,
         rows: rows,
-        stats: computeSessionStats(rows, sessionTol),
+        stats: maskBlind ? maskBlindStats(rawStats) : rawStats,
         cloudSynced: data[i][idxCloudSynced] === 'yes',
         updatedAt: resolvedUpdatedAt
       };
@@ -1737,7 +1772,7 @@ function computeSessionStats(rows, tolerancePercent) {
   });
 
   const stats = {
-    total: units.length, pending: 0, match: 0, over: 0, short: 0,
+    total: units.length, counted: 0, pending: 0, match: 0, over: 0, short: 0,
     minor: 0, major: 0, needRecount: 0,
     // IRA = Inventory Record Accuracy. IRA% = (item sesuai + item dalam toleransi) / item dihitung x 100
     ira: 100
@@ -1760,6 +1795,7 @@ function computeSessionStats(rows, tolerancePercent) {
     if (c.status === 'major' || c.status === 'criticalShort' || c.status === 'unrecorded') stats.major++;
     if (c.needRecount) stats.needRecount++;
   });
+  stats.counted = counted;
   stats.ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
   return stats;
 }
@@ -1828,7 +1864,7 @@ function toIsoSafe(v) {
     return isNaN(d.getTime()) ? '' : d.toISOString();
   } catch (e) { return ''; }
 }
-function handleListGroupSessions(body) {
+function handleListGroupSessions(body, auth) {
   const groupId = body.groupId;
   if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
 
@@ -1848,15 +1884,20 @@ function handleListGroupSessions(body) {
   const csCol = findHeaderCol(headers, 'cloudSynced', 9);
   const uCol = findHeaderCol(headers, 'updatedAt', SESSION_HEADERS.indexOf('updatedAt'));
 
-  const serverTol = getServerConfig().tolerancePercent;
+  const serverCfg = getServerConfig();
+  const serverTol = serverCfg.tolerancePercent;
   const activeOnly = !!body.activeOnly;
+  const isAdmin = !!(auth && auth.role === 'admin');
+  const myLow = String((auth && auth.username) || '').toLowerCase();
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     if (row[gCol] !== groupId) continue;
-    const st = row[stCol];
+    const st = String(row[stCol] || '');
     if (activeOnly && st !== 'draft' && st !== 'shared') continue;
     if (st === 'aborted') continue;
+    const op = String(row[opCol] || '');
+    if (!isAdmin && st === 'draft' && myLow && op && op.toLowerCase() !== myLow) continue;
     let docCfg = {};
     try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
@@ -1873,19 +1914,21 @@ function handleListGroupSessions(body) {
     } else {
       rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
     }
-    const partInfo = extractSessionParticipants(rows, row[opCol]);
+    const partInfo = extractSessionParticipants(rows, op);
     const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
+    const rawStats = computeSessionStats(rows, sessionTol);
+    const maskBlind = !isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docCfg, serverCfg);
     sessions.push({
       sessionId: row[sidCol],
       sheetName: row[shCol],
       status: st,
-      operator: row[opCol],
+      operator: op,
       participants: partInfo.participants,
       area: row[arCol],
       updatedAt: resolvedUpdatedAt,
       cloudSynced: row[csCol] === 'yes',
       docConfig: docCfg,
-      stats: computeSessionStats(rows, sessionTol)
+      stats: maskBlind ? maskBlindStats(rawStats) : rawStats
     });
   }
 
@@ -1912,7 +1955,8 @@ function handleListActiveSessions(body, auth) {
   const filterSheet = body.sheetName ? String(body.sheetName) : '';
   const isAdmin = !!(auth && auth.role === 'admin');
   const myLow = String((auth && auth.username) || '').toLowerCase();
-  const serverTol = getServerConfig().tolerancePercent;
+  const serverCfg = getServerConfig();
+  const serverTol = serverCfg.tolerancePercent;
   const sessions = [];
 
   for (let i = 1; i < data.length; i++) {
@@ -1954,6 +1998,8 @@ function handleListActiveSessions(body, auth) {
       }
     });
     const resolvedUpdatedAt = partInfo.lastCountAt || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.cutOffAt) || '';
+    const rawStats = computeSessionStats(rows, sessionTol);
+    const maskBlind = !isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docCfg, serverCfg);
 
     sessions.push({
       sessionId: row[sidCol],
@@ -1966,7 +2012,7 @@ function handleListActiveSessions(body, auth) {
       updatedAt: resolvedUpdatedAt,
       cloudSynced: row[csCol] === 'yes',
       docConfig: docCfg,
-      stats: computeSessionStats(rows, sessionTol)
+      stats: maskBlind ? maskBlindStats(rawStats) : rawStats
     });
   }
 
@@ -1974,7 +2020,7 @@ function handleListActiveSessions(body, auth) {
   return { ok: true, sessions: sessions };
 }
 
-function handleGetTrend(body) {
+function handleGetTrend(body, auth) {
   const groupId = body.groupId;
   if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
 
@@ -1983,22 +2029,44 @@ function handleGetTrend(body) {
 
   const data = sh.getDataRange().getValues();
   const headers = data[0] || SESSION_HEADERS;
+  const sidCol = findHeaderCol(headers, 'sessionId', 0);
+  const shCol = findHeaderCol(headers, 'sheetName', 1);
   const gCol = findHeaderCol(headers, 'groupId', 6);
   const stCol = findHeaderCol(headers, 'status', 2);
   const dcCol = findHeaderCol(headers, 'docConfig', 3);
   const djCol = findHeaderCol(headers, 'dataJson', 4);
+  const opCol = findHeaderCol(headers, 'operator', 5);
   const uCol = findHeaderCol(headers, 'updatedAt', SESSION_HEADERS.indexOf('updatedAt'));
-  const serverTol = getServerConfig().tolerancePercent;
+  const serverCfg = getServerConfig();
+  const serverTol = serverCfg.tolerancePercent;
+  const isAdmin = !!(auth && auth.role === 'admin');
+  const myLow = String((auth && auth.username) || '').toLowerCase();
 
   const byDate = {};
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
     if (row[gCol] !== groupId) continue;
-    if (row[stCol] === 'aborted') continue;
+    const st = String(row[stCol] || '');
+    if (st === 'aborted') continue;
+    const op = String(row[opCol] || '');
+    if (!isAdmin && st === 'draft' && myLow && op && op.toLowerCase() !== myLow) continue;
     let docCfg = {};
     try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
+    if (!isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docCfg, serverCfg)) continue;
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
-    const rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+    let rows = [];
+    if (st === 'shared') {
+      try {
+        let baseRows = null;
+        if (docCfg && docCfg.hasBaseline) {
+          const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+          if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
+        }
+        rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
+      } catch (e) { rows = []; }
+    } else {
+      rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+    }
     const stats = computeSessionStats(rows, sessionTol);
     const resolvedIso = toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt);
     const date = resolvedIso ? resolvedIso.slice(0, 10) : 'tanpa-tanggal';
