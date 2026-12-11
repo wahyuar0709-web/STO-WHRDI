@@ -2584,6 +2584,153 @@ async function main() {
     assert.ok(capturedScOpts && capturedScOpts.blind === true);
   });
 
+  await test('Reg-13 (Dashboard Refinement): Same-location partial multi-batch, covTab exports, Blind PDF column omission, single-session fetch isolation, & Cycle Count Blind fallback', async () => {
+    // 1. Same-location partial multi-batch must classify Level 1 & Level 2 as PARTIALLY_COUNTED, and uncounted totalFisik must be null
+    const { ctx, ensureEl } = createAppSandbox();
+    const res1 = vm.runInContext(`
+      (() => {
+        const model = dashBuildOperationalModel([
+          {
+            kode: 'PART-1', nama: 'Seal Kit', unit: 'Pcs', batch: 'LOT-A', lokasi: 'R1', lokasiKey: 'r1',
+            hasValue: true, fisik: 6, sistem: 10, _rawRow: { 'Material Code': 'PART-1', 'Material Name': 'Seal Kit', Batch: 'LOT-A', Lokasi: 'R1', Unit: 'Pcs', stokFisik: 6, countedBy: 'budi' }
+          },
+          {
+            kode: 'PART-1', nama: 'Seal Kit', unit: 'Pcs', batch: 'LOT-B', lokasi: 'R1', lokasiKey: 'r1',
+            hasValue: false, fisik: null, sistem: 5, _rawRow: { 'Material Code': 'PART-1', 'Material Name': 'Seal Kit', Batch: 'LOT-B', Lokasi: 'R1', Unit: 'Pcs', stokFisik: '' }
+          },
+          {
+            kode: 'ZERO-1', nama: 'O-Ring', unit: 'Pcs', batch: '', lokasi: 'R2', lokasiKey: 'r2',
+            hasValue: true, fisik: 0, sistem: 3, _rawRow: { 'Material Code': 'ZERO-1', 'Material Name': 'O-Ring', Lokasi: 'R2', Unit: 'Pcs', stokFisik: 0, countedBy: 'budi' }
+          },
+          {
+            kode: 'UNCOUNT-1', nama: 'Gasket', unit: 'Pcs', batch: '', lokasi: 'R3', lokasiKey: 'r3',
+            hasValue: false, fisik: null, sistem: 8, _rawRow: { 'Material Code': 'UNCOUNT-1', 'Material Name': 'Gasket', Lokasi: 'R3', Unit: 'Pcs', stokFisik: '' }
+          }
+        ], { blindContext: false });
+        const partItem = model.items.find(x => x.kode === 'PART-1');
+        const uncountItem = model.items.find(x => x.kode === 'UNCOUNT-1');
+        return {
+          partItemStatus: partItem.itemStatus,
+          partLocStatus: partItem.locations[0].locStatus,
+          partDisplayQty: partItem.displayQty,
+          uncountTotalFisik: uncountItem.totalFisik,
+          uncountDisplayQty: uncountItem.displayQty
+        };
+      })()
+    `, ctx);
+    assert.strictEqual(res1.partItemStatus, 'PARTIALLY_COUNTED');
+    assert.strictEqual(res1.partLocStatus, 'PARTIALLY_COUNTED');
+    assert.strictEqual(res1.partDisplayQty, 6);
+    assert.strictEqual(res1.uncountTotalFisik, null);
+    assert.strictEqual(res1.uncountDisplayQty, null);
+
+    // 2. Scope fetch isolation in latest mode (loads only authoritative latest session, never historical ones)
+    const fetchedSessionIds = [];
+    const { ctx: fetchCtx, ensureEl: fetchEnsureEl } = createAppSandbox({
+      fetch: async (_u, init) => {
+        const b = JSON.parse(init.body);
+        if (b.action === 'loadSession') {
+          fetchedSessionIds.push(b.sessionId);
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              status: 'final',
+              updatedAt: '2026-12-10T10:00:00Z',
+              docConfig: { blindCount: false },
+              rows: [{ 'Material Code': 'NEW-1', 'Material Name': 'Item Terbaru', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 5, stokFisik: 5 }]
+            })
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+    });
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'admin', role: 'admin' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
+      appState.accounts = [{ id: 'w1', name: 'Gudang Iso', sheetName: 'Gudang_Iso' }];
+      _dash.warehouseKey = 'Gudang_Iso';
+      _dash.opTab = 'actual';
+      _dash.f.scopeMode = 'latest';
+      _dash.sessions = [
+        { sessionId: 'S-NEW', sheetName: 'Gudang_Iso', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z' },
+        { sessionId: 'S-OLD-1', sheetName: 'Gudang_Iso', status: 'final', dateKey: '2026-12-01', updatedAt: '2026-12-01T10:00:00Z' },
+        { sessionId: 'S-OLD-2', sheetName: 'Gudang_Iso', status: 'final', dateKey: '2026-11-20', updatedAt: '2026-11-20T10:00:00Z' }
+      ];
+    `, fetchCtx);
+    await fetchCtx.dashEnsureMatchingSessionsLoaded(12);
+    assert.deepStrictEqual(fetchedSessionIds, ['S-NEW']);
+
+    // Switching to single scope shows inline #dash-f-session-inline, and dead Per Item toggle is absent in audit tab
+    vm.runInContext(`dashUpdateFilter({ scopeMode: 'single' }, true); _dash.opTab = 'audit'; renderDashboard();`, fetchCtx);
+    const dashDom = fetchEnsureEl('dashboard-root').innerHTML;
+    assert.ok(dashDom.includes('id="dash-f-session-inline"'));
+    assert.ok(!dashDom.includes('data-kind="viewMode"'));
+
+    // 3. Export Excel honors f.covTab ('zero') and Blind PDF omits Sistem/Selisih columns + Cycle Count falls back to lastOpModel
+    const pdfCapturedTexts = [];
+    const xlsxCapturedSheets = [];
+    fetchCtx.jspdf = {
+      jsPDF: function MockPdf() {
+        return {
+          internal: { pageSize: { getWidth: () => 297, getHeight: () => 210 } },
+          setFont() {}, setFontSize() {}, setTextColor() {}, setFillColor() {}, setDrawColor() {},
+          rect() {}, line() {}, getTextWidth: (s) => String(s || '').length * 1.5,
+          text(t) { pdfCapturedTexts.push(String(t)); },
+          addPage() {},
+          save() {}
+        };
+      }
+    };
+    fetchCtx.XLSX = {
+      utils: {
+        book_new: () => ({ SheetNames: [], Sheets: {} }),
+        aoa_to_sheet: (aoa) => ({ aoa }),
+        book_append_sheet: (wb, ws, n) => { wb.SheetNames.push(n); wb.Sheets[n] = ws; }
+      },
+      writeFile: (wb) => xlsxCapturedSheets.push(wb)
+    };
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'budi', role: 'operator' };
+      appState.config.blindCount = true;
+      appState.accounts = [{ id: 'wb', name: 'Gudang Blind 2', sheetName: 'Gudang_B2' }];
+      appState.currentAccount = appState.accounts[0];
+      _dash.warehouseKey = 'Gudang_B2';
+      _dash.mutMasterRows = [];
+      _dash.mutations = [];
+      _dash.mutProjection = null;
+      _dash.opTab = 'actual';
+      _dash.f.scopeMode = 'latest';
+      _dash.f.covTab = 'zero';
+      _dash.sessions = [{ sessionId: 'S-B2', sheetName: 'Gudang_B2', status: 'draft', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z', docConfig: { blindCount: true } }];
+      _dash.cache.set('S-B2', {
+        sessionId: 'S-B2', sheetName: 'Gudang_B2', status: 'draft', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z',
+        docConfig: { blindCount: true },
+        rows: [
+          { 'Material Code': 'POS-1', 'Material Name': 'Item Ada', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 7, countedBy: 'budi' },
+          { 'Material Code': 'ZER-1', 'Material Name': 'Item Nol', Lokasi: 'RAK-Z9', Unit: 'Pcs', stokSistem: 4, stokFisik: 0, countedBy: 'budi' }
+        ]
+      });
+      renderDashboard();
+    `, fetchCtx);
+    await fetchCtx.dashExportExcel();
+    await fetchCtx.dashExportPdf();
+    const expItemsRows = xlsxCapturedSheets[0].Sheets['Item Aktual'].aoa.slice(5);
+    assert.strictEqual(expItemsRows.length, 1);
+    assert.strictEqual(expItemsRows[0][1], 'ZER-1');
+    assert.ok(!pdfCapturedTexts.includes('Sistem'));
+    assert.ok(!pdfCapturedTexts.includes('Selisih'));
+    assert.ok(pdfCapturedTexts.includes('ZER-1'));
+    assert.ok(!pdfCapturedTexts.includes('POS-1'));
+
+    // Cycle Count location fallback from _dash.lastOpModel when _dash.mutMasterRows is empty during Blind Count
+    vm.runInContext(`appState.rows = []; appState.sessionId = null;`, fetchCtx);
+    await fetchCtx.dashStartCycleCountForSku('ZER-1', 'Gudang_B2');
+    assert.strictEqual(fetchEnsureEl('sampling-zone-filter').value, 'RAK-Z9');
+    if (typeof fetchCtx.stopSamplingVisibilityRefresh === 'function') fetchCtx.stopSamplingVisibilityRefresh();
+    if (typeof fetchCtx.stopHomeLivePoll === 'function') fetchCtx.stopHomeLivePoll();
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

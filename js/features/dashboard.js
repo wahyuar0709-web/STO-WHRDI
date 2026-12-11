@@ -9,6 +9,7 @@ const _dash = {
   loadTotal: 0,
   error: '',
   lastFilteredItems: [],
+  lastFilteredOpItems: [],
   lastOpModel: null,
   f: {
     datePreset: 'all',
@@ -611,10 +612,13 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
   const reqId = reqIdOverride !== undefined ? reqIdOverride : _dashReqSeq;
   const matching = _dash.sessions.filter(s => dashSessionMatchesDate(s));
   const scopeMode = (_dash.f && _dash.f.scopeMode) || 'latest';
-  const ordered = (scopeMode === 'multi' || _dash.opTab === 'audit')
+  const loadFullHistory = scopeMode === 'multi' || _dash.opTab === 'audit';
+  const ordered = loadFullHistory
     ? matching
     : dashSelectAuthoritativeSessions(matching, { scopeMode, sessionId: _dash.f.sessionId });
-  const prioritized = ordered.concat(matching.filter(m => !ordered.includes(m)));
+  const prioritized = loadFullHistory
+    ? ordered.concat(matching.filter(m => !ordered.includes(m)))
+    : ordered;
 
   const toLoad = prioritized.filter(s => {
     const cached = _dash.cache.get(s.sessionId);
@@ -745,8 +749,8 @@ function dashToggleMobileFilter() {
   renderDashboard();
 }
 
-function dashSetViewMode(mode) {
-  _dash.viewMode = mode === 'items' ? 'items' : 'rows';
+function dashSetViewMode() {
+  _dash.viewMode = 'rows';
   _dash.limit = 100;
   renderDashboard();
 }
@@ -761,14 +765,6 @@ function dashToggleSort(col) {
   renderDashboard();
 }
 
-function dashDrillItem(code) {
-  _dash.opTab = 'audit';
-  _dash.f.itemCode = String(code || '');
-  _dash.viewMode = 'rows';
-  _dash.limit = 100;
-  renderDashboard();
-}
-
 function dashHandleClick(el, kind) {
   if (!el) return;
   if (kind === 'preset') dashUpdateFilter({ datePreset: el.dataset.val || 'all' });
@@ -777,11 +773,6 @@ function dashHandleClick(el, kind) {
     dashUpdateFilter({ dateExact: _dash.f.dateExact === v ? '' : v });
   } else if (kind === 'clearDates') {
     dashUpdateFilter({ dateFrom: '', dateTo: '' });
-  } else if (kind === 'itemToggle') {
-    const v = el.dataset.val || '';
-    dashUpdateFilter({ itemCode: _dash.f.itemCode.toLowerCase() === v.toLowerCase() ? '' : v });
-  } else if (kind === 'itemDrill') {
-    dashDrillItem(el.dataset.val || '');
   } else if (kind === 'rowTab') {
     dashUpdateFilter({ rowTab: el.dataset.val || 'all' }, true);
   } else if (kind === 'covTab') {
@@ -792,6 +783,7 @@ function dashHandleClick(el, kind) {
     _dash.opTab = (nextTab === 'ledger' && blindCtx) ? 'actual' : (nextTab === 'audit' || nextTab === 'ledger' ? nextTab : 'actual');
     _dash.limit = 100;
     renderDashboard();
+    if (_dash.opTab === 'audit') dashEnsureMatchingSessionsLoaded(12);
   } else if (kind === 'scopeMode') {
     const mode = el.dataset.val || 'latest';
     dashUpdateFilter({ scopeMode: mode, sessionId: mode === 'latest' || mode === 'multi' ? '' : _dash.f.sessionId });
@@ -1250,7 +1242,7 @@ function dashBuildOperationalModel(flatRows, opts) {
         spesifikasi,
         kategori,
         unit,
-        totalFisik: 0,
+        totalFisik: null,
         hasCountedBin: false,
         hasPositiveQty: false,
         totalSistem: rowBlind ? null : 0,
@@ -1355,6 +1347,7 @@ function dashBuildOperationalModel(flatRows, opts) {
       locNode.locTotalFisik += Number(cov.qty);
       if (Number(cov.qty) === 0) locNode.locZeroRows++;
       itemNode.hasCountedBin = true;
+      if (itemNode.totalFisik === null) itemNode.totalFisik = 0;
       itemNode.totalFisik += Number(cov.qty);
       if (Number(cov.qty) > 0) itemNode.hasPositiveQty = true;
       const uKey = unit || '-';
@@ -1417,6 +1410,7 @@ function dashBuildOperationalModel(flatRows, opts) {
     it.uncountedBins = 0;
     it.zeroBins = 0;
     it.rakAddedCount = 0;
+    let hasPartialLoc = false;
 
     locs.forEach(l => {
       totalBins++;
@@ -1431,6 +1425,7 @@ function dashBuildOperationalModel(flatRows, opts) {
       } else if (l.locCountedRows < l.locTotalRows) {
         l.locStatus = 'PARTIALLY_COUNTED';
         l.displayQty = l.locTotalFisik;
+        hasPartialLoc = true;
         it.countedBins++;
         countedBins++;
       } else if (l.locTotalFisik === 0) {
@@ -1470,7 +1465,7 @@ function dashBuildOperationalModel(flatRows, opts) {
       it.itemStatus = 'NOT_COUNTED';
       it.displayQty = null;
       notCountedItems++;
-    } else if (it.countedBins < it.totalBins) {
+    } else if (hasPartialLoc || it.countedBins < it.totalBins) {
       it.itemStatus = 'PARTIALLY_COUNTED';
       it.displayQty = it.totalFisik;
       partialItems++;
@@ -1509,7 +1504,9 @@ function dashBuildOperationalModel(flatRows, opts) {
   items.sort((a, b) => {
     const rDiff = (statusRank[a.itemStatus] ?? 9) - (statusRank[b.itemStatus] ?? 9);
     if (rDiff !== 0) return rDiff;
-    if (a.totalFisik !== b.totalFisik) return b.totalFisik - a.totalFisik;
+    const aQty = a.totalFisik === null ? -1 : a.totalFisik;
+    const bQty = b.totalFisik === null ? -1 : b.totalFisik;
+    if (aQty !== bQty) return bQty - aQty;
     return String(a.kode || '').localeCompare(String(b.kode || ''), undefined, { numeric: true, sensitivity: 'base' });
   });
 
@@ -1847,6 +1844,7 @@ function renderDashboard() {
     if (f.covTab === 'recount') return !isBlind && it.needRecountCount > 0;
     return true;
   });
+  _dash.lastFilteredOpItems = opFilteredItems;
 
   const tabCounts = {
     all: baseRowFiltered.length,
@@ -1878,36 +1876,24 @@ function renderDashboard() {
   });
 
   // Aggregate metrics for Audit tab + Trend Chart (always blind-safe)
-  let totalSistem = 0, totalMaster = 0, totalFisik = 0, unmaskedTotalFisik = 0, hasUnmaskedSistem = false;
-  let countedRows = 0, unmaskedCountedRows = 0, accurateRows = 0, accurateVsMasterRows = 0, ledgerRowCount = 0, pendingRows = 0, recountRows = 0, aged180Rows = 0, unverifiedRecountRows = 0;
+  let totalSistem = 0, totalFisik = 0, unmaskedTotalFisik = 0, hasUnmaskedSistem = false;
+  let unmaskedCountedRows = 0, accurateRows = 0, ledgerRowCount = 0;
   const dateAgg = new Map();
-  const itemAgg = new Map();
 
   filtered.forEach(it => {
     const rowBlind = isBlind || !!it.blindMasked;
     if (!rowBlind) {
       hasUnmaskedSistem = true;
       totalSistem += (Number(it.sistem) || 0);
-      totalMaster += (it.stokMaster !== undefined && it.stokMaster !== null ? (Number(it.stokMaster) || 0) : (Number(it.sistem) || 0));
     }
     if (!rowBlind && it.hasLedgerRow) ledgerRowCount++;
-    if (it.isAged180) aged180Rows++;
     if (it.hasValue && it.fisik !== null) {
       totalFisik += it.fisik;
-      if (!rowBlind) unmaskedTotalFisik += it.fisik;
-      countedRows++;
       if (!rowBlind) {
+        unmaskedTotalFisik += it.fisik;
         unmaskedCountedRows++;
         if (it.statusKey === 'match' || it.statusKey === 'minor') accurateRows++;
-        const cm = classifyVariance(it.fisik, (it.stokMaster !== undefined && it.stokMaster !== null ? it.stokMaster : it.sistem), getTol(it.tolerancePercent, appState.config.tolerancePercent));
-        if (cm.status === 'match' || cm.status === 'minor') accurateVsMasterRows++;
-        if (it.needRecount) {
-          recountRows++;
-          if (!it.recounted) unverifiedRecountRows++;
-        }
       }
-    } else {
-      pendingRows++;
     }
 
     const dk = it.sessionDateKey || 'tanpa-tanggal';
@@ -1935,55 +1921,6 @@ function renderDashboard() {
         else da.recount++;
       }
     } else da.pending++;
-
-    const ik = String(it.kode || '-').trim().toLowerCase();
-    let ia = itemAgg.get(ik);
-    if (!ia) {
-      ia = {
-        kode: it.kode || '-',
-        nama: it.nama || '-',
-        spesifikasi: it.spesifikasi || '',
-        unit: it.unit || '',
-        rowCount: 0,
-        countedCount: 0,
-        blindCount: 0,
-        hasUnmasked: false,
-        diffCount: 0,
-        recountCount: 0,
-        totalSistem: 0,
-        totalFisik: 0,
-        unmaskedFisik: 0,
-        locations: new Set(),
-        dates: new Set(),
-        operators: new Set(),
-        lastAt: '',
-        lastDateLabel: ''
-      };
-      itemAgg.set(ik, ia);
-    }
-    ia.rowCount++;
-    if (rowBlind) ia.blindCount++;
-    else {
-      ia.hasUnmasked = true;
-      ia.totalSistem += (Number(it.sistem) || 0);
-    }
-    if (it.hasValue) {
-      ia.countedCount++;
-      ia.totalFisik += (it.fisik || 0);
-      if (!rowBlind) {
-        ia.unmaskedFisik += (it.fisik || 0);
-        if (it.isDiff) ia.diffCount++;
-        if (it.needRecount) ia.recountCount++;
-      }
-    }
-    ia.locations.add(it.lokasi);
-    if (it.sessionDateKey) ia.dates.add(it.sessionDateKey);
-    it.opNames.forEach(n => ia.operators.add(n));
-    const tsRef = it.sessionUpdatedAt || it.sessionDateKey || '';
-    if (tsRef && (!ia.lastAt || String(tsRef) > String(ia.lastAt))) {
-      ia.lastAt = tsRef;
-      ia.lastDateLabel = it.sessionDateLabel || '-';
-    }
   });
 
   const hasRowLevelFilter = !!(f.itemCode || f.kategori || f.lokasi || f.operator || f.rowCondition || f.rowTab !== 'all' || q);
@@ -1991,14 +1928,12 @@ function renderDashboard() {
   const iraVal = isBlind ? null : (useUnitIra
     ? Math.round((unmaskedUnitAccurate / unmaskedUnitCounted) * 1000) / 10
     : (unmaskedCountedRows > 0 ? Math.round((accurateRows / unmaskedCountedRows) * 1000) / 10 : null));
-  const iraMasterVal = (!isBlind && unmaskedCountedRows > 0) ? Math.round((accurateVsMasterRows / unmaskedCountedRows) * 1000) / 10 : null;
   const netSelisih = (!isBlind && hasUnmaskedSistem) ? (unmaskedTotalFisik - totalSistem) : null;
   const netSign = (netSelisih !== null && netSelisih > 0) ? '+' : '';
 
   const dateSummaryList = [...dateAgg.values()].sort((a, b) => String(b.key ?? '').localeCompare(String(a.key ?? '')));
   const trendDates = dateSummaryList.filter(d => d.key && d.key !== 'tanpa-tanggal').slice().sort((a, b) => String(a.key ?? '').localeCompare(String(b.key ?? '')));
   const trendSvgHtml = buildDashTrendSvg(trendDates, _dash.chartMode, f.dateExact, isBlind);
-  const itemSummaryList = [...itemAgg.values()].sort((a, b) => b.diffCount - a.diffCount || b.rowCount - a.rowCount || String(a.kode ?? '').localeCompare(String(b.kode ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
 
   const periodSummaryLabel = f.dateExact
     ? dashFmtDateOnly(f.dateExact)
@@ -2086,6 +2021,12 @@ function renderDashboard() {
       </div>
     </div>`;
 
+  const scopeInlineSessionHtml = activeScopeMode === 'single' ? `
+    <select id="dash-f-session-inline" class="field-input dash-scope-select" aria-label="Pilih sesi STO" data-change="dash-filter" data-filter-key="sessionId">
+      <option value="">Otomatis (Sesi Terbaru)</option>
+      ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
+    </select>` : '';
+
   const scopeBarHtml = `
     <div class="dash-scope-bar">
       <div class="dash-scope-tabs" role="tablist" aria-label="Cakupan sesi STO">
@@ -2094,6 +2035,7 @@ function renderDashboard() {
         <button type="button" role="tab" aria-selected="${activeScopeMode === 'multi'}" class="dash-scope-tab ${activeScopeMode === 'multi' ? 'active' : ''}" data-act="dash-click" data-kind="scopeMode" data-val="multi">Gabungan Multi-Sesi</button>
       </div>
       <div class="dash-scope-info">
+        ${scopeInlineSessionHtml}
         <span class="dash-scope-name">${esc(scopeDesc)}</span>
         ${activeScopeMode === 'multi' ? `<span class="dash-scope-warn">Mode gabungan menjumlahkan ${activeScopeSessions.length} sesi</span>` : ''}
       </div>
@@ -2106,6 +2048,7 @@ function renderDashboard() {
       ${!isBlind ? `<button type="button" role="tab" aria-selected="${_dash.opTab === 'ledger'}" class="dash-op-tab ${_dash.opTab === 'ledger' ? 'active' : ''}" data-act="dash-click" data-kind="opTab" data-val="ledger">Mutasi &amp; Anomali</button>` : ''}
     </div>`;
 
+  const needPartialBanner = unloadedCount > 0 && (activeScopeMode === 'multi' || _dash.opTab === 'audit' || (!activeScopeSessions.length && matchingSessions.length > 0));
   const dashTopHtml = `
     <div class="dash-hero dash-op-hero">
       <div class="dash-hero-top">
@@ -2115,10 +2058,7 @@ function renderDashboard() {
           <div class="dash-hero-meta">
             <span><b class="tnum">${_dash.sessions.length}</b> sesi tersimpan</span>
             <span aria-hidden="true">·</span>
-            <span><b class="tnum">${loadedSessions.length}</b> termuat</span>
-            <span aria-hidden="true">·</span>
-            <span>Toleransi <b class="tnum">${esc(getTol(appState.config.tolerancePercent))}%</b></span>
-            ${!isBlind && iraVal !== null ? `<span aria-hidden="true">·</span><span>IRA <b class="tnum">${iraVal}%</b></span>` : ''}
+            <span><b class="tnum">${activeScopeSessions.length}</b> sesi aktif</span>
           </div>
         </div>
         <div class="dash-hero-actions">${topActionsHtml}</div>
@@ -2130,7 +2070,7 @@ function renderDashboard() {
     ${_dash.error ? `<div class="error-box"><h4>${SVG.warn} Catatan</h4><div style="font-size:12.5px">${esc(_dash.error)}</div></div>` : ''}
     ${invalidDateRange ? `<div class="error-box"><h4>${SVG.warn} Rentang tanggal tidak valid</h4><div style="font-size:12.5px">Tanggal "Dari Tanggal" lebih besar dari "Sampai Tanggal". <button type="button" class="dash-row-btn" data-act="dash-click" data-kind="clearDates">Reset Rentang</button></div></div>` : ''}
     ${(isBlind || hasBlindMaskedSession) ? `<div class="dash-load-notice"><span>${SVG.info} <b>Mode Blind Count aktif</b> — Qty Sistem, Proyeksi, Selisih, dan IRA disembunyikan dari operator hingga sesi selesai/diverifikasi.</span></div>` : ''}
-    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (${_dash.loadDone}/${_dash.loadTotal} sesi)</span></div>` : (unloadedCount > 0 ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}`;
+    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (${_dash.loadDone}/${_dash.loadTotal} sesi)</span></div>` : (needPartialBanner ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}`;
 
   // Filter Drawer Helpers
   const hasAnyFilter = !!(f.datePreset !== 'all' || f.dateExact || f.dateFrom || f.dateTo || (f.sessionStatus && f.sessionStatus !== 'all') || f.sessionId || f.scopeMode !== 'latest' || f.itemCode || f.kategori || f.query || f.rowTab !== 'all' || f.covTab !== 'all' || f.lokasi || f.operator || f.rowCondition);
@@ -2231,20 +2171,33 @@ function renderDashboard() {
         <option value="unverifiedRecount" ${f.rowCondition === 'unverifiedRecount' ? 'selected' : ''}>Wajib Ulang Belum Verifikasi</option>` : ''}
     </select>`;
 
+  const covTabsStripHtml = `
+    <div class="sto-rpt-tabs dash-cov-strip" role="tablist" aria-label="Filter cakupan item">
+      <button type="button" role="tab" aria-selected="${f.covTab === 'all'}" class="sto-rpt-tab ${f.covTab === 'all' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="all">Semua (${covCounts.all})</button>
+      <button type="button" role="tab" aria-selected="${f.covTab === 'with_qty'}" class="sto-rpt-tab ${f.covTab === 'with_qty' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="with_qty">Ada Fisik (${covCounts.with_qty})</button>
+      <button type="button" role="tab" aria-selected="${f.covTab === 'zero'}" class="sto-rpt-tab ${f.covTab === 'zero' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="zero">Fisik = 0 (${covCounts.zero})</button>
+      <button type="button" role="tab" aria-selected="${f.covTab === 'partial'}" class="sto-rpt-tab ${f.covTab === 'partial' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="partial">Sebagian (${covCounts.partial})</button>
+      <button type="button" role="tab" aria-selected="${f.covTab === 'not_counted'}" class="sto-rpt-tab ${f.covTab === 'not_counted' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="not_counted">Belum Dihitung (${covCounts.not_counted})</button>
+      <button type="button" role="tab" aria-selected="${f.covTab === 'rak_added'}" class="sto-rpt-tab ${f.covTab === 'rak_added' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="rak_added">Temuan Rak (${covCounts.rak_added})</button>
+      ${!isBlind ? `<button type="button" role="tab" aria-selected="${f.covTab === 'recount'}" class="sto-rpt-tab ${f.covTab === 'recount' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="recount">Perlu Ulang (${covCounts.recount})</button>` : ''}
+    </div>`;
+
+  const activeScopeParts = [];
+  if (f.itemCode) activeScopeParts.push(`Material: ${f.itemCode}`);
+  if (f.lokasi) activeScopeParts.push(`Lokasi: ${f.lokasi}`);
+  if (f.operator) activeScopeParts.push(`Operator: ${f.operator}`);
+  if (f.kategori) activeScopeParts.push(`Kategori: ${f.kategori}`);
+  if (f.rowCondition) activeScopeParts.push(`Kondisi: ${f.rowCondition}`);
+  if (q) activeScopeParts.push(`Cari: "${f.query.trim()}"`);
+
   const dashAdvSec3Html = _dash.opTab === 'actual'
     ? `
-      <div class="sto-rpt-tabs" role="tablist" aria-label="Filter cakupan item">
-        <button type="button" role="tab" aria-selected="${f.covTab === 'all'}" class="sto-rpt-tab ${f.covTab === 'all' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="all">Semua (${covCounts.all})</button>
-        <button type="button" role="tab" aria-selected="${f.covTab === 'with_qty'}" class="sto-rpt-tab ${f.covTab === 'with_qty' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="with_qty">Ada Fisik (${covCounts.with_qty})</button>
-        <button type="button" role="tab" aria-selected="${f.covTab === 'zero'}" class="sto-rpt-tab ${f.covTab === 'zero' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="zero">Fisik = 0 (${covCounts.zero})</button>
-        <button type="button" role="tab" aria-selected="${f.covTab === 'partial'}" class="sto-rpt-tab ${f.covTab === 'partial' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="partial">Sebagian (${covCounts.partial})</button>
-        <button type="button" role="tab" aria-selected="${f.covTab === 'not_counted'}" class="sto-rpt-tab ${f.covTab === 'not_counted' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="not_counted">Belum Dihitung (${covCounts.not_counted})</button>
-        <button type="button" role="tab" aria-selected="${f.covTab === 'rak_added'}" class="sto-rpt-tab ${f.covTab === 'rak_added' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="rak_added">Temuan Rak (${covCounts.rak_added})</button>
-        ${!isBlind ? `<button type="button" role="tab" aria-selected="${f.covTab === 'recount'}" class="sto-rpt-tab ${f.covTab === 'recount' ? 'active' : ''}" data-act="dash-click" data-kind="covTab" data-val="recount">Perlu Ulang (${covCounts.recount})</button>` : ''}
-      </div>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        ${_dash.expandedItems.size ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>` : ''}
-        ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
+      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;width:100%">
+        <span style="font-size:12px;color:var(--tx3)">${activeScopeParts.length ? `Cakupan terfilter: <b style="color:var(--tx)">${esc(activeScopeParts.join(' · '))}</b>` : 'Menampilkan seluruh item pada cakupan sesi aktif'}</span>
+        <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
+          ${_dash.expandedItems.size ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>` : ''}
+          ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
+        </div>
       </div>`
     : `
       <div class="sto-rpt-tabs" role="tablist" aria-label="Status per baris STO">
@@ -2255,14 +2208,10 @@ function renderDashboard() {
         <button type="button" role="tab" aria-selected="${f.rowTab === 'pending'}" class="sto-rpt-tab ${f.rowTab === 'pending' ? 'active' : ''}" data-act="dash-click" data-kind="rowTab" data-val="pending">Belum (${tabCounts.pending})</button>
       </div>
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <div class="sto-rpt-tabs" role="tablist" aria-label="Mode baris audit">
-          <button type="button" role="tab" aria-selected="${_dash.viewMode === 'rows'}" class="sto-rpt-tab ${_dash.viewMode === 'rows' ? 'active' : ''}" data-act="dash-click" data-kind="viewMode" data-val="rows">Per Baris</button>
-          <button type="button" role="tab" aria-selected="${_dash.viewMode === 'items'}" class="sto-rpt-tab ${_dash.viewMode === 'items' ? 'active' : ''}" data-act="dash-click" data-kind="viewMode" data-val="items">Per Item</button>
-        </div>
         ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
       </div>`;
 
-  const dashTagSpotlightHtml = buildTagSpotlightHtml(filtered, f.query, { showSessionBtn: true });
+  const dashTagSpotlightHtml = buildTagSpotlightHtml(_dash.opTab === 'actual' ? baseRowFiltered : filtered, f.query, { showSessionBtn: true });
 
   // Helper: Level 3 Count Records panel
   const renderLevel3Html = (loc) => {
@@ -2477,7 +2426,18 @@ function renderDashboard() {
         ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" data-act="dash-click" data-kind="limit" data-val="${totalCount}">Tampilkan Semua (${totalCount})</button>` : ''}
       </div>`;
 
+    const activeFilterNoticeHtml = activeScopeParts.length ? `
+      <div class="dash-active-scope-bar">
+        <span>Cakupan terfilter: <b>${esc(activeScopeParts.join(' · '))}</b></span>
+        <button type="button" class="dash-row-btn" data-act="dash-reset">Reset Filter</button>
+      </div>` : '';
+
     bodyResultsHtml = `
+      <div class="dash-cov-bar">
+        ${covTabsStripHtml}
+        ${_dash.expandedItems.size ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="collapseAll">Tutup Semua</button>` : ''}
+      </div>
+      ${activeFilterNoticeHtml}
       ${dashTagSpotlightHtml}
       <div class="mobile-cards-wrap">
         <div class="list-card">${mobileOpHtml}${footHtml}</div>
@@ -2572,11 +2532,14 @@ function renderDashboard() {
         <button type="button" role="tab" aria-selected="${f.datePreset === '30d'}" class="sto-rpt-tab ${f.datePreset === '30d' ? 'active' : ''}" data-act="dash-click" data-kind="preset" data-val="30d">30 Hari</button>
       </div>`;
 
+    const auditMetaSub = !isBlind
+      ? ` · Toleransi ${esc(getTol(appState.config.tolerancePercent))}%${iraVal !== null ? ` · IRA Total ${iraVal}%` : ''}`
+      : '';
     const chartCardHtml = `
       <div class="dash-chart-card">
         <div class="dash-chart-head">
           <div style="min-width:0;flex:1">
-            <div class="dash-chart-title">${isBlind ? 'Cakupan Baris Terhitung per Tanggal STO (Blind Mode)' : (_dash.chartMode === 'diff' ? 'Beban Selisih &amp; Umur Stok ≥180 Hari per Tanggal STO' : 'Tren Akurasi Baris (IRA %) per Tanggal STO')}</div>
+            <div class="dash-chart-title">${isBlind ? 'Cakupan Baris Terhitung per Tanggal STO (Blind Mode)' : (_dash.chartMode === 'diff' ? 'Beban Selisih &amp; Umur Stok ≥180 Hari per Tanggal STO' : 'Tren Akurasi Baris (IRA %) per Tanggal STO')}${auditMetaSub}</div>
             <div class="dash-chart-readout" id="dash-chart-callout">${esc(_dash.chartDefaultCallout)}</div>
           </div>
           ${!isBlind ? `
@@ -2757,16 +2720,23 @@ function renderDashboard() {
 
 async function dashExportExcel() {
   const rows = _dash.lastFilteredItems || [];
-  const opModel = _dash.lastOpModel || dashBuildOperationalModel(rows, { blindContext: dashIsBlindContext(_dash.warehouseKey) });
-  if (!rows.length && !opModel.items.length) {
-    showToast('Tidak ada baris data terfilter untuk diexport', 'error');
+  const baseModel = _dash.lastOpModel || dashBuildOperationalModel(rows, { blindContext: dashIsBlindContext(_dash.warehouseKey) });
+  const exportItems = (_dash.opTab === 'actual' && Array.isArray(_dash.lastFilteredOpItems))
+    ? _dash.lastFilteredOpItems
+    : (baseModel.items || []);
+  if (!rows.length && !exportItems.length) {
+    showToast('Tidak ada item terfilter untuk diexport', 'error');
+    return;
+  }
+  if (!exportItems.length) {
+    showToast('Tidak ada item pada filter cakupan saat ini untuk diexport', 'error');
     return;
   }
   if (!(await ensureXlsxReady())) {
     showToast('Library Excel gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
     return;
   }
-  const blindCtx = dashIsBlindContext(_dash.warehouseKey) || !!opModel.blindContext;
+  const blindCtx = dashIsBlindContext(_dash.warehouseKey) || !!baseModel.blindContext;
   const acc = dashAccountByKey(_dash.warehouseKey);
   const accName = acc ? acc.name : _dash.warehouseKey;
   const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
@@ -2782,7 +2752,7 @@ async function dashExportExcel() {
     [],
     itemHeader
   ];
-  opModel.items.forEach((it, idx) => {
+  exportItems.forEach((it, idx) => {
     const stLbl = dashCovStatusMeta(it.itemStatus).label;
     const locList = it.locations.map(l => `${l.lokasi} (${l.displayQty === null ? 'Belum' : l.displayQty})`).join('; ');
     const baseRow = [
@@ -2813,7 +2783,7 @@ async function dashExportExcel() {
     locHeader
   ];
   let lNo = 0;
-  opModel.items.forEach(it => {
+  exportItems.forEach(it => {
     it.locations.forEach(loc => {
       lNo++;
       const recsTxt = (loc.countRecords || []).map(r => `${r.op}: ${r.qty}${r.ts ? ' @ ' + fmtShortTime(r.ts) : ''}${r.note ? ' (' + r.note + ')' : ''}`).join(' | ') || 'Belum dihitung';
@@ -2848,7 +2818,12 @@ async function dashExportExcel() {
 }
 
 async function dashExportPdf() {
-  const rows = _dash.lastFilteredItems || [];
+  const allRows = _dash.lastFilteredItems || [];
+  let rows = allRows;
+  if (_dash.opTab === 'actual' && _dash.f && _dash.f.covTab && _dash.f.covTab !== 'all' && Array.isArray(_dash.lastFilteredOpItems)) {
+    const allowedItemKeys = new Set(_dash.lastFilteredOpItems.map(it => it.itemKey));
+    rows = allRows.filter(r => allowedItemKeys.has(dashNorm(r.kode || '-') + '\u0001' + dashNorm(r.unit || '')));
+  }
   if (!rows.length) {
     showToast('Tidak ada baris data terfilter untuk diexport', 'error');
     return;
@@ -2877,18 +2852,29 @@ async function dashExportPdf() {
   doc.setTextColor(80, 95, 115);
   doc.text(pdfClean(`Gudang: ${accName} (${_dash.warehouseKey})  ·  Total Baris: ${rows.length}  ·  ${blindCtx ? 'Mode Blind Count Aktif  ·  ' : ''}Dicetak: ${new Date().toLocaleString('id-ID')}`), marginX, 20);
 
-  const cols = [
-    { label: 'No', w: 9, align: 'right' },
-    { label: 'Tgl STO', w: 21, align: 'left' },
-    { label: 'Kode', w: 30, align: 'left' },
-    { label: 'Nama Material', w: 50, align: 'left' },
-    { label: 'Lokasi', w: 25, align: 'left' },
-    { label: 'Operator', w: 25, align: 'left' },
-    { label: 'Sistem', w: 19, align: 'right' },
-    { label: 'Fisik', w: 18, align: 'right' },
-    { label: 'Selisih', w: 19, align: 'right' },
-    { label: 'Status / Tag / Batch', w: 57, align: 'left' }
-  ];
+  const cols = blindCtx
+    ? [
+        { label: 'No', w: 9, align: 'right' },
+        { label: 'Tgl STO', w: 22, align: 'left' },
+        { label: 'Kode', w: 32, align: 'left' },
+        { label: 'Nama Material', w: 64, align: 'left' },
+        { label: 'Lokasi', w: 27, align: 'left' },
+        { label: 'Operator', w: 28, align: 'left' },
+        { label: 'Fisik', w: 20, align: 'right' },
+        { label: 'Status / Tag / Batch', w: 71, align: 'left' }
+      ]
+    : [
+        { label: 'No', w: 9, align: 'right' },
+        { label: 'Tgl STO', w: 21, align: 'left' },
+        { label: 'Kode', w: 30, align: 'left' },
+        { label: 'Nama Material', w: 50, align: 'left' },
+        { label: 'Lokasi', w: 25, align: 'left' },
+        { label: 'Operator', w: 25, align: 'left' },
+        { label: 'Sistem', w: 19, align: 'right' },
+        { label: 'Fisik', w: 18, align: 'right' },
+        { label: 'Selisih', w: 19, align: 'right' },
+        { label: 'Status / Tag / Batch', w: 57, align: 'left' }
+      ];
   const fit = (txt, maxW) => {
     let s = pdfClean(txt).replace(/[\r\n]+/g, ' ');
     if (doc.getTextWidth(s) <= maxW) return s;
@@ -2929,20 +2915,31 @@ async function dashExportPdf() {
     doc.line(marginX, y + 6.8, marginX + usableW, y + 6.8);
     doc.setTextColor(15, 30, 51);
 
-    const blind = blindCtx || !!it.blindMasked;
+    const rowBlind = blindCtx || !!it.blindMasked;
     const statusTail = [it.statusLabel, it.tagNo ? `Tag ${it.tagNo}` : '', it.batch ? `Batch ${it.batch}` : ''].filter(Boolean).join(' · ');
-    const vals = [
-      String(idx + 1),
-      it.sessionDateLabel || '-',
-      it.kode || '-',
-      it.nama || '-',
-      it.lokasi || '-',
-      it.opNames.join(', ') || it.sessionOperator || '-',
-      blind ? 'Blind' : fmtNumId(it.sistem),
-      it.hasValue ? fmtNumId(it.fisik) : '-',
-      blind ? (it.hasValue ? 'Blind' : '-') : (!it.hasValue ? '-' : ((it.selisih > 0 ? '+' : '') + fmtNumId(it.selisih))),
-      statusTail
-    ];
+    const vals = blindCtx
+      ? [
+          String(idx + 1),
+          it.sessionDateLabel || '-',
+          it.kode || '-',
+          it.nama || '-',
+          it.lokasi || '-',
+          it.opNames.join(', ') || it.sessionOperator || '-',
+          it.hasValue ? fmtNumId(it.fisik) : '-',
+          statusTail
+        ]
+      : [
+          String(idx + 1),
+          it.sessionDateLabel || '-',
+          it.kode || '-',
+          it.nama || '-',
+          it.lokasi || '-',
+          it.opNames.join(', ') || it.sessionOperator || '-',
+          rowBlind ? 'Blind' : fmtNumId(it.sistem),
+          it.hasValue ? fmtNumId(it.fisik) : '-',
+          rowBlind ? (it.hasValue ? 'Blind' : '-') : (!it.hasValue ? '-' : ((it.selisih > 0 ? '+' : '') + fmtNumId(it.selisih))),
+          statusTail
+        ];
     let cx = marginX;
     cols.forEach((c, ci) => {
       const tx = c.align === 'right' ? cx + c.w - 2 : cx + 2;
@@ -3057,6 +3054,15 @@ async function dashStartCycleCountForSku(code, sheetName) {
     _dash.mutProjection.binMap.forEach(b => {
       if (b && String(b.code || '').trim().toLowerCase() === codeLow && b.lokasi) {
         locSet.add(String(b.lokasi).trim());
+      }
+    });
+  }
+  if (_dash.lastOpModel && Array.isArray(_dash.lastOpModel.items)) {
+    _dash.lastOpModel.items.forEach(it => {
+      if (it && String(it.kode || '').trim().toLowerCase() === codeLow && Array.isArray(it.locations)) {
+        it.locations.forEach(l => {
+          if (l && l.lokasi && l.lokasi !== '-') locSet.add(String(l.lokasi).trim());
+        });
       }
     });
   }
