@@ -45,10 +45,12 @@ for (const [routePath, meta] of PUBLIC_FILES.entries()) {
 }
 
 app.use('/styles', express.static(path.join(__dirname, 'styles'), {
-  maxAge: 3600 * 1000
+  maxAge: 0,
+  setHeaders: (res) => { res.setHeader('Cache-Control', 'no-cache'); }
 }));
 app.use('/js', express.static(path.join(__dirname, 'js'), {
-  maxAge: 3600 * 1000
+  maxAge: 0,
+  setHeaders: (res) => { res.setHeader('Cache-Control', 'no-cache'); }
 }));
 
 app.get(['/', '/index.html'], (req, res) => {

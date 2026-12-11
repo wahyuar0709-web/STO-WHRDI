@@ -51,15 +51,37 @@ const _dash = {
 };
 let _dashReqSeq = 0;
 let _dashCollectMemo = null;
+let _dashDerivedMemo = null;
+let _dashAuditViewMemo = null;
 let _dashSearchTimer = null;
+const _dashZoneHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {}, delete: () => {} };
 
 function dashNorm(v) {
   return String(v === undefined || v === null ? '' : v).trim().toLowerCase();
 }
 
+function dashShouldHoldZone(el, isAsync) {
+  const ae = typeof document !== 'undefined' ? document.activeElement : null;
+  if (!ae || !el || typeof el.contains !== 'function' || !el.contains(ae)) return false;
+  const tag = String(ae.tagName || '').toUpperCase();
+  if (tag === 'INPUT' || tag === 'TEXTAREA') return true;
+  if (isAsync && tag === 'SELECT') return true;
+  return false;
+}
+
+function dashSetZoneHtml(el, html, isAsync, checkHold) {
+  if (!el) return;
+  if (checkHold && dashShouldHoldZone(el, isAsync)) return;
+  if (_dashZoneHtml.get(el) === html) return;
+  _dashZoneHtml.set(el, html);
+  el.innerHTML = html;
+}
+
 function dashInvalidateMemo() {
   _dash.memoVersion = (_dash.memoVersion || 0) + 1;
   _dashCollectMemo = null;
+  _dashDerivedMemo = null;
+  _dashAuditViewMemo = null;
   if (typeof appState !== 'undefined' && appState) {
     appState.dashMemoVersion = (appState.dashMemoVersion || 0) + 1;
   }
@@ -473,7 +495,7 @@ async function dashLoadWarehouseLedger(sheetName, reqId) {
     if (reqId === _dashReqSeq && _dash.warehouseKey === sheetName) {
       _dash.mutLoading = false;
       dashInvalidateMemo();
-      renderDashboard();
+      renderDashboard({ fromAsync: true });
     }
   }
 }
@@ -612,7 +634,7 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
   const reqId = reqIdOverride !== undefined ? reqIdOverride : _dashReqSeq;
   const matching = _dash.sessions.filter(s => dashSessionMatchesDate(s));
   const scopeMode = (_dash.f && _dash.f.scopeMode) || 'latest';
-  const loadFullHistory = scopeMode === 'multi' || _dash.opTab === 'audit';
+  const loadFullHistory = scopeMode === 'multi';
   const ordered = loadFullHistory
     ? matching
     : dashSelectAuthoritativeSessions(matching, { scopeMode, sessionId: _dash.f.sessionId });
@@ -627,20 +649,28 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
     if (!cached.fromLocal && s.updatedAt && cached.updatedAt !== s.updatedAt) return true;
     return false;
   });
-  if (!toLoad.length) { renderDashboard(); return; }
+  if (!toLoad.length) {
+    if (_dash.loadingRows) {
+      _dash.loadingRows = false;
+      renderDashboard({ fromAsync: true });
+    }
+    return;
+  }
 
   const batch = (maxToFetch && maxToFetch > 0) ? toLoad.slice(0, maxToFetch) : toLoad;
   _dash.loadingRows = true;
   _dash.loadDone = 0;
   _dash.loadTotal = batch.length;
-  renderDashboard();
+  renderDashboard({ fromAsync: true });
 
   let cursor = 0;
+  let loadedAny = false;
   const worker = async () => {
     while (cursor < batch.length) {
       if (reqId !== _dashReqSeq) return;
       const idx = cursor++;
       const s = batch[idx];
+      let gotRows = false;
       try {
         const res = await callApi('loadSession', { sessionId: s.sessionId }, { timeout: 45000 });
         if (reqId !== _dashReqSeq) return;
@@ -665,20 +695,29 @@ async function dashEnsureMatchingSessionsLoaded(maxToFetch, reqIdOverride) {
             _dash.mutMasterRows = [];
             _dash.mutProjection = null;
           }
+          gotRows = true;
+          loadedAny = true;
           dashInvalidateMemo();
         }
       } catch (e) {
         reportLocalError('dash_load_session', e);
       }
       _dash.loadDone++;
-      if (reqId === _dashReqSeq) renderDashboard();
+      if (reqId === _dashReqSeq) {
+        if (idx === 0 && gotRows) {
+          renderDashboard({ fromAsync: true });
+        } else {
+          const progEl = typeof document !== 'undefined' ? document.getElementById('dash-load-prog') : null;
+          if (progEl) progEl.textContent = `${_dash.loadDone}/${_dash.loadTotal}`;
+        }
+      }
     }
   };
   await Promise.all([worker(), worker(), worker()]);
   if (reqId === _dashReqSeq) {
     _dash.loadingRows = false;
-    dashInvalidateMemo();
-    renderDashboard();
+    if (loadedAny) dashInvalidateMemo();
+    renderDashboard({ fromAsync: true });
   }
 }
 
@@ -728,9 +767,18 @@ function dashUpdateFilter(patch, skipAutoLoad) {
     _dash.f.sessionId = '';
   }
   _dash.limit = 100;
-  dashInvalidateMemo();
+  const scopeChanged = !!(patch && (
+    patch.datePreset !== undefined ||
+    patch.dateExact !== undefined ||
+    patch.dateFrom !== undefined ||
+    patch.dateTo !== undefined ||
+    patch.sessionId !== undefined ||
+    patch.sessionStatus !== undefined ||
+    patch.scopeMode !== undefined
+  ));
+  if (scopeChanged) dashInvalidateMemo();
   renderDashboard();
-  if (!skipAutoLoad && patch && (patch.datePreset !== undefined || patch.dateExact !== undefined || patch.dateFrom !== undefined || patch.dateTo !== undefined || patch.sessionId !== undefined || patch.sessionStatus !== undefined || patch.scopeMode !== undefined)) {
+  if (!skipAutoLoad && scopeChanged) {
     dashEnsureMatchingSessionsLoaded(20);
   }
 }
@@ -746,6 +794,15 @@ function dashOnSearchInput(val) {
 function dashToggleMobileFilter() {
   hapticTap(6);
   _dash.mobileFilterOpen = !_dash.mobileFilterOpen;
+  const adv = typeof document !== 'undefined' ? document.getElementById('dash-filter-advanced') : null;
+  const btn = typeof document !== 'undefined' ? document.getElementById('dash-mobile-filter-btn') : null;
+  if (adv && btn && typeof adv.classList === 'object' && typeof btn.classList === 'object') {
+    adv.classList.toggle('is-open', !!_dash.mobileFilterOpen);
+    const hasFilterCount = Number((btn.dataset && btn.dataset.filterCount) || 0) > 0;
+    btn.classList.toggle('on', !!(_dash.mobileFilterOpen || hasFilterCount));
+    btn.setAttribute('aria-expanded', _dash.mobileFilterOpen ? 'true' : 'false');
+    return;
+  }
   renderDashboard();
 }
 
@@ -763,6 +820,168 @@ function dashToggleSort(col) {
     _dash.sortDir = (col === 'date' || col === 'selisih' || col === 'fisik' || col === 'sistem') ? 'desc' : 'asc';
   }
   renderDashboard();
+}
+
+function dashSyncCollapseButtons(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  const show = _dash.expandedItems.size > 0;
+  const btns = root.querySelectorAll('[data-dash-collapse]');
+  for (let i = 0; i < btns.length; i++) {
+    btns[i].style.display = show ? '' : 'none';
+  }
+}
+
+function dashFastToggleItem(itemKey) {
+  if (typeof document === 'undefined' || !itemKey) return false;
+  const root = document.getElementById('dashboard-root');
+  if (!root || typeof root.querySelector !== 'function') return false;
+  const zRes = root.querySelector('[data-dash-zone="results"]');
+  if (!zRes || typeof zRes.querySelectorAll !== 'function') return false;
+  const candidates = zRes.querySelectorAll('[data-dash-item]');
+  let deskRow = null;
+  let mobCard = null;
+  for (let i = 0; i < candidates.length; i++) {
+    const el = candidates[i];
+    if (el && el.dataset && el.dataset.dashItem === itemKey) {
+      if (String(el.tagName || '').toUpperCase() === 'TR') deskRow = el;
+      else mobCard = el;
+    }
+  }
+  if (!deskRow && !mobCard) return false;
+  const items = Array.isArray(_dash.lastFilteredOpItems) ? _dash.lastFilteredOpItems : [];
+  const it = items.find(x => x.itemKey === itemKey);
+  if (!it) return false;
+
+  const isOpen = _dash.expandedItems.has(itemKey);
+  const opts = {
+    activeScopeMode: (_dash.f && _dash.f.scopeMode) || 'latest',
+    isBlind: dashIsBlindContext(_dash.warehouseKey),
+    warehouseKey: _dash.warehouseKey
+  };
+  const lvl2Html = isOpen ? renderLevel2Html(it, opts) : '';
+
+  if (deskRow) {
+    deskRow.classList.toggle('is-open', isOpen);
+    const chev = deskRow.querySelector('.dash-chev');
+    if (chev) chev.classList.toggle('is-open', isOpen);
+    const expBtns = deskRow.querySelectorAll('[aria-expanded]');
+    for (let i = 0; i < expBtns.length; i++) expBtns[i].setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    const actBtn = deskRow.querySelector('.dash-row-btn[data-kind="toggleItem"]');
+    if (actBtn) actBtn.textContent = isOpen ? 'Tutup Lokasi' : `Lihat Lokasi (${it.totalBins})`;
+    const nextTr = deskRow.nextElementSibling;
+    if (nextTr && nextTr.classList && nextTr.classList.contains('dash-lvl2-tr')) nextTr.remove();
+    if (isOpen) {
+      deskRow.insertAdjacentHTML('afterend', `<tr class="dash-lvl2-tr"><td colspan="7">${lvl2Html}</td></tr>`);
+    }
+  }
+
+  if (mobCard) {
+    mobCard.classList.toggle('is-open', isOpen);
+    const chev = mobCard.querySelector('.dash-chev');
+    if (chev) chev.classList.toggle('is-open', isOpen);
+    const mBtn = mobCard.querySelector('.dash-lvl1-mbtn');
+    if (mBtn) mBtn.setAttribute('aria-expanded', isOpen ? 'true' : 'false');
+    const children = mobCard.children || [];
+    for (let i = children.length - 1; i >= 0; i--) {
+      if (children[i] && children[i].classList && children[i].classList.contains('dash-lvl2-panel')) {
+        children[i].remove();
+      }
+    }
+    if (isOpen) {
+      mobCard.insertAdjacentHTML('beforeend', lvl2Html);
+    }
+  }
+
+  dashSyncCollapseButtons(root);
+  _dashZoneHtml.delete(zRes);
+  return true;
+}
+
+function dashFastToggleLoc(compositeKey) {
+  if (typeof document === 'undefined' || !compositeKey) return false;
+  const root = document.getElementById('dashboard-root');
+  if (!root || typeof root.querySelector !== 'function') return false;
+  const zRes = root.querySelector('[data-dash-zone="results"]');
+  if (!zRes || typeof zRes.querySelectorAll !== 'function') return false;
+  const locNodes = [];
+  const allLocEls = zRes.querySelectorAll('[data-dash-loc]');
+  for (let i = 0; i < allLocEls.length; i++) {
+    const el = allLocEls[i];
+    if (el && el.dataset && el.dataset.dashLoc === compositeKey) locNodes.push(el);
+  }
+  if (!locNodes.length) return false;
+
+  const items = Array.isArray(_dash.lastFilteredOpItems) ? _dash.lastFilteredOpItems : [];
+  let foundLoc = null;
+  for (let i = 0; i < items.length && !foundLoc; i++) {
+    const locs = items[i].locations || [];
+    for (let j = 0; j < locs.length; j++) {
+      if (locs[j].compositeKey === compositeKey) {
+        foundLoc = locs[j];
+        break;
+      }
+    }
+  }
+  if (!foundLoc) return false;
+
+  const locOpen = _dash.expandedLocs.has(compositeKey);
+  const lvl3Html = locOpen ? renderLevel3Html(foundLoc, {
+    activeScopeMode: (_dash.f && _dash.f.scopeMode) || 'latest',
+    isBlind: dashIsBlindContext(_dash.warehouseKey)
+  }) : '';
+
+  for (let i = 0; i < locNodes.length; i++) {
+    const el = locNodes[i];
+    el.classList.toggle('is-open', locOpen);
+    const chev = el.querySelector('.dash-chev');
+    if (chev) chev.classList.toggle('is-open', locOpen);
+    const rowBtn = el.querySelector('.dash-lvl2-row-btn');
+    if (rowBtn) rowBtn.setAttribute('aria-expanded', locOpen ? 'true' : 'false');
+    const children = el.children || [];
+    for (let c = children.length - 1; c >= 0; c--) {
+      const ch = children[c];
+      if (ch && ch.classList && (ch.classList.contains('dash-lvl3-list') || ch.classList.contains('dash-lvl3-empty'))) {
+        ch.remove();
+      }
+    }
+    if (locOpen) {
+      el.insertAdjacentHTML('beforeend', lvl3Html);
+    }
+  }
+  _dashZoneHtml.delete(zRes);
+  return true;
+}
+
+function dashFastCollapseAll() {
+  if (typeof document === 'undefined') return false;
+  const root = document.getElementById('dashboard-root');
+  if (!root || typeof root.querySelector !== 'function') return false;
+  const zRes = root.querySelector('[data-dash-zone="results"]');
+  if (!zRes || typeof zRes.querySelectorAll !== 'function') return false;
+  const lvl2Trs = zRes.querySelectorAll('.dash-lvl2-tr');
+  if (!lvl2Trs.length && !zRes.querySelectorAll('.dash-lvl2-panel').length) return false;
+  for (let i = 0; i < lvl2Trs.length; i++) lvl2Trs[i].remove();
+  const lvl2Panels = zRes.querySelectorAll('.dash-lvl2-panel');
+  for (let i = 0; i < lvl2Panels.length; i++) lvl2Panels[i].remove();
+  const items = Array.isArray(_dash.lastFilteredOpItems) ? _dash.lastFilteredOpItems : [];
+  const binMap = new Map();
+  for (let i = 0; i < items.length; i++) binMap.set(items[i].itemKey, items[i].totalBins);
+  const openRows = zRes.querySelectorAll('[data-dash-item].is-open');
+  for (let i = 0; i < openRows.length; i++) {
+    const row = openRows[i];
+    row.classList.remove('is-open');
+    const chev = row.querySelector('.dash-chev');
+    if (chev) chev.classList.remove('is-open');
+    const expBtns = row.querySelectorAll('[aria-expanded]');
+    for (let b = 0; b < expBtns.length; b++) expBtns[b].setAttribute('aria-expanded', 'false');
+    const actBtn = row.querySelector('.dash-row-btn[data-kind="toggleItem"]');
+    if (actBtn && row.dataset && binMap.has(row.dataset.dashItem)) {
+      actBtn.textContent = `Lihat Lokasi (${binMap.get(row.dataset.dashItem)})`;
+    }
+  }
+  _dashZoneHtml.delete(zRes);
+  dashSyncCollapseButtons(root);
+  return true;
 }
 
 function dashHandleClick(el, kind) {
@@ -783,7 +1002,7 @@ function dashHandleClick(el, kind) {
     _dash.opTab = (nextTab === 'ledger' && blindCtx) ? 'actual' : (nextTab === 'audit' || nextTab === 'ledger' ? nextTab : 'actual');
     _dash.limit = 100;
     renderDashboard();
-    if (_dash.opTab === 'audit') dashEnsureMatchingSessionsLoaded(12);
+    if (_dash.opTab === 'audit' && _dash.f && _dash.f.scopeMode === 'multi') dashEnsureMatchingSessionsLoaded(12);
   } else if (kind === 'scopeMode') {
     const mode = el.dataset.val || 'latest';
     dashUpdateFilter({ scopeMode: mode, sessionId: mode === 'latest' || mode === 'multi' ? '' : _dash.f.sessionId });
@@ -792,17 +1011,17 @@ function dashHandleClick(el, kind) {
     if (!key) return;
     if (_dash.expandedItems.has(key)) _dash.expandedItems.delete(key);
     else _dash.expandedItems.add(key);
-    renderDashboard();
+    if (!dashFastToggleItem(key)) renderDashboard();
   } else if (kind === 'toggleLoc') {
     const key = el.dataset.val || '';
     if (!key) return;
     if (_dash.expandedLocs.has(key)) _dash.expandedLocs.delete(key);
     else _dash.expandedLocs.add(key);
-    renderDashboard();
+    if (!dashFastToggleLoc(key)) renderDashboard();
   } else if (kind === 'collapseAll') {
     _dash.expandedItems.clear();
     _dash.expandedLocs.clear();
-    renderDashboard();
+    if (!dashFastCollapseAll()) renderDashboard();
   } else if (kind === 'viewMode') {
     dashSetViewMode(el.dataset.val || 'rows');
   } else if (kind === 'chartMode') {
@@ -1657,6 +1876,7 @@ function dashCollectLoadedRows() {
   });
 
   const res = {
+    memoKey,
     accName,
     matchingSessions,
     loadedSessions,
@@ -1698,7 +1918,108 @@ function dashCovStatusMeta(statusKey) {
   }
 }
 
-function renderDashboard() {
+function renderLevel3Html(loc, opts) {
+  const esc = escapeHtml;
+  const activeScopeMode = (opts && opts.activeScopeMode) || 'latest';
+  const isBlind = !!(opts && opts.isBlind);
+  const recs = loc.countRecords || [];
+  if (!recs.length) {
+    return `<div class="dash-lvl3-empty">Belum ada catatan hitungan fisik untuk lokasi ini.</div>`;
+  }
+  return `
+    <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan fisik ${esc(loc.lokasi)}">
+      <div class="dash-lvl3-head">
+        <span>Rincian Hitungan Fisik (${recs.length} catatan)</span>
+        <span class="tnum">Total lokasi: <b>${fmtNumId(loc.displayQty)}</b></span>
+      </div>
+      ${recs.map(rec => {
+        const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
+        const metaParts = [
+          rec.batch ? `Batch ${esc(rec.batch)}` : '',
+          rec.method ? esc(rec.method) : '',
+          rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
+          timeStr ? esc(timeStr) : '',
+          activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
+        ].filter(Boolean);
+        return `<div class="dash-lvl3-rec">
+          <div class="dash-lvl3-rec-main">
+            <div class="dash-lvl3-op">
+              <b>${esc(rec.op || '-')}</b>
+              ${rec.isUnsynced ? `<span class="dash-st-chip warn">Belum sinkron</span>` : ''}
+              ${!isBlind && rec.recounted ? `<span class="dash-st-chip ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
+            </div>
+            ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${metaParts.join(' · ')}</div>` : ''}
+            ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
+          </div>
+          <div class="dash-lvl3-qty tnum">${fmtNumId(rec.qty)}</div>
+        </div>`;
+      }).join('')}
+    </div>`;
+}
+
+function renderLevel2Html(it, opts) {
+  const esc = escapeHtml;
+  const activeScopeMode = (opts && opts.activeScopeMode) || 'latest';
+  const isBlind = !!(opts && opts.isBlind);
+  const warehouseKey = (opts && opts.warehouseKey) || _dash.warehouseKey;
+  const locs = it.locations || [];
+  return `
+    <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
+      <div class="dash-lvl2-head">
+        <div>
+          <b>Distribusi Lokasi (${locs.length} rak)</b>
+          <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`}</b></span>
+        </div>
+        <div class="dash-lvl2-acts">
+          <button type="button" class="dash-row-btn" data-act="open-stock-card" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}" data-blind="${isBlind ? '1' : '0'}">Kartu Stok</button>
+          <button type="button" class="dash-row-btn" data-act="dash-cycle-sku" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}">Hitung / Cycle Count</button>
+        </div>
+      </div>
+      <div class="dash-lvl2-list">
+        ${locs.map(loc => {
+          const locOpen = _dash.expandedLocs.has(loc.compositeKey);
+          const stMeta = dashCovStatusMeta(loc.locStatus);
+          const recCount = loc.countRecords ? loc.countRecords.length : 0;
+          const qtyTx = loc.displayQty === null ? '–' : `${fmtNumId(loc.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
+          const flags = [];
+          if (loc.rakAdded) flags.push('Temuan lokasi baru');
+          if (loc.movedFrom && loc.movedFrom !== loc.lokasi) flags.push(`Asal ${esc(loc.movedFrom)}`);
+          if (loc.hasUnsynced) flags.push('Belum sinkron');
+          const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.locCountedRows > 0 ? '-' : 'Belum ada operator');
+          const timeTx = loc.lastCountedAt ? (fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
+          const batchLines = loc.batches.length > 1 || (loc.batches.length === 1 && loc.batches[0].batch)
+            ? loc.batches.map(b => `${b.batch ? `Batch ${esc(b.batch)}` : 'Tanpa Batch'}: ${b.hasCount ? fmtNumId(b.qty) : 'Belum'}`).join(' · ')
+            : '';
+          const metaLine = [
+            esc(opTx),
+            timeTx ? esc(timeTx) : '',
+            loc.tags.length ? `Tag ${esc(loc.tags.join(', '))}` : '',
+            ...flags.map(x => `<span class="dash-flag-inline">${x}</span>`)
+          ].filter(Boolean).join(' · ');
+
+          return `<div class="dash-lvl2-loc ${locOpen ? 'is-open' : ''}" data-dash-loc="${esc(loc.compositeKey)}">
+            <button type="button" class="dash-lvl2-row-btn" data-act="dash-click" data-kind="toggleLoc" data-val="${esc(loc.compositeKey)}" aria-expanded="${locOpen ? 'true' : 'false'}">
+              <span class="dash-chev ${locOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
+              <div class="dash-lvl2-loc-main">
+                <div class="dash-lvl2-loc-top">
+                  <span class="dash-lvl2-loc-name">${esc(loc.lokasi)}</span>
+                  <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
+                  <span class="dash-lvl2-recs tnum">${recCount} catatan</span>
+                </div>
+                ${batchLines ? `<div class="dash-lvl2-batch tnum">${batchLines}</div>` : ''}
+                <div class="dash-lvl2-meta tnum">${metaLine}</div>
+              </div>
+              <div class="dash-lvl2-loc-qty tnum ${loc.locStatus === 'NOT_COUNTED' ? 'is-idle' : (loc.locStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyTx}</div>
+            </button>
+            ${locOpen ? renderLevel3Html(loc, opts) : ''}
+          </div>`;
+        }).join('')}
+      </div>
+    </div>`;
+}
+
+function renderDashboard(renderOpts) {
+  const isAsyncRender = !!(renderOpts && renderOpts.fromAsync);
   const root = document.getElementById('dashboard-root');
   if (!root) return;
   const esc = escapeHtml;
@@ -1737,11 +2058,13 @@ function renderDashboard() {
 
   const f = _dash.f;
   const invalidDateRange = !!(f.dateFrom && f.dateTo && f.dateFrom > f.dateTo);
+  const collected = dashCollectLoadedRows();
   const {
+    memoKey: collectKey,
     accName, matchingSessions, loadedSessions, activeScopeSessions, activeScopeMode,
-    unloadedCount, flatRows, activeFlatRows, unmaskedUnitCounted, unmaskedUnitAccurate,
+    unloadedCount, activeFlatRows, unmaskedUnitCounted, unmaskedUnitAccurate,
     hasBlindMaskedSession, blindContext
-  } = dashCollectLoadedRows();
+  } = collected;
 
   const isBlind = !!blindContext;
   if (isBlind && _dash.opTab === 'ledger') _dash.opTab = 'actual';
@@ -1750,92 +2073,310 @@ function renderDashboard() {
   if (isBlind && (f.rowTab === 'diff' || f.rowTab === 'recount' || f.rowTab === 'match')) f.rowTab = 'all';
 
   const scopedRows = activeFlatRows;
-
-  const statusFilteredSessions = _dash.sessions.filter(s => {
-    if (s.status === 'aborted') return false;
-    if (f.sessionStatus && f.sessionStatus !== 'all') return s.status === f.sessionStatus;
-    return true;
-  });
-  const sessionDropdownList = statusFilteredSessions.slice();
-  if (f.sessionId && !sessionDropdownList.some(s => s.sessionId === f.sessionId)) {
-    const sel = _dash.sessions.find(s => s.sessionId === f.sessionId);
-    if (sel) sessionDropdownList.unshift(sel);
-  }
-
-  const dateMap = new Map();
-  sessionDropdownList.forEach(s => {
-    const dk = s.dateKey || '';
-    if (!dk) return;
-    if (!dateMap.has(dk)) dateMap.set(dk, { key: dk, label: dashFmtDateOnly(dk), sessionCount: 0 });
-    dateMap.get(dk).sessionCount++;
-  });
-  if (f.dateExact && !dateMap.has(f.dateExact)) {
-    dateMap.set(f.dateExact, { key: f.dateExact, label: dashFmtDateOnly(f.dateExact), sessionCount: 0 });
-  }
-  const allDateList = [...dateMap.values()].sort((a, b) => String(b.key ?? '').localeCompare(String(a.key ?? '')));
-
-  const itemOptionMap = new Map();
-  const locOptionMap = new Map();
-  const opOptionSet = new Set();
-  const catOptionSet = new Set();
-  scopedRows.forEach(it => {
-    const codeStr = String(it.kode ?? '').trim();
-    const ck = codeStr.toLowerCase();
-    if (ck) {
-      if (!itemOptionMap.has(ck)) itemOptionMap.set(ck, { code: codeStr, name: String(it.nama ?? ''), count: 0 });
-      itemOptionMap.get(ck).count++;
-    }
-    if (!locOptionMap.has(it.lokasiKey)) locOptionMap.set(it.lokasiKey, { key: it.lokasiKey, label: String(it.lokasi ?? ''), count: 0 });
-    locOptionMap.get(it.lokasiKey).count++;
-    it.opNames.forEach(n => { if (n) opOptionSet.add(String(n)); });
-    if (!it.opNames.length && it.sessionOperator) opOptionSet.add(String(it.sessionOperator));
-    if (it.kategori) catOptionSet.add(String(it.kategori).trim());
-  });
-  if (!isBlind) {
-    (_dash.mutMasterRows || []).forEach(r => {
-      if (r && r['Kategori']) catOptionSet.add(String(r['Kategori']).trim());
-    });
-  }
-  const allItemsOpt = [...itemOptionMap.values()].sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
-  const allLocsOpt = [...locOptionMap.values()].sort((a, b) => String(a.label ?? '').localeCompare(String(b.label ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
-  const allOpsOpt = [...opOptionSet].sort((a, b) => String(a ?? '').localeCompare(String(b ?? '')));
-  const allCatsOpt = [...catOptionSet].filter(Boolean).sort((a, b) => a.localeCompare(b));
-
   const q = (f.query || '').trim().toLowerCase();
-  const baseRowFiltered = invalidDateRange ? [] : scopedRows.filter(it => {
-    if (f.itemCode && String(it.kode || '').trim().toLowerCase() !== f.itemCode.trim().toLowerCase()) return false;
-    if (f.kategori && String(it.kategori || '').trim().toLowerCase() !== f.kategori.trim().toLowerCase()) return false;
-    if (f.lokasi && it.lokasiKey !== f.lokasi) return false;
-    if (f.operator) {
-      const targetOp = f.operator.toLowerCase();
-      const matchOp = it.opNames.length
-        ? it.opNames.some(n => n.toLowerCase() === targetOp)
-        : (String(it.sessionOperator || '').toLowerCase() === targetOp);
-      if (!matchOp) return false;
-    }
-    if (!dashMatchesCondition(it, f.rowCondition)) return false;
-    if (q) {
-      const extraHay = `${it.hay} ${it.kategori || ''} ${it.sessionDateLabel} ${it.sessionDateKey} ${it.sessionOperator}`.toLowerCase();
-      if (!extraHay.includes(q)) return false;
-    }
-    return true;
-  });
+  const mutMasterLen = _dash.mutMasterRows ? _dash.mutMasterRows.length : 0;
+  const derivedKey = [
+    collectKey,
+    isBlind ? '1' : '0',
+    invalidDateRange ? '1' : '0',
+    f.sessionStatus || 'all',
+    f.sessionId || '',
+    f.dateExact || '',
+    f.dateFrom || '',
+    f.dateTo || '',
+    f.datePreset || 'all',
+    f.itemCode || '',
+    f.kategori || '',
+    f.lokasi || '',
+    f.operator || '',
+    f.rowCondition || '',
+    q,
+    f.rowTab || 'all',
+    mutMasterLen,
+    _dash.warehouseKey || ''
+  ].join('|');
 
-  // Build 3-level Operational Model on filtered active scope
-  const opModel = dashBuildOperationalModel(baseRowFiltered, { blindContext: isBlind });
+  let derived = (_dashDerivedMemo && _dashDerivedMemo.key === derivedKey) ? _dashDerivedMemo.val : null;
+  if (!derived) {
+    const statusFilteredSessions = _dash.sessions.filter(s => {
+      if (s.status === 'aborted') return false;
+      if (f.sessionStatus && f.sessionStatus !== 'all') return s.status === f.sessionStatus;
+      return true;
+    });
+    const sessionDropdownList = statusFilteredSessions.slice();
+    if (f.sessionId && !sessionDropdownList.some(s => s.sessionId === f.sessionId)) {
+      const sel = _dash.sessions.find(s => s.sessionId === f.sessionId);
+      if (sel) sessionDropdownList.unshift(sel);
+    }
+
+    const dateMap = new Map();
+    sessionDropdownList.forEach(s => {
+      const dk = s.dateKey || '';
+      if (!dk) return;
+      if (!dateMap.has(dk)) dateMap.set(dk, { key: dk, label: dashFmtDateOnly(dk), sessionCount: 0 });
+      dateMap.get(dk).sessionCount++;
+    });
+    if (f.dateExact && !dateMap.has(f.dateExact)) {
+      dateMap.set(f.dateExact, { key: f.dateExact, label: dashFmtDateOnly(f.dateExact), sessionCount: 0 });
+    }
+    const allDateList = [...dateMap.values()].sort((a, b) => String(b.key ?? '').localeCompare(String(a.key ?? '')));
+
+    const itemOptionMap = new Map();
+    const locOptionMap = new Map();
+    const opOptionSet = new Set();
+    const catOptionSet = new Set();
+    scopedRows.forEach(it => {
+      const codeStr = String(it.kode ?? '').trim();
+      const ck = codeStr.toLowerCase();
+      if (ck) {
+        if (!itemOptionMap.has(ck)) itemOptionMap.set(ck, { code: codeStr, name: String(it.nama ?? ''), count: 0 });
+        itemOptionMap.get(ck).count++;
+      }
+      if (!locOptionMap.has(it.lokasiKey)) locOptionMap.set(it.lokasiKey, { key: it.lokasiKey, label: String(it.lokasi ?? ''), count: 0 });
+      locOptionMap.get(it.lokasiKey).count++;
+      it.opNames.forEach(n => { if (n) opOptionSet.add(String(n)); });
+      if (!it.opNames.length && it.sessionOperator) opOptionSet.add(String(it.sessionOperator));
+      if (it.kategori) catOptionSet.add(String(it.kategori).trim());
+    });
+    if (!isBlind) {
+      (_dash.mutMasterRows || []).forEach(r => {
+        if (r && r['Kategori']) catOptionSet.add(String(r['Kategori']).trim());
+      });
+    }
+    const allItemsOpt = [...itemOptionMap.values()].sort((a, b) => String(a.code ?? '').localeCompare(String(b.code ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
+    const allLocsOpt = [...locOptionMap.values()].sort((a, b) => String(a.label ?? '').localeCompare(String(b.label ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
+    const allOpsOpt = [...opOptionSet].sort((a, b) => String(a ?? '').localeCompare(String(b ?? '')));
+    const allCatsOpt = [...catOptionSet].filter(Boolean).sort((a, b) => a.localeCompare(b));
+
+    const itemCodeLow = f.itemCode ? f.itemCode.trim().toLowerCase() : '';
+    const katLow = f.kategori ? f.kategori.trim().toLowerCase() : '';
+    const opLow = f.operator ? f.operator.toLowerCase() : '';
+    const baseRowFiltered = invalidDateRange ? [] : scopedRows.filter(it => {
+      if (itemCodeLow && String(it.kode || '').trim().toLowerCase() !== itemCodeLow) return false;
+      if (katLow && String(it.kategori || '').trim().toLowerCase() !== katLow) return false;
+      if (f.lokasi && it.lokasiKey !== f.lokasi) return false;
+      if (opLow) {
+        const matchOp = it.opNames.length
+          ? it.opNames.some(n => n.toLowerCase() === opLow)
+          : (String(it.sessionOperator || '').toLowerCase() === opLow);
+        if (!matchOp) return false;
+      }
+      if (!dashMatchesCondition(it, f.rowCondition)) return false;
+      if (q) {
+        const extraHay = `${it.hay} ${it.kategori || ''} ${it.sessionDateLabel} ${it.sessionDateKey} ${it.sessionOperator}`.toLowerCase();
+        if (!extraHay.includes(q)) return false;
+      }
+      return true;
+    });
+
+    const opModel = dashBuildOperationalModel(baseRowFiltered, { blindContext: isBlind });
+    const covCounts = {
+      all: opModel.items.length,
+      with_qty: opModel.items.filter(x => x.itemStatus === 'COUNTED_WITH_QTY').length,
+      zero: opModel.items.filter(x => x.itemStatus === 'COUNTED_ZERO').length,
+      partial: opModel.items.filter(x => x.itemStatus === 'PARTIALLY_COUNTED').length,
+      not_counted: opModel.items.filter(x => x.itemStatus === 'NOT_COUNTED').length,
+      rak_added: opModel.items.filter(x => x.rakAddedCount > 0).length,
+      recount: isBlind ? 0 : opModel.items.filter(x => x.needRecountCount > 0).length
+    };
+
+    const tabCounts = {
+      all: baseRowFiltered.length,
+      diff: isBlind ? 0 : baseRowFiltered.filter(x => x.isDiff).length,
+      recount: isBlind ? 0 : baseRowFiltered.filter(x => x.needRecount).length,
+      match: isBlind ? 0 : baseRowFiltered.filter(x => x.hasValue && x.statusKey === 'match').length,
+      pending: baseRowFiltered.filter(x => !x.hasValue).length
+    };
+
+    const filtered = baseRowFiltered.filter(it => {
+      if (f.rowTab === 'diff' && (isBlind || !it.isDiff)) return false;
+      if (f.rowTab === 'recount' && (isBlind || !it.needRecount)) return false;
+      if (f.rowTab === 'match' && (isBlind || !(it.hasValue && it.statusKey === 'match'))) return false;
+      if (f.rowTab === 'pending' && it.hasValue) return false;
+      return true;
+    });
+
+    let totalSistem = 0, unmaskedTotalFisik = 0, hasUnmaskedSistem = false;
+    let unmaskedCountedRows = 0, accurateRows = 0, ledgerRowCount = 0;
+    filtered.forEach(it => {
+      const rowBlind = isBlind || !!it.blindMasked;
+      if (!rowBlind) {
+        hasUnmaskedSistem = true;
+        totalSistem += (Number(it.sistem) || 0);
+      }
+      if (!rowBlind && it.hasLedgerRow) ledgerRowCount++;
+      if (it.hasValue && it.fisik !== null && !rowBlind) {
+        unmaskedTotalFisik += it.fisik;
+        unmaskedCountedRows++;
+        if (it.statusKey === 'match' || it.statusKey === 'minor') accurateRows++;
+      }
+    });
+
+    const hasRowLevelFilter = !!(f.itemCode || f.kategori || f.lokasi || f.operator || f.rowCondition || f.rowTab !== 'all' || q);
+    const useUnitIra = !isBlind && !hasRowLevelFilter && !invalidDateRange && unmaskedUnitCounted > 0 && ledgerRowCount === 0;
+    const iraVal = isBlind ? null : (useUnitIra
+      ? Math.round((unmaskedUnitAccurate / unmaskedUnitCounted) * 1000) / 10
+      : (unmaskedCountedRows > 0 ? Math.round((accurateRows / unmaskedCountedRows) * 1000) / 10 : null));
+    const netSelisih = (!isBlind && hasUnmaskedSistem) ? (unmaskedTotalFisik - totalSistem) : null;
+    const netSign = (netSelisih !== null && netSelisih > 0) ? '+' : '';
+
+    const periodSummaryLabel = f.dateExact
+      ? dashFmtDateOnly(f.dateExact)
+      : ((f.dateFrom || f.dateTo)
+        ? `${f.dateFrom || '...'} s/d ${f.dateTo || '...'}`
+        : (f.datePreset === 'today' ? 'Hari Ini' : (f.datePreset === '7d' ? '7 Hari Terakhir' : (f.datePreset === '30d' ? '30 Hari Terakhir' : 'Semua Tanggal'))));
+
+    const kpi = opModel.kpis;
+    const unitBreakTx = opModel.unitTotals.length
+      ? opModel.unitTotals.slice(0, 5).map(u => `${fmtNumId(u.qty)}${u.unit && u.unit !== '-' ? ' ' + u.unit : ''}`).join(' · ')
+      : '0';
+    const activeSesText = activeScopeMode === 'multi'
+      ? `Gabungan Multi-Sesi (${activeScopeSessions.length} sesi)`
+      : (activeScopeSessions[0] ? `${activeScopeSessions[0].status === 'shared' ? 'Sesi Bersama Live' : (activeScopeSessions[0].status === 'draft' ? 'Draft' : 'Final')} · ${dashFmtDateOnly(activeScopeSessions[0].dateKey)} · ${activeScopeSessions[0].operator || '-'}` : 'Belum ada sesi');
+    const summaryLines = [
+      `*RINGKASAN STO OPERASIONAL — ${accName}*`,
+      `Cakupan Sesi: ${activeSesText}`,
+      `Item Terhitung: ${kpi.countedItems}/${kpi.totalItems} (Ada Fisik: ${kpi.countedWithQtyItems}, Fisik 0: ${kpi.countedZeroItems}, Sebagian: ${kpi.partialItems}, Belum: ${kpi.notCountedItems})`,
+      `Total Qty Fisik: ${unitBreakTx}`,
+      `Cakupan Lokasi: ${kpi.countedBins}/${kpi.totalBins} rak${kpi.rakAddedBins ? ` (${kpi.rakAddedBins} temuan rak baru)` : ''}${kpi.unsyncedItems ? ` · ${kpi.unsyncedItems} item belum sinkron` : ''}`
+    ];
+    if (!isBlind && netSelisih !== null) {
+      summaryLines.push(`IRA: ${iraVal !== null ? iraVal + '%' : '–'} | Sistem: ${fmtNumId(totalSistem)} | Selisih bersih: ${netSign}${fmtNumId(netSelisih)} | Perlu Ulang: ${kpi.needRecountItems} item`);
+    } else if (isBlind) {
+      summaryLines.push('Mode Blind Count aktif: Qty Sistem & Selisih disembunyikan');
+    }
+    const topActualItems = opModel.items.filter(x => x.hasCountedBin).slice(0, 8);
+    if (topActualItems.length) {
+      summaryLines.push('Ringkasan Item Aktual & Lokasi:');
+      topActualItems.forEach((it, idx) => {
+        const locs = it.locations.filter(l => l.locStatus !== 'NOT_COUNTED').map(l => `${l.lokasi}: ${fmtNumId(l.displayQty)}`).join(', ');
+        summaryLines.push(`${idx + 1}. ${it.kode} (${it.nama}): ${fmtNumId(it.displayQty)}${it.unit ? ' ' + it.unit : ''} [${locs || 'Belum dihitung'}]`);
+      });
+    }
+
+    const dashAdvSec1Html = `
+      <div class="dash-filter-lbl">
+        <span>1. Filter Tanggal &amp; Sesi STO</span>
+        <span style="font-size:12px;font-weight:600;color:var(--tx3)">Periode: <b style="color:var(--tx)">${esc(periodSummaryLabel)}</b></span>
+      </div>
+      <div class="dash-filter-grid">
+        <div>
+          <label class="dash-field-lbl" for="dash-f-session">Pilih Sesi STO</label>
+          <select id="dash-f-session" class="field-input" data-change="dash-filter" data-filter-key="sessionId">
+            <option value="">Otomatis (${activeScopeMode === 'multi' ? 'Gabungan Semua' : 'Sesi Aktif / Terbaru'})</option>
+            ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="dash-field-lbl" for="dash-f-status">Status Sesi</label>
+          <select id="dash-f-status" class="field-input" data-change="dash-filter" data-filter-key="sessionStatus">
+            <option value="all" ${!f.sessionStatus || f.sessionStatus === 'all' ? 'selected' : ''}>Semua Status (Final + Live)</option>
+            <option value="final" ${f.sessionStatus === 'final' ? 'selected' : ''}>Hanya Final (Selesai)</option>
+            <option value="draft" ${f.sessionStatus === 'draft' ? 'selected' : ''}>Hanya Draft</option>
+            <option value="shared" ${f.sessionStatus === 'shared' ? 'selected' : ''}>Hanya Sesi Bersama (Live)</option>
+          </select>
+        </div>
+        <div>
+          <label class="dash-field-lbl" for="dash-f-dateexact">Pilih Tanggal STO</label>
+          <select id="dash-f-dateexact" class="field-input" data-change="dash-filter" data-filter-key="dateExact">
+            <option value="">Semua Tanggal (${allDateList.length})</option>
+            ${allDateList.map(d => `<option value="${esc(d.key)}" ${f.dateExact === d.key ? 'selected' : ''}>${esc(d.label)} (${d.sessionCount} sesi)</option>`).join('')}
+          </select>
+        </div>
+        <div>
+          <label class="dash-field-lbl" for="dash-f-from">Dari Tanggal</label>
+          <input type="date" id="dash-f-from" class="field-input" value="${esc(f.dateFrom)}" data-change="dash-filter" data-filter-key="dateFrom">
+        </div>
+        <div>
+          <label class="dash-field-lbl" for="dash-f-to">Sampai Tanggal</label>
+          <input type="date" id="dash-f-to" class="field-input" value="${esc(f.dateTo)}" data-change="dash-filter" data-filter-key="dateTo">
+        </div>
+      </div>`;
+
+    const dashAdvItemHtml = `
+      <label class="dash-field-lbl" for="dash-f-item">Material</label>
+      <select id="dash-f-item" class="field-input" data-change="dash-filter" data-filter-key="itemCode" data-skip-autoload="1">
+        <option value="">Semua Material (${allItemsOpt.length})</option>
+        ${allItemsOpt.map(it => `<option value="${esc(it.code)}" ${f.itemCode.toLowerCase() === it.code.toLowerCase() ? 'selected' : ''}>${esc(it.code)} — ${esc(it.name)} (${it.count})</option>`).join('')}
+      </select>`;
+
+    const dashAdvLokasiHtml = `
+      <label class="dash-field-lbl" for="dash-f-lokasi">Lokasi / Rak</label>
+      <select id="dash-f-lokasi" class="field-input" data-change="dash-filter" data-filter-key="lokasi" data-skip-autoload="1">
+        <option value="">Semua Lokasi (${allLocsOpt.length})</option>
+        ${allLocsOpt.map(l => `<option value="${esc(l.key)}" ${f.lokasi === l.key ? 'selected' : ''}>${esc(l.label)} (${l.count})</option>`).join('')}
+      </select>`;
+
+    const dashAdvOperatorHtml = `
+      <label class="dash-field-lbl" for="dash-f-operator">Operator</label>
+      <select id="dash-f-operator" class="field-input" data-change="dash-filter" data-filter-key="operator" data-skip-autoload="1">
+        <option value="">Semua Operator (${allOpsOpt.length})</option>
+        ${allOpsOpt.map(op => `<option value="${esc(op)}" ${f.operator.toLowerCase() === op.toLowerCase() ? 'selected' : ''}>${esc(op)}</option>`).join('')}
+      </select>`;
+
+    const dashAdvKategoriHtml = `
+      <label class="dash-field-lbl" for="dash-f-kategori">Kategori</label>
+      <select id="dash-f-kategori" class="field-input" data-change="dash-filter" data-filter-key="kategori" data-skip-autoload="1">
+        <option value="">Semua Kategori (${allCatsOpt.length})</option>
+        ${allCatsOpt.map(c => `<option value="${esc(c)}" ${f.kategori.toLowerCase() === c.toLowerCase() ? 'selected' : ''}>${esc(c)}</option>`).join('')}
+      </select>`;
+
+    const dashAdvCondHtml = `
+      <label class="dash-field-lbl" for="dash-f-cond">Kondisi Operasional</label>
+      <select id="dash-f-cond" class="field-input" data-change="dash-filter" data-filter-key="rowCondition" data-skip-autoload="1">
+        <option value="">Semua Kondisi</option>
+        <option value="tagged" ${f.rowCondition === 'tagged' ? 'selected' : ''}>Memiliki No Tag STO</option>
+        <option value="rakAdded" ${f.rowCondition === 'rakAdded' ? 'selected' : ''}>Temuan Lokasi Baru</option>
+        <option value="newItem" ${f.rowCondition === 'newItem' ? 'selected' : ''}>Item Baru (Luar Master)</option>
+        <option value="moved" ${f.rowCondition === 'moved' ? 'selected' : ''}>Pindah Lokasi</option>
+        <option value="zeroFisik" ${f.rowCondition === 'zeroFisik' ? 'selected' : ''}>Qty Fisik = 0</option>
+        <option value="aged180" ${f.rowCondition === 'aged180' ? 'selected' : ''}>Stok Lama (≥180 hari)</option>
+        ${!isBlind ? `
+          <option value="selisih" ${f.rowCondition === 'selisih' ? 'selected' : ''}>Hanya Baris Berselisih</option>
+          <option value="zeroSistem" ${f.rowCondition === 'zeroSistem' ? 'selected' : ''}>Qty Sistem = 0</option>
+          <option value="unverifiedRecount" ${f.rowCondition === 'unverifiedRecount' ? 'selected' : ''}>Wajib Ulang Belum Verifikasi</option>` : ''}
+      </select>`;
+
+    derived = {
+      sessionDropdownList,
+      baseRowFiltered,
+      opModel,
+      covCounts,
+      tabCounts,
+      filtered,
+      iraVal,
+      summaryText: summaryLines.join('\n'),
+      dashAdvSec1Html,
+      dashAdvItemHtml,
+      dashAdvLokasiHtml,
+      dashAdvOperatorHtml,
+      dashAdvKategoriHtml,
+      dashAdvCondHtml
+    };
+    _dashDerivedMemo = { key: derivedKey, val: derived };
+  }
+
+  const {
+    sessionDropdownList,
+    baseRowFiltered,
+    opModel,
+    covCounts,
+    tabCounts,
+    filtered,
+    iraVal,
+    summaryText,
+    dashAdvSec1Html,
+    dashAdvItemHtml,
+    dashAdvLokasiHtml,
+    dashAdvOperatorHtml,
+    dashAdvKategoriHtml,
+    dashAdvCondHtml
+  } = derived;
   _dash.lastOpModel = opModel;
+  _dash.lastFilteredItems = filtered;
+  _dash.lastSummaryText = summaryText;
 
-  const covCounts = {
-    all: opModel.items.length,
-    with_qty: opModel.items.filter(x => x.itemStatus === 'COUNTED_WITH_QTY').length,
-    zero: opModel.items.filter(x => x.itemStatus === 'COUNTED_ZERO').length,
-    partial: opModel.items.filter(x => x.itemStatus === 'PARTIALLY_COUNTED').length,
-    not_counted: opModel.items.filter(x => x.itemStatus === 'NOT_COUNTED').length,
-    rak_added: opModel.items.filter(x => x.rakAddedCount > 0).length,
-    recount: isBlind ? 0 : opModel.items.filter(x => x.needRecountCount > 0).length
-  };
-
-  const opFilteredItems = opModel.items.filter(it => {
+  const opFilteredItems = f.covTab === 'all' ? opModel.items : opModel.items.filter(it => {
     if (f.covTab === 'with_qty') return it.itemStatus === 'COUNTED_WITH_QTY';
     if (f.covTab === 'zero') return it.itemStatus === 'COUNTED_ZERO';
     if (f.covTab === 'partial') return it.itemStatus === 'PARTIALLY_COUNTED';
@@ -1846,131 +2387,7 @@ function renderDashboard() {
   });
   _dash.lastFilteredOpItems = opFilteredItems;
 
-  const tabCounts = {
-    all: baseRowFiltered.length,
-    diff: isBlind ? 0 : baseRowFiltered.filter(x => x.isDiff).length,
-    recount: isBlind ? 0 : baseRowFiltered.filter(x => x.needRecount).length,
-    match: isBlind ? 0 : baseRowFiltered.filter(x => x.hasValue && x.statusKey === 'match').length,
-    pending: baseRowFiltered.filter(x => !x.hasValue).length
-  };
-
-  const filtered = baseRowFiltered.filter(it => {
-    if (f.rowTab === 'diff' && (isBlind || !it.isDiff)) return false;
-    if (f.rowTab === 'recount' && (isBlind || !it.needRecount)) return false;
-    if (f.rowTab === 'match' && (isBlind || !(it.hasValue && it.statusKey === 'match'))) return false;
-    if (f.rowTab === 'pending' && it.hasValue) return false;
-    return true;
-  });
-  _dash.lastFilteredItems = filtered;
-
-  const sortedRows = filtered.slice();
-  const dir = _dash.sortDir === 'asc' ? 1 : -1;
-  sortedRows.sort((a, b) => {
-    if (_dash.sortBy === 'date') return dir * String(a.sessionUpdatedAt || a.sessionDateKey || '').localeCompare(String(b.sessionUpdatedAt || b.sessionDateKey || '')) || (a.no - b.no);
-    if (_dash.sortBy === 'material') return dir * (`${a.kode ?? ''} ${a.nama ?? ''}`).localeCompare(`${b.kode ?? ''} ${b.nama ?? ''}`);
-    if (_dash.sortBy === 'lokasi') return dir * String(a.lokasi ?? '').localeCompare(String(b.lokasi ?? ''), undefined, { numeric: true });
-    if (_dash.sortBy === 'sistem' && !isBlind) return dir * ((a.sistem ?? -1) - (b.sistem ?? -1));
-    if (_dash.sortBy === 'fisik') return dir * ((a.fisik ?? -1) - (b.fisik ?? -1));
-    if (_dash.sortBy === 'selisih' && !isBlind) return dir * (Math.abs(a.selisih || 0) - Math.abs(b.selisih || 0));
-    return a.no - b.no;
-  });
-
-  // Aggregate metrics for Audit tab + Trend Chart (always blind-safe)
-  let totalSistem = 0, totalFisik = 0, unmaskedTotalFisik = 0, hasUnmaskedSistem = false;
-  let unmaskedCountedRows = 0, accurateRows = 0, ledgerRowCount = 0;
-  const dateAgg = new Map();
-
-  filtered.forEach(it => {
-    const rowBlind = isBlind || !!it.blindMasked;
-    if (!rowBlind) {
-      hasUnmaskedSistem = true;
-      totalSistem += (Number(it.sistem) || 0);
-    }
-    if (!rowBlind && it.hasLedgerRow) ledgerRowCount++;
-    if (it.hasValue && it.fisik !== null) {
-      totalFisik += it.fisik;
-      if (!rowBlind) {
-        unmaskedTotalFisik += it.fisik;
-        unmaskedCountedRows++;
-        if (it.statusKey === 'match' || it.statusKey === 'minor') accurateRows++;
-      }
-    }
-
-    const dk = it.sessionDateKey || 'tanpa-tanggal';
-    let da = dateAgg.get(dk);
-    if (!da) {
-      da = { key: dk, label: it.sessionDateLabel || '-', rowCount: 0, counted: 0, unmaskedCounted: 0, blindMaskedRows: 0, hasUnmasked: false, match: 0, minor: 0, recount: 0, pending: 0, aged180: 0, totalSistem: 0, totalFisik: 0, unmaskedFisik: 0, sessions: new Set() };
-      dateAgg.set(dk, da);
-    }
-    da.rowCount++;
-    da.sessions.add(it.sessionId);
-    if (rowBlind) da.blindMaskedRows++;
-    else {
-      da.hasUnmasked = true;
-      da.totalSistem += (Number(it.sistem) || 0);
-    }
-    if (it.isAged180) da.aged180++;
-    if (it.hasValue) {
-      da.counted++;
-      da.totalFisik += (it.fisik || 0);
-      if (!rowBlind) {
-        da.unmaskedCounted++;
-        da.unmaskedFisik += (it.fisik || 0);
-        if (it.statusKey === 'match') da.match++;
-        else if (it.statusKey === 'minor') da.minor++;
-        else da.recount++;
-      }
-    } else da.pending++;
-  });
-
-  const hasRowLevelFilter = !!(f.itemCode || f.kategori || f.lokasi || f.operator || f.rowCondition || f.rowTab !== 'all' || q);
-  const useUnitIra = !isBlind && !hasRowLevelFilter && !invalidDateRange && unmaskedUnitCounted > 0 && ledgerRowCount === 0;
-  const iraVal = isBlind ? null : (useUnitIra
-    ? Math.round((unmaskedUnitAccurate / unmaskedUnitCounted) * 1000) / 10
-    : (unmaskedCountedRows > 0 ? Math.round((accurateRows / unmaskedCountedRows) * 1000) / 10 : null));
-  const netSelisih = (!isBlind && hasUnmaskedSistem) ? (unmaskedTotalFisik - totalSistem) : null;
-  const netSign = (netSelisih !== null && netSelisih > 0) ? '+' : '';
-
-  const dateSummaryList = [...dateAgg.values()].sort((a, b) => String(b.key ?? '').localeCompare(String(a.key ?? '')));
-  const trendDates = dateSummaryList.filter(d => d.key && d.key !== 'tanpa-tanggal').slice().sort((a, b) => String(a.key ?? '').localeCompare(String(b.key ?? '')));
-  const trendSvgHtml = buildDashTrendSvg(trendDates, _dash.chartMode, f.dateExact, isBlind);
-
-  const periodSummaryLabel = f.dateExact
-    ? dashFmtDateOnly(f.dateExact)
-    : ((f.dateFrom || f.dateTo)
-      ? `${f.dateFrom || '...'} s/d ${f.dateTo || '...'}`
-      : (f.datePreset === 'today' ? 'Hari Ini' : (f.datePreset === '7d' ? '7 Hari Terakhir' : (f.datePreset === '30d' ? '30 Hari Terakhir' : 'Semua Tanggal'))));
-
-  // Operational Clipboard Summary (Blind-safe!)
   const kpi = opModel.kpis;
-  const unitBreakTx = opModel.unitTotals.length
-    ? opModel.unitTotals.slice(0, 5).map(u => `${fmtNumId(u.qty)}${u.unit && u.unit !== '-' ? ' ' + u.unit : ''}`).join(' · ')
-    : '0';
-  const activeSesText = activeScopeMode === 'multi'
-    ? `Gabungan Multi-Sesi (${activeScopeSessions.length} sesi)`
-    : (activeScopeSessions[0] ? `${activeScopeSessions[0].status === 'shared' ? 'Sesi Bersama Live' : (activeScopeSessions[0].status === 'draft' ? 'Draft' : 'Final')} · ${dashFmtDateOnly(activeScopeSessions[0].dateKey)} · ${activeScopeSessions[0].operator || '-'}` : 'Belum ada sesi');
-  const summaryLines = [
-    `*RINGKASAN STO OPERASIONAL — ${accName}*`,
-    `Cakupan Sesi: ${activeSesText}`,
-    `Item Terhitung: ${kpi.countedItems}/${kpi.totalItems} (Ada Fisik: ${kpi.countedWithQtyItems}, Fisik 0: ${kpi.countedZeroItems}, Sebagian: ${kpi.partialItems}, Belum: ${kpi.notCountedItems})`,
-    `Total Qty Fisik: ${unitBreakTx}`,
-    `Cakupan Lokasi: ${kpi.countedBins}/${kpi.totalBins} rak${kpi.rakAddedBins ? ` (${kpi.rakAddedBins} temuan rak baru)` : ''}${kpi.unsyncedItems ? ` · ${kpi.unsyncedItems} item belum sinkron` : ''}`
-  ];
-  if (!isBlind && netSelisih !== null) {
-    summaryLines.push(`IRA: ${iraVal !== null ? iraVal + '%' : '–'} | Sistem: ${fmtNumId(totalSistem)} | Selisih bersih: ${netSign}${fmtNumId(netSelisih)} | Perlu Ulang: ${kpi.needRecountItems} item`);
-  } else if (isBlind) {
-    summaryLines.push('Mode Blind Count aktif: Qty Sistem & Selisih disembunyikan');
-  }
-  const topActualItems = opModel.items.filter(x => x.hasCountedBin).slice(0, 8);
-  if (topActualItems.length) {
-    summaryLines.push('Ringkasan Item Aktual & Lokasi:');
-    topActualItems.forEach((it, idx) => {
-      const locs = it.locations.filter(l => l.locStatus !== 'NOT_COUNTED').map(l => `${l.lokasi}: ${fmtNumId(l.displayQty)}`).join(', ');
-      summaryLines.push(`${idx + 1}. ${it.kode} (${it.nama}): ${fmtNumId(it.displayQty)}${it.unit ? ' ' + it.unit : ''} [${locs || 'Belum dihitung'}]`);
-    });
-  }
-  _dash.lastSummaryText = summaryLines.join('\n');
-
   // Top Header & Session Scope Control
   const activeHeadSess = activeScopeSessions[0] || null;
   const hasAnyUnsynced = activeScopeSessions.some(s => s.hasLocalUnsynced) || kpi.unsyncedItems > 0;
@@ -2048,7 +2465,7 @@ function renderDashboard() {
       ${!isBlind ? `<button type="button" role="tab" aria-selected="${_dash.opTab === 'ledger'}" class="dash-op-tab ${_dash.opTab === 'ledger' ? 'active' : ''}" data-act="dash-click" data-kind="opTab" data-val="ledger">Mutasi &amp; Anomali</button>` : ''}
     </div>`;
 
-  const needPartialBanner = unloadedCount > 0 && (activeScopeMode === 'multi' || _dash.opTab === 'audit' || (!activeScopeSessions.length && matchingSessions.length > 0));
+  const needPartialBanner = unloadedCount > 0 && (activeScopeMode === 'multi' || (!activeScopeSessions.length && matchingSessions.length > 0));
   const dashTopHtml = `
     <div class="dash-hero dash-op-hero">
       <div class="dash-hero-top">
@@ -2070,7 +2487,7 @@ function renderDashboard() {
     ${_dash.error ? `<div class="error-box"><h4>${SVG.warn} Catatan</h4><div style="font-size:12.5px">${esc(_dash.error)}</div></div>` : ''}
     ${invalidDateRange ? `<div class="error-box"><h4>${SVG.warn} Rentang tanggal tidak valid</h4><div style="font-size:12.5px">Tanggal "Dari Tanggal" lebih besar dari "Sampai Tanggal". <button type="button" class="dash-row-btn" data-act="dash-click" data-kind="clearDates">Reset Rentang</button></div></div>` : ''}
     ${(isBlind || hasBlindMaskedSession) ? `<div class="dash-load-notice"><span>${SVG.info} <b>Mode Blind Count aktif</b> — Qty Sistem, Proyeksi, Selisih, dan IRA disembunyikan dari operator hingga sesi selesai/diverifikasi.</span></div>` : ''}
-    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (${_dash.loadDone}/${_dash.loadTotal} sesi)</span></div>` : (needPartialBanner ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}`;
+    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (<span id="dash-load-prog">${_dash.loadDone}/${_dash.loadTotal}</span> sesi)</span></div>` : (needPartialBanner ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}`;
 
   // Filter Drawer Helpers
   const hasAnyFilter = !!(f.datePreset !== 'all' || f.dateExact || f.dateFrom || f.dateTo || (f.sessionStatus && f.sessionStatus !== 'all') || f.sessionId || f.scopeMode !== 'latest' || f.itemCode || f.kategori || f.query || f.rowTab !== 'all' || f.covTab !== 'all' || f.lokasi || f.operator || f.rowCondition);
@@ -2086,90 +2503,7 @@ function renderDashboard() {
 
   const dashMobActionsHtml = `
     <button type="button" class="dash-mobile-filter-btn ${f.covTab === 'not_counted' ? 'on' : ''}" data-act="dash-click" data-kind="covTab" data-val="${f.covTab === 'not_counted' ? 'all' : 'not_counted'}">Belum (${covCounts.not_counted})</button>
-    <button type="button" id="dash-mobile-filter-btn" class="dash-mobile-filter-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" data-act="dash-toggle-mobile-filter" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">Filter${dashAdvFilterCount > 0 ? ` (${dashAdvFilterCount})` : ''}</button>`;
-
-  const dashAdvSec1Html = `
-    <div class="dash-filter-lbl">
-      <span>1. Filter Tanggal &amp; Sesi STO</span>
-      <span style="font-size:12px;font-weight:600;color:var(--tx3)">Periode: <b style="color:var(--tx)">${esc(periodSummaryLabel)}</b></span>
-    </div>
-    <div class="dash-filter-grid">
-      <div>
-        <label class="dash-field-lbl" for="dash-f-session">Pilih Sesi STO</label>
-        <select id="dash-f-session" class="field-input" data-change="dash-filter" data-filter-key="sessionId">
-          <option value="">Otomatis (${activeScopeMode === 'multi' ? 'Gabungan Semua' : 'Sesi Aktif / Terbaru'})</option>
-          ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
-        </select>
-      </div>
-      <div>
-        <label class="dash-field-lbl" for="dash-f-status">Status Sesi</label>
-        <select id="dash-f-status" class="field-input" data-change="dash-filter" data-filter-key="sessionStatus">
-          <option value="all" ${!f.sessionStatus || f.sessionStatus === 'all' ? 'selected' : ''}>Semua Status (Final + Live)</option>
-          <option value="final" ${f.sessionStatus === 'final' ? 'selected' : ''}>Hanya Final (Selesai)</option>
-          <option value="draft" ${f.sessionStatus === 'draft' ? 'selected' : ''}>Hanya Draft</option>
-          <option value="shared" ${f.sessionStatus === 'shared' ? 'selected' : ''}>Hanya Sesi Bersama (Live)</option>
-        </select>
-      </div>
-      <div>
-        <label class="dash-field-lbl" for="dash-f-dateexact">Pilih Tanggal STO</label>
-        <select id="dash-f-dateexact" class="field-input" data-change="dash-filter" data-filter-key="dateExact">
-          <option value="">Semua Tanggal (${allDateList.length})</option>
-          ${allDateList.map(d => `<option value="${esc(d.key)}" ${f.dateExact === d.key ? 'selected' : ''}>${esc(d.label)} (${d.sessionCount} sesi)</option>`).join('')}
-        </select>
-      </div>
-      <div>
-        <label class="dash-field-lbl" for="dash-f-from">Dari Tanggal</label>
-        <input type="date" id="dash-f-from" class="field-input" value="${esc(f.dateFrom)}" data-change="dash-filter" data-filter-key="dateFrom">
-      </div>
-      <div>
-        <label class="dash-field-lbl" for="dash-f-to">Sampai Tanggal</label>
-        <input type="date" id="dash-f-to" class="field-input" value="${esc(f.dateTo)}" data-change="dash-filter" data-filter-key="dateTo">
-      </div>
-    </div>`;
-
-  const dashAdvItemHtml = `
-    <label class="dash-field-lbl" for="dash-f-item">Material</label>
-    <select id="dash-f-item" class="field-input" data-change="dash-filter" data-filter-key="itemCode" data-skip-autoload="1">
-      <option value="">Semua Material (${allItemsOpt.length})</option>
-      ${allItemsOpt.map(it => `<option value="${esc(it.code)}" ${f.itemCode.toLowerCase() === it.code.toLowerCase() ? 'selected' : ''}>${esc(it.code)} — ${esc(it.name)} (${it.count})</option>`).join('')}
-    </select>`;
-
-  const dashAdvLokasiHtml = `
-    <label class="dash-field-lbl" for="dash-f-lokasi">Lokasi / Rak</label>
-    <select id="dash-f-lokasi" class="field-input" data-change="dash-filter" data-filter-key="lokasi" data-skip-autoload="1">
-      <option value="">Semua Lokasi (${allLocsOpt.length})</option>
-      ${allLocsOpt.map(l => `<option value="${esc(l.key)}" ${f.lokasi === l.key ? 'selected' : ''}>${esc(l.label)} (${l.count})</option>`).join('')}
-    </select>`;
-
-  const dashAdvOperatorHtml = `
-    <label class="dash-field-lbl" for="dash-f-operator">Operator</label>
-    <select id="dash-f-operator" class="field-input" data-change="dash-filter" data-filter-key="operator" data-skip-autoload="1">
-      <option value="">Semua Operator (${allOpsOpt.length})</option>
-      ${allOpsOpt.map(op => `<option value="${esc(op)}" ${f.operator.toLowerCase() === op.toLowerCase() ? 'selected' : ''}>${esc(op)}</option>`).join('')}
-    </select>`;
-
-  const dashAdvKategoriHtml = `
-    <label class="dash-field-lbl" for="dash-f-kategori">Kategori</label>
-    <select id="dash-f-kategori" class="field-input" data-change="dash-filter" data-filter-key="kategori" data-skip-autoload="1">
-      <option value="">Semua Kategori (${allCatsOpt.length})</option>
-      ${allCatsOpt.map(c => `<option value="${esc(c)}" ${f.kategori.toLowerCase() === c.toLowerCase() ? 'selected' : ''}>${esc(c)}</option>`).join('')}
-    </select>`;
-
-  const dashAdvCondHtml = `
-    <label class="dash-field-lbl" for="dash-f-cond">Kondisi Operasional</label>
-    <select id="dash-f-cond" class="field-input" data-change="dash-filter" data-filter-key="rowCondition" data-skip-autoload="1">
-      <option value="">Semua Kondisi</option>
-      <option value="tagged" ${f.rowCondition === 'tagged' ? 'selected' : ''}>Memiliki No Tag STO</option>
-      <option value="rakAdded" ${f.rowCondition === 'rakAdded' ? 'selected' : ''}>Temuan Lokasi Baru</option>
-      <option value="newItem" ${f.rowCondition === 'newItem' ? 'selected' : ''}>Item Baru (Luar Master)</option>
-      <option value="moved" ${f.rowCondition === 'moved' ? 'selected' : ''}>Pindah Lokasi</option>
-      <option value="zeroFisik" ${f.rowCondition === 'zeroFisik' ? 'selected' : ''}>Qty Fisik = 0</option>
-      <option value="aged180" ${f.rowCondition === 'aged180' ? 'selected' : ''}>Stok Lama (≥180 hari)</option>
-      ${!isBlind ? `
-        <option value="selisih" ${f.rowCondition === 'selisih' ? 'selected' : ''}>Hanya Baris Berselisih</option>
-        <option value="zeroSistem" ${f.rowCondition === 'zeroSistem' ? 'selected' : ''}>Qty Sistem = 0</option>
-        <option value="unverifiedRecount" ${f.rowCondition === 'unverifiedRecount' ? 'selected' : ''}>Wajib Ulang Belum Verifikasi</option>` : ''}
-    </select>`;
+    <button type="button" id="dash-mobile-filter-btn" data-filter-count="${dashAdvFilterCount}" class="dash-mobile-filter-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" data-act="dash-toggle-mobile-filter" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">Filter${dashAdvFilterCount > 0 ? ` (${dashAdvFilterCount})` : ''}</button>`;
 
   const covTabsStripHtml = `
     <div class="sto-rpt-tabs dash-cov-strip" role="tablist" aria-label="Filter cakupan item">
@@ -2195,7 +2529,7 @@ function renderDashboard() {
       <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;width:100%">
         <span style="font-size:12px;color:var(--tx3)">${activeScopeParts.length ? `Cakupan terfilter: <b style="color:var(--tx)">${esc(activeScopeParts.join(' · '))}</b>` : 'Menampilkan seluruh item pada cakupan sesi aktif'}</span>
         <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-          ${_dash.expandedItems.size ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0;${_dash.expandedItems.size ? '' : 'display:none'}" data-dash-collapse="sec3" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>
           ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
         </div>
       </div>`
@@ -2211,102 +2545,8 @@ function renderDashboard() {
         ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
       </div>`;
 
-  const dashTagSpotlightHtml = buildTagSpotlightHtml(_dash.opTab === 'actual' ? baseRowFiltered : filtered, f.query, { showSessionBtn: true });
-
-  // Helper: Level 3 Count Records panel
-  const renderLevel3Html = (loc) => {
-    const recs = loc.countRecords || [];
-    if (!recs.length) {
-      return `<div class="dash-lvl3-empty">Belum ada catatan hitungan fisik untuk lokasi ini.</div>`;
-    }
-    return `
-      <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan fisik ${esc(loc.lokasi)}">
-        <div class="dash-lvl3-head">
-          <span>Rincian Hitungan Fisik (${recs.length} catatan)</span>
-          <span class="tnum">Total lokasi: <b>${fmtNumId(loc.displayQty)}</b></span>
-        </div>
-        ${recs.map(rec => {
-          const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
-          const metaParts = [
-            rec.batch ? `Batch ${esc(rec.batch)}` : '',
-            rec.method ? esc(rec.method) : '',
-            rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
-            timeStr ? esc(timeStr) : '',
-            activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
-          ].filter(Boolean);
-          return `<div class="dash-lvl3-rec">
-            <div class="dash-lvl3-rec-main">
-              <div class="dash-lvl3-op">
-                <b>${esc(rec.op || '-')}</b>
-                ${rec.isUnsynced ? `<span class="dash-st-chip warn">Belum sinkron</span>` : ''}
-                ${!isBlind && rec.recounted ? `<span class="dash-st-chip ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
-              </div>
-              ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${metaParts.join(' · ')}</div>` : ''}
-              ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
-            </div>
-            <div class="dash-lvl3-qty tnum">${fmtNumId(rec.qty)}</div>
-          </div>`;
-        }).join('')}
-      </div>`;
-  };
-
-  // Helper: Level 2 Location Distribution panel for an item
-  const renderLevel2Html = (it) => {
-    const locs = it.locations || [];
-    return `
-      <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
-        <div class="dash-lvl2-head">
-          <div>
-            <b>Distribusi Lokasi (${locs.length} rak)</b>
-            <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`}</b></span>
-          </div>
-          <div class="dash-lvl2-acts">
-            <button type="button" class="dash-row-btn" data-act="open-stock-card" data-code="${esc(it.kode)}" data-sheet="${esc(_dash.warehouseKey)}" data-blind="${isBlind ? '1' : '0'}">Kartu Stok</button>
-            <button type="button" class="dash-row-btn" data-act="dash-cycle-sku" data-code="${esc(it.kode)}" data-sheet="${esc(_dash.warehouseKey)}">Hitung / Cycle Count</button>
-          </div>
-        </div>
-        <div class="dash-lvl2-list">
-          ${locs.map(loc => {
-            const locOpen = _dash.expandedLocs.has(loc.compositeKey);
-            const stMeta = dashCovStatusMeta(loc.locStatus);
-            const recCount = loc.countRecords ? loc.countRecords.length : 0;
-            const qtyTx = loc.displayQty === null ? '–' : `${fmtNumId(loc.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
-            const flags = [];
-            if (loc.rakAdded) flags.push('Temuan lokasi baru');
-            if (loc.movedFrom && loc.movedFrom !== loc.lokasi) flags.push(`Asal ${esc(loc.movedFrom)}`);
-            if (loc.hasUnsynced) flags.push('Belum sinkron');
-            const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.locCountedRows > 0 ? '-' : 'Belum ada operator');
-            const timeTx = loc.lastCountedAt ? (fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
-            const batchLines = loc.batches.length > 1 || (loc.batches.length === 1 && loc.batches[0].batch)
-              ? loc.batches.map(b => `${b.batch ? `Batch ${esc(b.batch)}` : 'Tanpa Batch'}: ${b.hasCount ? fmtNumId(b.qty) : 'Belum'}`).join(' · ')
-              : '';
-            const metaLine = [
-              esc(opTx),
-              timeTx ? esc(timeTx) : '',
-              loc.tags.length ? `Tag ${esc(loc.tags.join(', '))}` : '',
-              ...flags.map(x => `<span class="dash-flag-inline">${x}</span>`)
-            ].filter(Boolean).join(' · ');
-
-            return `<div class="dash-lvl2-loc ${locOpen ? 'is-open' : ''}">
-              <button type="button" class="dash-lvl2-row-btn" data-act="dash-click" data-kind="toggleLoc" data-val="${esc(loc.compositeKey)}" aria-expanded="${locOpen ? 'true' : 'false'}">
-                <span class="dash-chev ${locOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
-                <div class="dash-lvl2-loc-main">
-                  <div class="dash-lvl2-loc-top">
-                    <span class="dash-lvl2-loc-name">${esc(loc.lokasi)}</span>
-                    <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
-                    <span class="dash-lvl2-recs tnum">${recCount} catatan</span>
-                  </div>
-                  ${batchLines ? `<div class="dash-lvl2-batch tnum">${batchLines}</div>` : ''}
-                  <div class="dash-lvl2-meta tnum">${metaLine}</div>
-                </div>
-                <div class="dash-lvl2-loc-qty tnum ${loc.locStatus === 'NOT_COUNTED' ? 'is-idle' : (loc.locStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyTx}</div>
-              </button>
-              ${locOpen ? renderLevel3Html(loc) : ''}
-            </div>`;
-          }).join('')}
-        </div>
-      </div>`;
-  };
+  const dashTagSpotlightHtml = _dash.opTab === 'ledger' ? '' : buildTagSpotlightHtml(_dash.opTab === 'actual' ? baseRowFiltered : filtered, f.query, { showSessionBtn: true });
+  const lvlOpts = { activeScopeMode, isBlind, warehouseKey: _dash.warehouseKey };
 
   let bodyResultsHtml = '';
   if (_dash.opTab === 'actual') {
@@ -2347,7 +2587,7 @@ function renderDashboard() {
               ? `<div class="sto-rpt-sub tnum">Sistem ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · Selisih ${it.netSelisih > 0 ? '+' : ''}${fmtNumId(it.netSelisih)}` : ''}</div>`
               : '';
             return `
-              <tr class="dash-lvl1-row ${isOpen ? 'is-open' : ''}">
+              <tr class="dash-lvl1-row ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}">
                 <td>
                   <button type="button" class="dash-chev-btn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}" aria-label="Buka distribusi lokasi ${esc(it.kode)}">
                     <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
@@ -2381,7 +2621,7 @@ function renderDashboard() {
                   <button type="button" class="dash-row-btn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}">${isOpen ? 'Tutup Lokasi' : `Lihat Lokasi (${it.totalBins})`}</button>
                 </td>
               </tr>
-              ${isOpen ? `<tr class="dash-lvl2-tr"><td colspan="7">${renderLevel2Html(it)}</td></tr>` : ''}`;
+              ${isOpen ? `<tr class="dash-lvl2-tr"><td colspan="7">${renderLevel2Html(it, lvlOpts)}</td></tr>` : ''}`;
           }).join('')}
         </tbody>
       </table>` : `<div style="padding:28px 16px;text-align:center;color:var(--tx3)">${emptyMsg}</div>`;
@@ -2399,7 +2639,7 @@ function renderDashboard() {
         it.hasUnsynced ? '<span style="color:var(--warn);font-weight:700">UNSYNCED</span>' : ''
       ].filter(Boolean).join(' · ');
 
-      return `<div class="dash-lvl1-mcard ${isOpen ? 'is-open' : ''}">
+      return `<div class="dash-lvl1-mcard ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}">
         <button type="button" class="dash-lvl1-mbtn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}">
           <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
           <div class="dash-lvl1-mmain">
@@ -2415,7 +2655,7 @@ function renderDashboard() {
             ${!isBlind && it.hasUnmasked && it.totalSistem !== null ? `<div class="mcard-sub tnum">Sis ${fmtNumId(it.totalSistem)}</div>` : ''}
           </div>
         </button>
-        ${isOpen ? renderLevel2Html(it) : ''}
+        ${isOpen ? renderLevel2Html(it, lvlOpts) : ''}
       </div>`;
     }).join('') : `<div style="padding:24px 16px;text-align:center;color:var(--tx3)">${emptyMsg}</div>`;
 
@@ -2435,7 +2675,7 @@ function renderDashboard() {
     bodyResultsHtml = `
       <div class="dash-cov-bar">
         ${covTabsStripHtml}
-        ${_dash.expandedItems.size ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="collapseAll">Tutup Semua</button>` : ''}
+        <button type="button" class="dash-row-btn" data-dash-collapse="cov" style="${_dash.expandedItems.size ? '' : 'display:none'}" data-act="dash-click" data-kind="collapseAll">Tutup Semua</button>
       </div>
       ${activeFilterNoticeHtml}
       ${dashTagSpotlightHtml}
@@ -2522,7 +2762,63 @@ function renderDashboard() {
         </div>
       </div>`;
   } else {
-    // AUDIT / TREND TAB (Blind-gated)
+    // AUDIT / TREND TAB (Blind-gated) — compute sortedRows & trendSvgHtml lazily only when needed
+    const auditKey = `${derivedKey}|${_dash.sortBy}|${_dash.sortDir}|${_dash.chartMode}`;
+    let auditView = (_dashAuditViewMemo && _dashAuditViewMemo.key === auditKey) ? _dashAuditViewMemo.val : null;
+    if (!auditView) {
+      const sortedRows = filtered.slice();
+      const dir = _dash.sortDir === 'asc' ? 1 : -1;
+      sortedRows.sort((a, b) => {
+        if (_dash.sortBy === 'date') return dir * String(a.sessionUpdatedAt || a.sessionDateKey || '').localeCompare(String(b.sessionUpdatedAt || b.sessionDateKey || '')) || (a.no - b.no);
+        if (_dash.sortBy === 'material') return dir * (`${a.kode ?? ''} ${a.nama ?? ''}`).localeCompare(`${b.kode ?? ''} ${b.nama ?? ''}`);
+        if (_dash.sortBy === 'lokasi') return dir * String(a.lokasi ?? '').localeCompare(String(b.lokasi ?? ''), undefined, { numeric: true });
+        if (_dash.sortBy === 'sistem' && !isBlind) return dir * ((a.sistem ?? -1) - (b.sistem ?? -1));
+        if (_dash.sortBy === 'fisik') return dir * ((a.fisik ?? -1) - (b.fisik ?? -1));
+        if (_dash.sortBy === 'selisih' && !isBlind) return dir * (Math.abs(a.selisih || 0) - Math.abs(b.selisih || 0));
+        return a.no - b.no;
+      });
+
+      const dateAgg = new Map();
+      filtered.forEach(it => {
+        const rowBlind = isBlind || !!it.blindMasked;
+        const dk = it.sessionDateKey || 'tanpa-tanggal';
+        let da = dateAgg.get(dk);
+        if (!da) {
+          da = { key: dk, label: it.sessionDateLabel || '-', rowCount: 0, counted: 0, unmaskedCounted: 0, blindMaskedRows: 0, hasUnmasked: false, match: 0, minor: 0, recount: 0, pending: 0, aged180: 0, totalSistem: 0, totalFisik: 0, unmaskedFisik: 0, sessions: new Set() };
+          dateAgg.set(dk, da);
+        }
+        da.rowCount++;
+        da.sessions.add(it.sessionId);
+        if (rowBlind) da.blindMaskedRows++;
+        else {
+          da.hasUnmasked = true;
+          da.totalSistem += (Number(it.sistem) || 0);
+        }
+        if (it.isAged180) da.aged180++;
+        if (it.hasValue) {
+          da.counted++;
+          da.totalFisik += (it.fisik || 0);
+          if (!rowBlind) {
+            da.unmaskedCounted++;
+            da.unmaskedFisik += (it.fisik || 0);
+            if (it.statusKey === 'match') da.match++;
+            else if (it.statusKey === 'minor') da.minor++;
+            else da.recount++;
+          }
+        } else da.pending++;
+      });
+
+      const dateSummaryList = [...dateAgg.values()].sort((a, b) => String(b.key ?? '').localeCompare(String(a.key ?? '')));
+      const trendDates = dateSummaryList.filter(d => d.key && d.key !== 'tanpa-tanggal').slice().sort((a, b) => String(a.key ?? '').localeCompare(String(b.key ?? '')));
+      const trendSvgHtml = buildDashTrendSvg(trendDates, _dash.chartMode, f.dateExact, isBlind);
+      auditView = { sortedRows, trendSvgHtml, defaultCallout: _dash.chartDefaultCallout, trendMap: _dash.trendMap };
+      _dashAuditViewMemo = { key: auditKey, val: auditView };
+    }
+    const sortedRows = auditView.sortedRows;
+    const trendSvgHtml = auditView.trendSvgHtml;
+    _dash.chartDefaultCallout = auditView.defaultCallout;
+    _dash.trendMap = auditView.trendMap;
+
     const isPresetAll = f.datePreset === 'all' && !f.dateExact && !f.dateFrom && !f.dateTo;
     const periodTabsHtml = `
       <div class="sto-rpt-tabs" role="tablist" aria-label="Periode cepat tanggal STO">
@@ -2669,19 +2965,19 @@ function renderDashboard() {
   const deskInp = document.getElementById('dash-f-search');
 
   if (zTop && zMob && zAdv && zSec1 && zItem && zLok && zOp && zKat && zCond && zSec3 && zRes && mobInp && deskInp) {
-    if (!zTop.contains(document.activeElement)) zTop.innerHTML = dashTopHtml;
-    zMob.innerHTML = dashMobActionsHtml;
+    dashSetZoneHtml(zTop, dashTopHtml, isAsyncRender, true);
+    dashSetZoneHtml(zMob, dashMobActionsHtml, isAsyncRender, false);
     zAdv.classList.toggle('is-open', !!_dash.mobileFilterOpen);
-    if (!zSec1.contains(document.activeElement)) zSec1.innerHTML = dashAdvSec1Html;
-    if (!zItem.contains(document.activeElement)) zItem.innerHTML = dashAdvItemHtml;
-    if (!zLok.contains(document.activeElement)) zLok.innerHTML = dashAdvLokasiHtml;
-    if (!zOp.contains(document.activeElement)) zOp.innerHTML = dashAdvOperatorHtml;
-    if (!zKat.contains(document.activeElement)) zKat.innerHTML = dashAdvKategoriHtml;
-    if (!zCond.contains(document.activeElement)) zCond.innerHTML = dashAdvCondHtml;
-    zSec3.innerHTML = dashAdvSec3Html;
+    dashSetZoneHtml(zSec1, dashAdvSec1Html, isAsyncRender, true);
+    dashSetZoneHtml(zItem, dashAdvItemHtml, isAsyncRender, true);
+    dashSetZoneHtml(zLok, dashAdvLokasiHtml, isAsyncRender, true);
+    dashSetZoneHtml(zOp, dashAdvOperatorHtml, isAsyncRender, true);
+    dashSetZoneHtml(zKat, dashAdvKategoriHtml, isAsyncRender, true);
+    dashSetZoneHtml(zCond, dashAdvCondHtml, isAsyncRender, true);
+    dashSetZoneHtml(zSec3, dashAdvSec3Html, isAsyncRender, false);
     if (document.activeElement !== mobInp && mobInp.value !== (f.query || '')) mobInp.value = f.query || '';
     if (document.activeElement !== deskInp && deskInp.value !== (f.query || '')) deskInp.value = f.query || '';
-    zRes.innerHTML = bodyResultsHtml;
+    dashSetZoneHtml(zRes, bodyResultsHtml, isAsyncRender, false);
     return;
   }
 
@@ -2716,6 +3012,27 @@ function renderDashboard() {
       </div>
     </div>
     <div data-dash-zone="results">${bodyResultsHtml}</div>`;
+
+  const nTop = root.querySelector('[data-dash-zone="top"]');
+  const nMob = root.querySelector('[data-dash-zone="mob-actions"]');
+  const nSec1 = root.querySelector('[data-dash-zone="adv-sec1"]');
+  const nItem = root.querySelector('[data-dash-zone="adv-item"]');
+  const nLok = root.querySelector('[data-dash-zone="adv-lokasi"]');
+  const nOp = root.querySelector('[data-dash-zone="adv-operator"]');
+  const nKat = root.querySelector('[data-dash-zone="adv-kategori"]');
+  const nCond = root.querySelector('[data-dash-zone="adv-cond"]');
+  const nSec3 = root.querySelector('[data-dash-zone="adv-sec3"]');
+  const nRes = root.querySelector('[data-dash-zone="results"]');
+  if (nTop) _dashZoneHtml.set(nTop, dashTopHtml);
+  if (nMob) _dashZoneHtml.set(nMob, dashMobActionsHtml);
+  if (nSec1) _dashZoneHtml.set(nSec1, dashAdvSec1Html);
+  if (nItem) _dashZoneHtml.set(nItem, dashAdvItemHtml);
+  if (nLok) _dashZoneHtml.set(nLok, dashAdvLokasiHtml);
+  if (nOp) _dashZoneHtml.set(nOp, dashAdvOperatorHtml);
+  if (nKat) _dashZoneHtml.set(nKat, dashAdvKategoriHtml);
+  if (nCond) _dashZoneHtml.set(nCond, dashAdvCondHtml);
+  if (nSec3) _dashZoneHtml.set(nSec3, dashAdvSec3Html);
+  if (nRes) _dashZoneHtml.set(nRes, bodyResultsHtml);
 }
 
 async function dashExportExcel() {

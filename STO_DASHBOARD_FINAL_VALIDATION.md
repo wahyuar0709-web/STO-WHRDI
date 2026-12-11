@@ -1,8 +1,8 @@
 # STO-WHRDI / RDI-STO — Phase E: Final Validation Report
 
 **Baseline**: `main` · `APP_VERSION` `5.2.0`  
-**Modified Runtime Files**: `js/features/dashboard.js`, `styles/app.css`, `index.html`, `tests/run.js`  
-**Untouched Core/Backend Files**: `Code.gs`, `server.js`, `sw.js`, `manifest.json`, `package.json`, `js/core/*`, `js/features/sampling.js`, `js/features/mutations.js`, `js/features/reports-upload.js`, `js/features/app.js`, and existing `STO_DASHBOARD_PHASE_1..3_*.md` docs.
+**Modified Runtime Files**: `js/features/dashboard.js`, `styles/app.css`, `index.html`, `server.js`, `sw.js`, `tests/run.js`  
+**Untouched Core/Backend Files**: `Code.gs`, `manifest.json`, `package.json`, `js/core/*`, `js/features/sampling.js`, `js/features/mutations.js`, `js/features/reports-upload.js`, `js/features/app.js`, and existing `STO_DASHBOARD_PHASE_1..3_*.md` docs.
 
 ---
 
@@ -11,11 +11,11 @@
 | Verification Command / Tool | Status | Exact Result |
 |---|---|---|
 | `npm run lint` (`node --check` across all 14 JS modules) | **PASS** | Exit code `0`; zero syntax errors across `server.js`, `sw.js`, `xlsx-worker.js`, `tests/run.js`, `js/core/*.js`, `js/features/*.js`. |
-| `npm test` (`node tests/run.js`) | **PASS** | **35 passed, 0 failed** (including `Test 1`–`Test 22`, `Reg-01`–`Reg-12`, and new `Reg-13`). |
+| `npm test` (`node tests/run.js`) | **PASS** | **36 passed, 0 failed** (including `Test 1`–`Test 22`, `Reg-01`–`Reg-14`). |
 | `compile_applet` | **PASS** | Build succeeded — applet compiled cleanly. |
 | `lint_applet` | **PASS** | Linting completed with exit code `0`. |
 
-### Regression Coverage Verified (`Reg-10` through `Reg-13`)
+### Regression Coverage Verified (`Reg-10` through `Reg-14`)
 1. **3-Level Operational Hierarchy (`Reg-10`)**:
    - Collapsed default (`COMBINED_TOTAL_FIRST`) with interactive Level 1 → Level 2 → Level 3 drill-down.
    - `COUNTED_ZERO` vs `NOT_COUNTED`, live Walk-Mode strictness, mixed-UOM separation (`(normCode, normUnit)`), shared `operators[]` aggregation (excluding `del: true`), and `latest` vs `multi` scope non-doubling.
@@ -32,6 +32,9 @@
    - `dashStartCycleCountForSku()` falls back to `_dash.lastOpModel.items` locations when `_dash.mutMasterRows` is cleared during Blind Count.
 5. **PWA, CSP, Asset Completeness & Live Express HTTP Checks (`Test 2`–`Test 4`, `Test 18`, `Test 20`)**:
    - Strict CSP, zero inline event handlers (`on*=`), complete `events.js` action mapping, version sync `5.2.0` across `package.json`, `index.html`, and `sw.js`, and Express static/security header serving all pass.
+6. **Dashboard UI Responsiveness & Focus Guard (`Reg-14`)**:
+   - `<button>` clicks inside `zTop` (`scopeMode`, `opTab`) update DOM immediately without being blocked by `activeElement` containment, while `<input>` controls keep focus guard.
+   - Non-scope filters (`covTab`, `rowTab`, `query`, dropdown item/lokasi/operator/kategori) preserve `_dash.memoVersion` and derived pre-render memo; mobile `Filter` button and Level 1/2/3 accordion toggles (`toggleItem`, `toggleLoc`, `collapseAll`) patch DOM directly; and `opTab === 'audit'` in `latest` mode skips unnecessary historical session fetches.
 
 ---
 

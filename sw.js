@@ -79,7 +79,26 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin static assets (CSS, JS modules, libs, manifest, icons): Cache-First + background refresh
+  // Same-origin app code & stylesheets (/js/, /styles/): Network-First with offline cache fallback
+  if (url.pathname.startsWith('/js/') || url.pathname.startsWith('/styles/')) {
+    event.respondWith(
+      fetch(req, { cache: 'no-cache' })
+        .then((res) => {
+          if (res && res.ok && res.type === 'basic') {
+            const ct = (res.headers.get('content-type') || '').toLowerCase();
+            if (!ct.includes('text/html')) {
+              const copy = res.clone();
+              caches.open(CACHE_NAME).then((cache) => cache.put(req, copy));
+            }
+          }
+          return res;
+        })
+        .catch(() => caches.match(req, { ignoreSearch: true }))
+    );
+    return;
+  }
+
+  // Remaining same-origin static assets (libs, manifest, icons): Cache-First + background refresh
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)

@@ -2731,6 +2731,107 @@ async function main() {
     if (typeof fetchCtx.stopHomeLivePoll === 'function') fetchCtx.stopHomeLivePoll();
   });
 
+  await test('Reg-14 (Dashboard Responsiveness): focused zTop button updates immediately, non-scope filters preserve memo, mobile filter toggles without full render, & audit tab skips history fetch in latest mode', async () => {
+    let fetchCalls = 0;
+    const { ctx, ensureEl } = createAppSandbox({
+      fetch: async () => {
+        fetchCalls++;
+        return { ok: true, json: async () => ({ ok: true, rows: [] }) };
+      }
+    });
+
+    // Wire zoned elements onto dashboard-root so zoned render path is exercised directly
+    const root = ensureEl('dashboard-root');
+    const zTop = ensureEl('__zTop', 'div');
+    const zMob = ensureEl('__zMob', 'span');
+    const zAdv = ensureEl('dash-filter-advanced', 'div');
+    const zSec1 = ensureEl('__zSec1', 'div');
+    const zItem = ensureEl('__zItem', 'div');
+    const zLok = ensureEl('__zLok', 'div');
+    const zOp = ensureEl('__zOp', 'div');
+    const zKat = ensureEl('__zKat', 'div');
+    const zCond = ensureEl('__zCond', 'div');
+    const zSec3 = ensureEl('__zSec3', 'div');
+    const zRes = ensureEl('__zRes', 'div');
+    const mobInp = ensureEl('dash-f-search-mob', 'input');
+    const deskInp = ensureEl('dash-f-search', 'input');
+    const mobFilterBtn = ensureEl('dash-mobile-filter-btn', 'button');
+    mobFilterBtn.dataset.filterCount = '0';
+
+    const focusedTopBtn = { tagName: 'BUTTON' };
+    const focusedInput = { tagName: 'INPUT' };
+    zTop.contains = (el) => el === focusedTopBtn;
+    zSec1.contains = (el) => el === focusedInput;
+
+    const zoneMap = {
+      '[data-dash-zone="top"]': zTop,
+      '[data-dash-zone="mob-actions"]': zMob,
+      '[data-dash-zone="adv-sec1"]': zSec1,
+      '[data-dash-zone="adv-item"]': zItem,
+      '[data-dash-zone="adv-lokasi"]': zLok,
+      '[data-dash-zone="adv-operator"]': zOp,
+      '[data-dash-zone="adv-kategori"]': zKat,
+      '[data-dash-zone="adv-cond"]': zCond,
+      '[data-dash-zone="adv-sec3"]': zSec3,
+      '[data-dash-zone="results"]': zRes
+    };
+    root.querySelector = (sel) => zoneMap[sel] || null;
+
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'admin', role: 'admin' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
+      appState.accounts = [{ id: 'w1', name: 'Gudang Fast', sheetName: 'Gudang_Fast' }];
+      _dash.warehouseKey = 'Gudang_Fast';
+      _dash.opTab = 'actual';
+      _dash.f.scopeMode = 'latest';
+      _dash.sessions = [
+        { sessionId: 'S-FAST-1', sheetName: 'Gudang_Fast', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z' },
+        { sessionId: 'S-FAST-OLD', sheetName: 'Gudang_Fast', status: 'final', dateKey: '2026-12-01', updatedAt: '2026-12-01T10:00:00Z' }
+      ];
+      _dash.cache.set('S-FAST-1', {
+        sessionId: 'S-FAST-1', sheetName: 'Gudang_Fast', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z',
+        rows: [
+          { 'Material Code': 'F-1', 'Material Name': 'Item Cepat', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 10, countedBy: 'admin' },
+          { 'Material Code': 'F-2', 'Material Name': 'Item Nol', Lokasi: 'R2', Unit: 'Pcs', stokSistem: 5, stokFisik: 0, countedBy: 'admin' }
+        ]
+      });
+      renderDashboard();
+    `, ctx);
+
+    // 1. Focused BUTTON in zTop MUST still update zTop.innerHTML immediately when switching scopeMode -> single
+    ctx.document.activeElement = focusedTopBtn;
+    ctx.dashHandleClick({ dataset: { val: 'single' } }, 'scopeMode');
+    assert.ok(zTop.innerHTML.includes('id="dash-f-session-inline"'));
+
+    // 2. Focused INPUT in zSec1 must hold zSec1 during async render (typing protection)
+    const prevSec1 = zSec1.innerHTML;
+    zSec1.innerHTML = 'TYPING_SENTINEL';
+    ctx.document.activeElement = focusedInput;
+    ctx.dashHandleClick({ dataset: { val: 'latest' } }, 'scopeMode');
+    assert.strictEqual(zSec1.innerHTML, 'TYPING_SENTINEL');
+    ctx.document.activeElement = null;
+    assert.ok(prevSec1.includes('dash-f-session'));
+
+    // 3. Non-scope filter updates (covTab, query) MUST NOT increment _dash.memoVersion
+    const memoBefore = vm.runInContext(`_dash.memoVersion`, ctx);
+    ctx.dashUpdateFilter({ covTab: 'zero' }, true);
+    ctx.dashUpdateFilter({ query: 'F-2' }, true);
+    const memoAfter = vm.runInContext(`_dash.memoVersion`, ctx);
+    assert.strictEqual(memoAfter, memoBefore);
+
+    // 4. dashToggleMobileFilter toggles classes directly without rewriting zRes
+    zRes.innerHTML = 'ZRES_SENTINEL';
+    ctx.dashToggleMobileFilter();
+    assert.strictEqual(zAdv.classList.contains('is-open'), true);
+    assert.strictEqual(mobFilterBtn.classList.contains('on'), true);
+    assert.strictEqual(zRes.innerHTML, 'ZRES_SENTINEL');
+
+    // 5. Switching to audit tab in latest mode when S-FAST-1 is cached does NOT fetch S-FAST-OLD
+    fetchCalls = 0;
+    ctx.dashHandleClick({ dataset: { val: 'audit' } }, 'opTab');
+    assert.strictEqual(fetchCalls, 0);
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

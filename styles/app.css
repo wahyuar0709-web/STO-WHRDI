@@ -85,7 +85,8 @@ body{
   padding-top:var(--offline-offset,0px);
 }
 body.modal-open{overflow:hidden}
-button,input,select{font-family:var(--f)}
+button,input,select,textarea{font-family:var(--f)}
+button,input,select,textarea,[role="button"],[role="tab"]{touch-action:manipulation}
 button{cursor:pointer}
 img,svg{max-width:100%}
 button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,[tabindex]:focus-visible{
