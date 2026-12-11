@@ -550,7 +550,10 @@ async function startSampling(triggerBtn) {
     }
     const totalMasterCount = items.length;
     if (!includeZero) {
-      items = items.filter(it => (Number(it.stokSistem !== undefined ? it.stokSistem : it['Stok Inventory']) || 0) !== 0);
+      items = items.filter(it => {
+        if (it && it.hasPositiveStock !== undefined) return !!it.hasPositiveStock;
+        return (Number(it.stokSistem !== undefined ? it.stokSistem : it['Stok Inventory']) || 0) !== 0;
+      });
       if (!items.length) {
         showToast('Tidak ada item dengan Qty Sistem/Proyeksi > 0 di gudang ini', 'error');
         return;
@@ -2156,11 +2159,30 @@ async function walkSave() {
         cancelText: 'Periksa Lagi'
       });
       if (okAdd !== 'ok') return;
+      const prevRecs = Array.isArray(tgt.countRecords) && tgt.countRecords.length
+        ? tgt.countRecords.slice()
+        : [{
+            op: tgt.countedBy || appState.auth.username || appState.config.username || '',
+            qty: prev,
+            ts: tgt.countedAt || '',
+            tagNo: tgt.tagNo || '',
+            note: tgt.calcNote || '',
+            method: 'Hitung Awal'
+          }];
       tgt.stokFisik = prev + qty;
       if (tagNo) tgt.tagNo = mergeTagTokens(tgt.tagNo, tagNo);
       const notePart = walkCalcNoteDraft ? walkCalcNoteDraft : `+${qty} (tambahan${tagNo ? ' · Tag ' + tagNo : ''}, Mode Jalan)`;
       tgt.calcNote = (tgt.calcNote ? tgt.calcNote + ' ; ' : '') + notePart;
       stampRowAudit(tgt);
+      prevRecs.push({
+        op: tgt.countedBy || appState.auth.username || appState.config.username || '',
+        qty: qty,
+        ts: tgt.countedAt || '',
+        tagNo: tagNo || '',
+        note: notePart,
+        method: 'Tambahan Mode Jalan'
+      });
+      tgt.countRecords = prevRecs;
       msg = `Ditambahkan ke hitungan lokasi ini: ${prev} + ${qty} = ${tgt.stokFisik}`;
     } else {
       tgt.stokFisik = qty;
@@ -3042,6 +3064,7 @@ function updateStokFisik(idx, value) {
     delete r.recounted;
     delete r.recountedAt;
     delete r.recountedBy;
+    delete r.countRecords;
     _rowSoundAt.delete(r);
   } else {
     const num = Number(trimmed);
@@ -3060,6 +3083,7 @@ function updateStokFisik(idx, value) {
       delete r.recounted;
       delete r.recountedAt;
       delete r.recountedBy;
+      delete r.countRecords;
     }
     r.stokFisik = num;
     stampRowAudit(r);

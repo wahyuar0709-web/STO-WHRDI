@@ -233,7 +233,7 @@ function doPost(e) {
         result = handleUpsertMaster(body, auth);
         break;
       case 'getMaster':
-        result = handleGetMaster(body);
+        result = handleGetMaster(body, auth);
         break;
       case 'getMasterMeta':
         result = handleGetMasterMeta(body);
@@ -1317,14 +1317,51 @@ function handleGetMasterMeta(body) {
   return { ok: true, sheetName: sheetName, total: total, signature: sig };
 }
 
-function handleGetMaster(body) {
+function isWarehouseBlindBackend(sheetName, auth) {
+  if (auth && auth.role === 'admin') return false;
+  const cfg = getServerConfig();
+  if (cfg && cfg.blindCount) return true;
+  const sh = getSS().getSheetByName(SESSIONS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return false;
+  const fullCols = Math.max(SESSION_HEADERS.length, sh.getLastColumn());
+  const headers = sh.getRange(1, 1, 1, fullCols).getValues()[0];
+  const idxSheet = findHeaderCol(headers, 'sheetName', 1);
+  const idxStatus = findHeaderCol(headers, 'status', 2);
+  const idxDocCfg = findHeaderCol(headers, 'docConfig', 3);
+  const rows = sh.getRange(2, 1, sh.getLastRow() - 1, Math.max(idxSheet, idxStatus, idxDocCfg) + 1).getValues();
+  for (let i = 0; i < rows.length; i++) {
+    if (String(rows[i][idxSheet] || '') !== sheetName) continue;
+    const st = String(rows[i][idxStatus] || '').toLowerCase();
+    if (st !== 'draft' && st !== 'shared') continue;
+    let dc = {};
+    try { dc = JSON.parse(rows[i][idxDocCfg] || '{}'); } catch (e) {}
+    if (isSessionBlindBackend(dc, cfg)) return true;
+  }
+  return false;
+}
+
+function redactBlindMasterRow(row) {
+  const out = {};
+  Object.keys(row || {}).forEach(k => {
+    if (k === 'Stok Inventory' || k === 'stokSistem' || k === 'stokMaster' || k === 'stokProyeksi') return;
+    out[k] = row[k];
+  });
+  const rawStock = Number(row && (row['Stok Inventory'] !== undefined ? row['Stok Inventory'] : row.stokSistem)) || 0;
+  out['Stok Inventory'] = '';
+  out.hasPositiveStock = rawStock !== 0;
+  return out;
+}
+
+function handleGetMaster(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
   if (isReservedSheetName(sheetName)) {
     return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
   }
   const sh = getSS().getSheetByName(sheetName);
   if (!sh) return { ok: true, rows: [], total: 0, hasMore: false, nextOffset: 0 };
-  const allRows = sheetToObjects(sh);
+  const rawRows = sheetToObjects(sh);
+  const blindMasked = isWarehouseBlindBackend(sheetName, auth);
+  const allRows = blindMasked ? rawRows.map(redactBlindMasterRow) : rawRows;
 
   // Pagination opsional: kalau body.limit tidak dikirim, perilaku lama tetap
   // (kembalikan semua baris) supaya frontend yang belum update tidak berubah.
@@ -1340,10 +1377,11 @@ function handleGetMaster(body) {
       offset: offset,
       limit: limit,
       hasMore: nextOffset < allRows.length,
-      nextOffset: nextOffset
+      nextOffset: nextOffset,
+      blindMasked: blindMasked
     };
   }
-  return { ok: true, rows: allRows, total: allRows.length, hasMore: false, nextOffset: allRows.length };
+  return { ok: true, rows: allRows, total: allRows.length, hasMore: false, nextOffset: allRows.length, blindMasked: blindMasked };
 }
 
 // ---- LOGOUT (cabut token di server) ----

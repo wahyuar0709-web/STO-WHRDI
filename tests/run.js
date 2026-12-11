@@ -2312,6 +2312,278 @@ async function main() {
     assert.strictEqual(voidBlocked.code, 'ACTIVE_STO_EXISTS');
   });
 
+  await test('Reg-10 (Operational Dashboard Scenarios A-L): 3-level Item->Location->CountRecords hierarchy, live walk strictness, mixed-UOM, shared operators, & scope non-doubling', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'budi', role: 'operator' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang Ops', sheetName: 'Gudang_Ops' }];
+        _dash.warehouseKey = 'Gudang_Ops';
+
+        // Two sessions: older final s_old + newer live shared s_live (must default to latest only!)
+        _dash.sessions = [
+          { sessionId: 's_live', sheetName: 'Gudang_Ops', status: 'shared', dateKey: '2026-12-10', operator: 'budi', updatedAt: '2026-12-10T10:00:00Z', hasLocalUnsynced: true },
+          { sessionId: 's_old', sheetName: 'Gudang_Ops', status: 'final', dateKey: '2026-12-01', operator: 'admin', updatedAt: '2026-12-01T10:00:00Z' }
+        ];
+        _dash.cache.set('s_old', {
+          sessionId: 's_old', sheetName: 'Gudang_Ops', status: 'final', dateKey: '2026-12-01', updatedAt: '2026-12-01T10:00:00Z',
+          rows: [
+            { 'Material Code': 'ITEM-A', 'Material Name': 'Item Alpha', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 99 }
+          ]
+        });
+        _dash.cache.set('s_live', {
+          sessionId: 's_live', sheetName: 'Gudang_Ops', status: 'shared', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z',
+          rows: [
+            // Scenario A + G: Shared operators[] (del excluded on server/rebuild, active summed)
+            {
+              'Material Code': 'ITEM-A', 'Material Name': 'Item Alpha', Batch: 'B1', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 15,
+              operators: [
+                { op: 'budi', qty: 10, ts: '2026-12-10T09:50:00Z', tagNo: 'TAG-1' },
+                { op: 'sari', qty: 5, ts: '2026-12-10T09:55:00Z', tagNo: 'TAG-2' },
+                { op: 'deluser', qty: 99, del: true }
+              ]
+            },
+            // Scenario D: Live walk sibling untouched bin MUST stay NOT_COUNTED (not 0!)
+            { 'Material Code': 'ITEM-A', 'Material Name': 'Item Alpha', Batch: 'B1', Lokasi: 'R2', Unit: 'Pcs', stokSistem: 5, stokFisik: '', walk: true },
+            // Scenario B: Explicit COUNTED_ZERO
+            { 'Material Code': 'ITEM-Z', 'Material Name': 'Item Zero', Batch: '', Lokasi: 'R3', Unit: 'Pcs', stokSistem: 4, stokFisik: 0, countedBy: 'budi', countedAt: '2026-12-10T09:40:00Z' },
+            // Scenario C: Completely uncounted item
+            { 'Material Code': 'ITEM-U', 'Material Name': 'Item Uncounted', Batch: '', Lokasi: 'R4', Unit: 'Pcs', stokSistem: 8, stokFisik: '' },
+            // Scenario F: rakAdded discovered rack
+            { 'Material Code': 'ITEM-A', 'Material Name': 'Item Alpha', Batch: 'B1', Lokasi: 'R9-TEMUAN', Unit: 'Pcs', stokSistem: 0, stokFisik: 3, rakAdded: true, countedBy: 'sari' },
+            // Scenario I + J: Multi-batch in same rack + Different UOM on same Material Code + Walk countRecords
+            {
+              'Material Code': 'ITEM-I', 'Material Name': 'Kabel', Batch: 'LOT-1', Lokasi: 'R5', Unit: 'Meter', stokSistem: 20, stokFisik: 12,
+              countRecords: [
+                { op: 'budi', qty: 7, ts: '2026-12-10T09:30:00Z', method: 'Walk Mode' },
+                { op: 'budi', qty: 5, ts: '2026-12-10T09:32:00Z', method: 'Walk Mode' }
+              ]
+            },
+            { 'Material Code': 'ITEM-I', 'Material Name': 'Kabel', Batch: 'LOT-2', Lokasi: 'R5', Unit: 'Meter', stokSistem: 10, stokFisik: 8, countedBy: 'budi' },
+            { 'Material Code': 'ITEM-I', 'Material Name': 'Kabel', Batch: '', Lokasi: 'R6', Unit: 'Roll', stokSistem: 2, stokFisik: 2, countedBy: 'budi' }
+          ]
+        });
+
+        renderDashboard();
+        const opModel = _dash.lastOpModel;
+        const findItem = (k, u) => opModel.items.find(x => x.kode === k && x.unit === u);
+        const itemA = findItem('ITEM-A', 'Pcs');
+        const itemZ = findItem('ITEM-Z', 'Pcs');
+        const itemU = findItem('ITEM-U', 'Pcs');
+        const itemIMeter = findItem('ITEM-I', 'Meter');
+        const itemIRoll = findItem('ITEM-I', 'Roll');
+
+        // Also verify finalized walk sibling inference (isFinal === true)
+        const finWalkNorm = dashNormalizeRowCoverage(
+          { 'Material Code': 'W1', Lokasi: 'R-OTHER', stokFisik: '', walk: true },
+          { hasValue: true, notFoundAtLoc: true, lokasi: 'R-OTHER', lokasiKey: 'r-other', opNames: [] },
+          { sessionStatus: 'final', sessionOperator: 'admin', groupCounted: true }
+        );
+
+        // Verify collapsed by default, then interactive Level 1 -> Level 2 -> Level 3 expand
+        const initExpandedCount = _dash.expandedItems.size;
+        const initHasLvl2Dom = document.getElementById('dashboard-root').innerHTML.includes('dash-lvl2-panel');
+        dashHandleClick({ dataset: { val: itemA.itemKey } }, 'toggleItem');
+        const afterLvl1ClickHasLvl2 = document.getElementById('dashboard-root').innerHTML.includes('dash-lvl2-panel');
+        const r1Loc = itemA.locations.find(l => l.lokasi === 'R1');
+        dashHandleClick({ dataset: { val: r1Loc.compositeKey } }, 'toggleLoc');
+        const afterLvl2ClickHasLvl3 = document.getElementById('dashboard-root').innerHTML.includes('dash-lvl3-rec');
+
+        // Verify explicit multi-session scope adds s_old (99 + 18 = 117)
+        dashHandleClick({ dataset: { val: 'multi' } }, 'scopeMode');
+        const multiItemA = _dash.lastOpModel.items.find(x => x.kode === 'ITEM-A' && x.unit === 'Pcs');
+
+        return {
+          kpis: opModel.kpis,
+          hasMixedUnits: opModel.hasMixedUnits,
+          unitTotals: opModel.unitTotals,
+          itemA: { status: itemA.itemStatus, qty: itemA.totalFisik, countedBins: itemA.countedBins, totalBins: itemA.totalBins, r1Count: r1Loc.countRecords.length, r1Qty: r1Loc.displayQty, r2Status: itemA.locations.find(l => l.lokasi === 'R2').locStatus, r9Added: itemA.locations.find(l => l.lokasi === 'R9-TEMUAN').rakAdded },
+          itemZ: { status: itemZ.itemStatus, qty: itemZ.displayQty },
+          itemU: { status: itemU.itemStatus, qty: itemU.displayQty },
+          itemIMeter: { status: itemIMeter.itemStatus, qty: itemIMeter.displayQty, batchLen: itemIMeter.locations[0].batches.length, recLen: itemIMeter.locations[0].countRecords.length },
+          itemIRoll: { status: itemIRoll.itemStatus, qty: itemIRoll.displayQty },
+          finWalkStatus: finWalkNorm.rowStatus,
+          initExpandedCount,
+          initHasLvl2Dom,
+          afterLvl1ClickHasLvl2,
+          afterLvl2ClickHasLvl3,
+          multiItemAQty: multiItemA.totalFisik
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(out.itemA.status, 'PARTIALLY_COUNTED');
+    assert.strictEqual(out.itemA.qty, 18); // 15 (R1) + 3 (R9), NOT doubled with s_old (99)!
+    assert.strictEqual(out.itemA.countedBins, 2);
+    assert.strictEqual(out.itemA.totalBins, 3);
+    assert.strictEqual(out.itemA.r1Count, 2); // deluser excluded
+    assert.strictEqual(out.itemA.r1Qty, 15);
+    assert.strictEqual(out.itemA.r2Status, 'NOT_COUNTED'); // live walk sibling stays NOT_COUNTED
+    assert.strictEqual(out.itemA.r9Added, true);
+    assert.strictEqual(out.itemZ.status, 'COUNTED_ZERO');
+    assert.strictEqual(out.itemZ.qty, 0);
+    assert.strictEqual(out.itemU.status, 'NOT_COUNTED');
+    assert.strictEqual(out.itemU.qty, null);
+    assert.strictEqual(out.itemIMeter.qty, 20); // 12 + 8
+    assert.strictEqual(out.itemIMeter.batchLen, 2);
+    assert.strictEqual(out.itemIMeter.recLen, 3); // 2 countRecords + 1 batch scalar
+    assert.strictEqual(out.itemIRoll.qty, 2); // mixed UOM kept separate
+    assert.strictEqual(out.hasMixedUnits, true);
+    assert.strictEqual(out.finWalkStatus, 'COUNTED_ZERO');
+    assert.strictEqual(out.initExpandedCount, 0);
+    assert.strictEqual(out.initHasLvl2Dom, false);
+    assert.strictEqual(out.afterLvl1ClickHasLvl2, true);
+    assert.strictEqual(out.afterLvl2ClickHasLvl3, true);
+    assert.strictEqual(out.multiItemAQty, 117);
+  });
+
+  await test('Reg-11: dashEnsureMatchingSessionsLoaded fetches live shared sessions & dashReadLocalSessionsForWarehouse merges offline sh_snap + sto_shq', async () => {
+    let loadedSid = '';
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'loadSession') {
+        loadedSid = body.sessionId;
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            status: 'shared',
+            updatedAt: '2026-12-10T11:00:00Z',
+            docConfig: { blindCount: false, samplingType: 'shared' },
+            rows: [{ 'Material Code': 'SH-1', 'Material Name': 'Shared Item', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 5, stokFisik: 7, operators: [{ op: 'sari', qty: 7 }] }]
+          })
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    const { ctx } = createAppSandbox({ fetch: mockFetch });
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'budi', role: 'operator' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+      _dash.warehouseKey = 'Gudang_Sh';
+      _dash.sessions = [{ sessionId: 'SH-LIVE-9', sheetName: 'Gudang_Sh', status: 'shared', updatedAt: '2026-12-10T11:00:00Z', dateKey: '2026-12-10' }];
+    `, ctx);
+    await ctx.dashEnsureMatchingSessionsLoaded(10);
+    assert.strictEqual(loadedSid, 'SH-LIVE-9');
+    const cached = vm.runInContext(`_dash.cache.get('SH-LIVE-9')`, ctx);
+    assert.strictEqual(cached.rows.length, 1);
+    assert.strictEqual(cached.rows[0].stokFisik, 7);
+
+    // Offline snapshot + pending queue merge
+    await vm.runInContext(`
+      (async () => {
+        lsSet('sto_shq_SH-OFF-1_budi', JSON.stringify([
+          { eid: 'e-off-1', code: 'OFF-1', name: 'Offline Barang', unit: 'Pcs', batch: '', lokasi: 'R2', qty: 4, op: 'budi', ts: '2026-12-10T12:00:00Z' }
+        ]));
+        await StoLocalDB.put({
+          sessionId: 'sh_snap_SH-OFF-1_budi',
+          isSharedSnapshot: true,
+          sid: 'SH-OFF-1',
+          creator: 'sari',
+          user: 'budi',
+          sheetName: 'Gudang_Sh',
+          status: 'shared',
+          master: [{ 'Material Code': 'OFF-1', 'Material Name': 'Offline Barang', Lokasi: 'R2', Unit: 'Pcs', 'Stok Inventory': 10 }],
+          entries: [],
+          updatedAt: Date.now(),
+          synced: true
+        });
+      })()
+    `, ctx);
+    const localMap = await ctx.dashReadLocalSessionsForWarehouse('Gudang_Sh');
+    const offSess = localMap.get('SH-OFF-1');
+    assert.ok(offSess);
+    assert.strictEqual(offSess.synced, false);
+    assert.strictEqual(offSess.rows[0].stokFisik, 4);
+    assert.strictEqual(offSess.rows[0].operators.length, 1);
+  });
+
+  await test('Reg-12 (Scenario M — Blind Count Zero Leakage): Code.gs handleGetMaster, Dashboard DOM, Stock Card, zeroSistem filter, & ERP Reconcile guard', async () => {
+    // 1. Backend handleGetMaster strips Stok Inventory for operator during blind lock while preserving hasPositiveStock
+    const { gasCtx } = createGasHarness({
+      _Config: [['key', 'value'], ['blindCount', '1']],
+      Gudang_B: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'],
+        ['BL-POS', 'Item Positif', '', '', '', '', 'R1', 42, 'Pcs', ''],
+        ['BL-ZERO', 'Item Kosong', '', '', '', '', 'R2', 0, 'Pcs', '']
+      ]
+    });
+    const opMaster = gasCtx.handleGetMaster({ sheetName: 'Gudang_B' }, { username: 'budi', role: 'operator' });
+    assert.strictEqual(opMaster.ok, true);
+    assert.strictEqual(opMaster.blindMasked, true);
+    assert.strictEqual(opMaster.rows[0]['Stok Inventory'], '');
+    assert.strictEqual(opMaster.rows[0].stokSistem, undefined);
+    assert.strictEqual(opMaster.rows[0].hasPositiveStock, true);
+    assert.strictEqual(opMaster.rows[1].hasPositiveStock, false);
+
+    const admMaster = gasCtx.handleGetMaster({ sheetName: 'Gudang_B' }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(admMaster.blindMasked, false);
+    assert.strictEqual(admMaster.rows[0]['Stok Inventory'], 42);
+
+    // 2. startSampling (!includeZero) filters accurately using hasPositiveStock when Stok Inventory is redacted
+    const { ctx, ensureEl } = createAppSandbox({
+      fetch: async (_u, init) => {
+        const b = JSON.parse(init.body);
+        if (b.action === 'getMaster') return { ok: true, json: async () => opMaster };
+        if (b.action === 'listMutations') return { ok: true, json: async () => ({ ok: true, mutations: [], activePeriod: null }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+    });
+    const toasts = [];
+    ctx.showToast = (msg, type) => { toasts.push({ msg, type }); };
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'budi', role: 'operator' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
+      appState.config.blindCount = true;
+      appState.accounts = [{ id: 'ab', name: 'Gudang Blind', sheetName: 'Gudang_B' }];
+      appState.currentAccount = appState.accounts[0];
+    `, ctx);
+    ensureEl('sampling-include-zero').checked = false;
+    await ctx.startSampling();
+    const smpRows = vm.runInContext(`appState.rows`, ctx);
+    assert.strictEqual(smpRows.length, 1);
+    assert.strictEqual(smpRows[0]['Material Code'], 'BL-POS');
+
+    // 3. Dashboard blind context: redacts system stock, hides Mutasi & Anomali + Rekonsiliasi ERP, blocks Reconcile export, masks mut* in buildStoExportRows, and passes blind:true to Stock Card
+    vm.runInContext(`
+      _dash.warehouseKey = 'Gudang_B';
+      _dash.sessions = [{ sessionId: 'S-BLIND', sheetName: 'Gudang_B', status: 'draft', dateKey: '2026-12-10', operator: 'budi', updatedAt: '2026-12-10T10:00:00Z', docConfig: { blindCount: true } }];
+      _dash.cache.set('S-BLIND', {
+        sessionId: 'S-BLIND', sheetName: 'Gudang_B', status: 'draft', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z',
+        docConfig: { blindCount: true },
+        rows: [{ 'Material Code': 'BL-POS', 'Material Name': 'Item Positif', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 4299, stokMaster: 4299, stokFisik: 35, mutNet: 17, countedBy: 'budi' }]
+      });
+      _dash.opTab = 'ledger'; // should auto-fallback away from ledger!
+      renderDashboard();
+    `, ctx);
+    const dashHtml = ensureEl('dashboard-root').innerHTML;
+    assert.ok(!dashHtml.includes('4299') && !dashHtml.includes('4.299'));
+    assert.ok(!dashHtml.includes('Rekonsiliasi ERP'));
+    assert.ok(!dashHtml.includes('Mutasi &amp; Anomali') && !dashHtml.includes('Mutasi & Anomali'));
+    assert.ok(!dashHtml.includes('value="selisih"') && !dashHtml.includes('value="zeroSistem"') && !dashHtml.includes('value="unverifiedRecount"'));
+    assert.strictEqual(vm.runInContext(`_dash.opTab`, ctx), 'actual');
+    assert.strictEqual(vm.runInContext(`dashMatchesCondition({ blindMasked: true, sistem: null }, 'zeroSistem')`, ctx), false);
+
+    // Block dashExportReconcile
+    await ctx.dashExportReconcile();
+    assert.ok(toasts.some(t => t.type === 'error' && t.msg.includes('Blind Count')));
+
+    // Mask mut* in buildStoExportRows
+    const maskedExp = vm.runInContext(`buildStoExportRows([{ 'Material Code': 'BL-POS', Lokasi: 'R1', stokSistem: 4299, stokFisik: 35, mutNet: 17, mutIn: 20, mutOut: 3, mutReject: 1 }], { blindMask: true })`, ctx);
+    assert.strictEqual(maskedExp[0].sistem, 'Tertutup');
+    assert.strictEqual(maskedExp[0].mutNet, 'Tertutup');
+    assert.strictEqual(maskedExp[0].mutIn, 'Tertutup');
+    assert.strictEqual(maskedExp[0].mutOut, 'Tertutup');
+    assert.strictEqual(maskedExp[0].mutReject, 'Tertutup');
+
+    // Enforce blind=true when opening Stock Card from Dashboard
+    let capturedScOpts = null;
+    ctx.openStockCardModal = (_c, _b, _l, opts) => { capturedScOpts = opts; };
+    ensureEl('page-dashboard').classList.add('active');
+    ctx.handleDelegatedAction({ dataset: { act: 'open-stock-card', code: 'BL-POS', sheet: 'Gudang_B' } });
+    assert.ok(capturedScOpts && capturedScOpts.blind === true);
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

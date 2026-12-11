@@ -148,10 +148,14 @@ function handleDelegatedAction(actEl, evt) {
       return true;
     case 'open-stock-card': {
       const onSmp = !!document.getElementById('page-sampling')?.classList.contains('active');
-      const isBlind = actEl.dataset.blind === '1' || (onSmp && typeof isSessionBlind === 'function' && isSessionBlind());
+      const onDash = !!document.getElementById('page-dashboard')?.classList.contains('active');
+      const reqSheet = actEl.dataset.sheet || '';
+      const isBlind = actEl.dataset.blind === '1'
+        || (onSmp && typeof isSessionBlind === 'function' && isSessionBlind())
+        || (onDash && typeof dashIsBlindContext === 'function' && dashIsBlindContext(reqSheet));
       const cutOffAt = (onSmp && appState.sessionDocConfig && appState.sessionDocConfig.cutOffAt) || '';
       openStockCardModal(actEl.dataset.code || '', actEl.dataset.batch || '', actEl.dataset.lokasi || '', {
-        sheetName: actEl.dataset.sheet || '',
+        sheetName: reqSheet,
         blind: isBlind,
         cutOffAt
       });

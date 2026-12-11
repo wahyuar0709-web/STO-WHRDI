@@ -2028,10 +2028,10 @@ function buildStoExportRows(rows, exportMeta) {
       supplier: r['Supplier'] || '-',
       unit: r['Unit'] || '',
       stokMaster: blindMask ? 'Tertutup' : ((r.stokMaster !== undefined && r.stokMaster !== null) ? Number(r.stokMaster) : rawSistem),
-      mutNet: Number(r.mutNet || 0),
-      mutIn: Number(r.mutIn || 0),
-      mutOut: Number(r.mutOut || 0),
-      mutReject: Number(r.mutReject || 0),
+      mutNet: blindMask ? 'Tertutup' : Number(r.mutNet || 0),
+      mutIn: blindMask ? 'Tertutup' : Number(r.mutIn || 0),
+      mutOut: blindMask ? 'Tertutup' : Number(r.mutOut || 0),
+      mutReject: blindMask ? 'Tertutup' : Number(r.mutReject || 0),
       sistem: blindMask ? 'Tertutup' : rawSistem,
       fisik: hasValue ? fis : '-',
       hasValue,
@@ -2239,10 +2239,19 @@ async function exportErpReconciliationExcel(rowsArg, exportMeta) {
   const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
   const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
   if (!rows.length) { showToast('Belum ada data STO untuk direkonsiliasi', 'error'); return; }
+  const isAdminUser = !!(typeof appState !== 'undefined' && appState.auth && appState.auth.role === 'admin');
+  const blindMask = !!(
+    (exportMeta && exportMeta.blindMask) ||
+    (!isAdminUser && exportMeta && exportMeta.status && exportMeta.status !== 'final' && exportMeta.blindCount) ||
+    (!hasExplicitRows && typeof isBlindLiveSession === 'function' && isBlindLiveSession((appState.sessionDocConfig && appState.sessionDocConfig.status) || 'draft', appState.sessionDocConfig))
+  );
+  if (blindMask) {
+    showToast('Rekonsiliasi ERP tidak tersedia saat Mode Blind Count aktif', 'error');
+    return;
+  }
   if (!(await ensureXlsxReady())) { showToast('Library Excel gagal dimuat.', 'error'); return; }
 
   const XLSX = window.XLSX;
-  const blindMask = !!(exportMeta && exportMeta.blindMask);
   const enriched = buildStoExportRows(rows, exportMeta);
   const tol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
   const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))

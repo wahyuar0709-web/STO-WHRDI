@@ -929,7 +929,9 @@ async function openStockCardModal(code, batch, lokasi, opts) {
   resetModalScroll('modal-stock-card');
   focusModalOnOpen('modal-stock-card', '.modal-close');
 
-  const isBlind = !!(o.blind);
+  const isAdmin = !!(appState.auth && appState.auth.role === 'admin');
+  const dashBlind = !isAdmin && typeof dashIsBlindContext === 'function' && dashIsBlindContext(sheetName);
+  const isBlind = !!(o.blind) || dashBlind;
   _stockCardCtx = { sheetName, code, batch: batch || '', lokasi: lokasi || '', blind: isBlind, cutOffAt: o.cutOffAt || '' };
 
   let masterRows = (appState.rows && appState.rows.length && appState.currentAccount && appState.currentAccount.sheetName === sheetName)
