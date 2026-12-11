@@ -26,7 +26,8 @@ const _dash = {
     covTab: 'all',
     lokasi: '',
     operator: '',
-    rowCondition: ''
+    rowCondition: '',
+    sortBy: 'default'
   },
   opTab: 'actual',
   showTrend: false,
@@ -794,7 +795,8 @@ function dashResetFilters() {
     covTab: 'all',
     lokasi: '',
     operator: '',
-    rowCondition: ''
+    rowCondition: '',
+    sortBy: 'default'
   };
   _dash.limit = 100;
   dashInvalidateMemo();
@@ -1030,6 +1032,7 @@ function dashHandleClick(el, kind) {
   if (!el) return;
   if (kind === 'preset') dashUpdateFilter({ datePreset: el.dataset.val || 'all' });
   else if (kind === 'dateExact') {
+    if (_dash.trendMap.size <= 1 && !_dash.f.dateExact) return;
     const v = el.dataset.val || '';
     dashUpdateFilter({ dateExact: _dash.f.dateExact === v ? '' : v });
   } else if (kind === 'clearDates') {
@@ -1238,9 +1241,12 @@ function buildDashTrendSvg(trendDates, chartMode, activeDateKey, blindCtx) {
     }
     return `${p.label} · ${p.diffTotal} baris selisih (${p.recount} perlu ulang) · ${p.aged} stok ≥180h`;
   };
+  const canFilterDate = pts.length > 1 || !!activeDateKey;
   _dash.chartDefaultCallout = activeDateKey
     ? makeCallout(selectedPt) + ' (Filter tanggal aktif — klik titik untuk batal)'
-    : `Terbaru ${makeCallout(selectedPt)} · Klik titik tanggal untuk filter`;
+    : (pts.length > 1
+      ? `Terbaru ${makeCallout(selectedPt)} · Klik titik tanggal untuk filter`
+      : `${makeCallout(selectedPt)} · 1 tanggal pada cakupan saat ini`);
 
   pts.forEach(p => {
     _dash.trendMap.set(p.key, { x: p.x, callout: makeCallout(p) });
@@ -1313,12 +1319,11 @@ function buildDashTrendSvg(trendDates, chartMode, activeDateKey, blindCtx) {
     const badgeTx = isBlindAll ? `${p.counted}` : (isIra ? (p.ira !== null ? `${p.ira}%` : 'Blind') : `${p.diffTotal}`);
     const agedOffset = (!isIra && !isBlindAll && Math.abs((p.y2 || 0) - mainY) < 6) ? 6 : 0;
     return `
-      <g class="dash-chart-pt" role="button" tabindex="0"
+      <g class="dash-chart-pt ${canFilterDate ? '' : 'is-static'}" ${canFilterDate ? 'role="button" tabindex="0"' : ''}
         aria-label="${esc(makeCallout(p))}"
         data-val="${esc(p.key)}"
         data-dash-hover="trend"
-        data-act="dash-click"
-        data-kind="dateExact">
+        ${canFilterDate ? 'data-act="dash-click" data-kind="dateExact"' : ''}>
         <circle cx="${p.x.toFixed(1)}" cy="${mainY.toFixed(1)}" r="${isExact ? '6.5' : (isSel ? '5.5' : '4')}" fill="${ptColor}" stroke="var(--card)" stroke-width="2"/>
         ${!isIra && !isBlindAll ? `<circle cx="${(p.x + agedOffset).toFixed(1)}" cy="${p.y2.toFixed(1)}" r="${pts.length === 1 ? '4.5' : '3.5'}" fill="var(--violet)" stroke="var(--card)" stroke-width="1.5"/>` : ''}
         ${isSel ? `<text x="${p.x.toFixed(1)}" y="${Math.max(12, mainY - 10).toFixed(1)}" text-anchor="middle" font-size="11.5" font-weight="800" fill="${ptColor}" style="font-variant-numeric:tabular-nums">${esc(badgeTx)}</text>` : ''}
@@ -2102,6 +2107,47 @@ function renderLevel2Html(it, opts) {
     </div>`;
 }
 
+function dashSortOpItems(items, sortBy, isBlind) {
+  if (!Array.isArray(items) || items.length < 2) return items || [];
+  const mode = (isBlind && sortBy === 'selisih_desc') ? 'default' : (sortBy || 'default');
+  if (mode === 'default') return items;
+  const cmpCode = (a, b) =>
+    String(a.kode || '').localeCompare(String(b.kode || ''), undefined, { numeric: true, sensitivity: 'base' }) ||
+    String(a.nama || '').localeCompare(String(b.nama || ''), undefined, { sensitivity: 'base' }) ||
+    String(a.unit || '').localeCompare(String(b.unit || ''), undefined, { sensitivity: 'base' });
+  const copy = items.slice();
+  copy.sort((a, b) => {
+    if (mode === 'code_asc') return cmpCode(a, b);
+    if (mode === 'qty_desc' || mode === 'qty_asc') {
+      const aHas = a.displayQty !== null && a.displayQty !== undefined;
+      const bHas = b.displayQty !== null && b.displayQty !== undefined;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (aHas && bHas && a.displayQty !== b.displayQty) {
+        return mode === 'qty_desc' ? (b.displayQty - a.displayQty) : (a.displayQty - b.displayQty);
+      }
+      return cmpCode(a, b);
+    }
+    if (mode === 'bins_desc') {
+      return (b.totalBins - a.totalBins) || (b.countedBins - a.countedBins) || cmpCode(a, b);
+    }
+    if (mode === 'uncounted_desc') {
+      return (b.uncountedBins - a.uncountedBins) || (b.totalBins - a.totalBins) || cmpCode(a, b);
+    }
+    if (mode === 'selisih_desc') {
+      const aHas = a.netSelisih !== null && a.netSelisih !== undefined;
+      const bHas = b.netSelisih !== null && b.netSelisih !== undefined;
+      if (aHas !== bHas) return aHas ? -1 : 1;
+      if (aHas && bHas) {
+        const diff = Math.abs(b.netSelisih) - Math.abs(a.netSelisih);
+        if (diff !== 0) return diff;
+      }
+      return cmpCode(a, b);
+    }
+    return cmpCode(a, b);
+  });
+  return copy;
+}
+
 function renderDashboard(renderOpts) {
   const isAsyncRender = !!(renderOpts && renderOpts.fromAsync);
   const root = document.getElementById('dashboard-root');
@@ -2154,6 +2200,7 @@ function renderDashboard(renderOpts) {
   _dash.opTab = 'actual';
   if (isBlind && (f.rowCondition === 'selisih' || f.rowCondition === 'zeroSistem' || f.rowCondition === 'unverifiedRecount')) f.rowCondition = '';
   if (isBlind && f.covTab === 'recount') f.covTab = 'all';
+  if (isBlind && f.sortBy === 'selisih_desc') f.sortBy = 'default';
 
   const scopedRows = activeFlatRows;
   const sessionMemoKey = [collectKey, isBlind ? '1' : '0', invalidDateRange ? '1' : '0'].join('|');
@@ -2320,7 +2367,7 @@ function renderDashboard(renderOpts) {
     const dashAdvSec1Html = `
       <div class="dash-filter-lbl">
         <span>Status Sesi &amp; Rentang Tanggal</span>
-        <span style="font-size:12px;font-weight:600;color:var(--tx3)">Periode: <b style="color:var(--tx)">${esc(periodSummaryLabel)}</b></span>
+        <span class="dash-period-lbl">Periode: <b>${esc(periodSummaryLabel)}</b></span>
       </div>
       <div class="dash-filter-grid">
         <div>
@@ -2414,7 +2461,7 @@ function renderDashboard(renderOpts) {
   _dash.lastFilteredItems = baseRowFiltered;
   _dash.lastSummaryText = summaryText;
 
-  const opFilteredItems = f.covTab === 'all' ? opModel.items : opModel.items.filter(it => {
+  const covFilteredItems = f.covTab === 'all' ? opModel.items : opModel.items.filter(it => {
     if (f.covTab === 'counted') return it.itemStatus === 'COUNTED_WITH_QTY' || it.itemStatus === 'COUNTED_ZERO';
     if (f.covTab === 'with_qty') return it.itemStatus === 'COUNTED_WITH_QTY';
     if (f.covTab === 'zero') return it.itemStatus === 'COUNTED_ZERO';
@@ -2424,6 +2471,7 @@ function renderDashboard(renderOpts) {
     if (f.covTab === 'recount') return !isBlind && it.needRecountCount > 0;
     return true;
   });
+  const opFilteredItems = dashSortOpItems(covFilteredItems, f.sortBy, isBlind);
   _dash.lastFilteredOpItems = opFilteredItems;
 
   const kpi = sessionOpModel.kpis;
@@ -2522,7 +2570,7 @@ function renderDashboard(renderOpts) {
       <div class="dash-scope-info">
         ${scopeInlineSessionHtml}
         <span class="dash-scope-name">${esc(scopeDesc)}</span>
-        ${activeScopeMode === 'multi' ? `<span class="dash-scope-warn">Mode gabungan menjumlahkan ${activeScopeSessions.length} sesi</span>` : ''}
+        ${activeScopeMode === 'multi' ? `<span class="dash-scope-warn">${unloadedCount > 0 ? `Menjumlahkan ${activeScopeSessions.length} dari ${matchingSessions.length} sesi` : `Mode gabungan menjumlahkan ${activeScopeSessions.length} sesi`}</span>` : ''}
       </div>
     </div>`;
 
@@ -2560,7 +2608,17 @@ function renderDashboard(renderOpts) {
     (f.operator ? 1 : 0) +
     (f.rowCondition ? 1 : 0);
 
+  const sortVal = f.sortBy || 'default';
   const dashMobActionsHtml = `
+    <select id="dash-f-sort" class="dash-sort-select" aria-label="Urutkan daftar barang" data-change="dash-filter" data-filter-key="sortBy" data-skip-autoload="1">
+      <option value="default" ${sortVal === 'default' ? 'selected' : ''}>Urut: Status &amp; Qty</option>
+      <option value="code_asc" ${sortVal === 'code_asc' ? 'selected' : ''}>Urut: Kode A–Z</option>
+      <option value="qty_desc" ${sortVal === 'qty_desc' ? 'selected' : ''}>Urut: Qty Terbanyak</option>
+      <option value="qty_asc" ${sortVal === 'qty_asc' ? 'selected' : ''}>Urut: Qty Tersedikit</option>
+      <option value="bins_desc" ${sortVal === 'bins_desc' ? 'selected' : ''}>Urut: Rak Terbanyak</option>
+      <option value="uncounted_desc" ${sortVal === 'uncounted_desc' ? 'selected' : ''}>Urut: Belum Hitung Terbanyak</option>
+      ${!isBlind ? `<option value="selisih_desc" ${sortVal === 'selisih_desc' ? 'selected' : ''}>Urut: Selisih Terbesar</option>` : ''}
+    </select>
     <button type="button" class="dash-tool-btn ${_dash.showTrend ? 'on' : ''}" data-act="dash-click" data-kind="toggleTrend" aria-pressed="${_dash.showTrend ? 'true' : 'false'}">Grafik Tren</button>
     <button type="button" id="dash-mobile-filter-btn" data-filter-count="${dashAdvFilterCount}" class="dash-tool-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" data-act="dash-toggle-mobile-filter" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">
       Filter${dashAdvFilterCount > 0 ? ` <span class="dash-tool-badge">${dashAdvFilterCount}</span>` : ''}
@@ -2614,11 +2672,11 @@ function renderDashboard(renderOpts) {
   }
 
   const dashAdvSec3Html = `
-    <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center;justify-content:space-between;width:100%">
-      <span style="font-size:12px;color:var(--tx3)">${activeFilterChips.length ? `<b style="color:var(--tx)">${activeFilterChips.length}</b> filter aktif · <b class="tnum" style="color:var(--tx)">${opFilteredItems.length}</b> item cocok` : `Menampilkan <b class="tnum" style="color:var(--tx)">${opFilteredItems.length}</b> item unik`}</span>
-      <div style="display:flex;flex-wrap:wrap;gap:8px;align-items:center">
-        <button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0;${_dash.expandedItems.size ? '' : 'display:none'}" data-dash-collapse="sec3" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>
-        ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="dash-reset">Reset Filter</button>` : ''}
+    <div class="dash-adv-summary">
+      <span class="dash-adv-summary-txt">${activeFilterChips.length ? `<b>${activeFilterChips.length}</b> filter aktif · <b class="tnum">${opFilteredItems.length}</b> item cocok` : `Menampilkan <b class="tnum">${opFilteredItems.length}</b> item unik`}</span>
+      <div class="dash-adv-summary-acts">
+        <button type="button" class="btn btn-secondary btn-sm" style="${_dash.expandedItems.size ? '' : 'display:none'}" data-dash-collapse="sec3" data-act="dash-click" data-kind="collapseAll">Tutup Semua Detail</button>
+        ${hasAnyFilter ? `<button type="button" class="btn btn-secondary btn-sm" data-act="dash-reset">Reset Filter</button>` : ''}
       </div>
     </div>`;
 
@@ -2718,11 +2776,23 @@ function renderDashboard(renderOpts) {
     ? 'Rentang tanggal tidak valid ("Dari Tanggal" lebih besar dari "Sampai Tanggal").'
     : (_dash.sessions.length ? 'Tidak ada item yang cocok dengan filter saat ini.' : 'Belum ada sesi STO tersimpan untuk gudang ini.');
 
+  const buildItemMetaPills = (it) => {
+    const pills = [];
+    if (it.unit && it.displayQty === null) pills.push(`<span class="dash-meta-pill">${esc(it.unit)}</span>`);
+    if (it.kategori) pills.push(`<span class="dash-meta-pill">${esc(it.kategori)}</span>`);
+    if (it.batchCount > 1) pills.push(`<span class="dash-meta-pill tnum">${it.batchCount} batch</span>`);
+    else if (it.batches[0]) pills.push(`<span class="dash-meta-pill">Batch ${esc(it.batches[0])}</span>`);
+    if (it.tags && it.tags.length) pills.push(`<span class="dash-meta-pill tnum">${it.tags.length} tag</span>`);
+    if (it.isNewItem) pills.push(`<span class="dash-meta-pill is-info">Item baru</span>`);
+    if (it.rakAddedCount) pills.push(`<span class="dash-meta-pill is-warn tnum">${it.rakAddedCount} temuan rak</span>`);
+    return pills.length ? `<div class="dash-meta-pills">${pills.join('')}</div>` : '';
+  };
+
   const desktopOpHtml = shownItems.length ? `
     <table class="sto-rpt-table dash-lvl1-table">
       <thead>
         <tr>
-          <th style="width:40px"></th>
+          <th style="width:44px"></th>
           <th>Barang &amp; Spesifikasi</th>
           <th>Lokasi &amp; Rak</th>
           <th class="num">Qty Fisik</th>
@@ -2730,25 +2800,19 @@ function renderDashboard(renderOpts) {
         </tr>
       </thead>
       <tbody>
-        ${shownItems.map(it => {
+        ${shownItems.map((it, idx) => {
           const isOpen = _dash.expandedItems.has(it.itemKey);
           const stMeta = dashCovStatusMeta(it.itemStatus);
           const qtyDisp = it.displayQty === null ? '–' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
           const locPreview = it.locations.slice(0, 3).map(l => esc(l.lokasi)).join(', ') + (it.locations.length > 3 ? ` (+${it.locations.length - 3})` : '');
-          const metaExtras = [
-            it.kategori ? esc(it.kategori) : '',
-            it.batchCount > 1 ? `${it.batchCount} batch` : (it.batches[0] ? `Batch ${esc(it.batches[0])}` : ''),
-            it.tags && it.tags.length ? `${it.tags.length} tag` : '',
-            it.isNewItem ? 'Item baru' : '',
-            it.rakAddedCount ? `${it.rakAddedCount} temuan rak` : ''
-          ].filter(Boolean).join(' · ');
+          const metaPillsHtml = buildItemMetaPills(it);
           const opDisp = it.operators.length ? it.operators.slice(0, 2).join(', ') + (it.operators.length > 2 ? ` +${it.operators.length - 2}` : '') : (it.countedBins > 0 ? '-' : 'Belum dihitung');
           const timeDisp = it.lastCountedAt ? (fmtShortTime(it.lastCountedAt) || fmtTs(it.lastCountedAt)) : '';
           const unblindSub = (!isBlind && it.hasUnmasked && it.totalSistem !== null)
-            ? `<div class="sto-rpt-sub tnum">Sis ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · Sel ${it.netSelisih > 0 ? '+' : ''}${fmtNumId(it.netSelisih)}` : ''}</div>`
+            ? `<div class="dash-sys-sub tnum"><span>Sis ${fmtNumId(it.totalSistem)}</span>${it.netSelisih !== null ? `<span>Sel <b class="dash-sel-val ${it.netSelisih !== 0 ? 'is-diff' : ''}">${it.netSelisih > 0 ? '+' : ''}${fmtNumId(it.netSelisih)}</b></span>` : ''}</div>`
             : '';
           return `
-            <tr class="dash-lvl1-row dash-table-clickrow ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}">
+            <tr class="dash-lvl1-row dash-table-clickrow is-st-${stMeta.cls} ${idx % 2 === 1 ? 'is-alt' : ''} ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}">
               <td>
                 <button type="button" class="dash-chev-btn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}" aria-label="Buka distribusi lokasi ${esc(it.kode)}">
                   <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
@@ -2760,10 +2824,10 @@ function renderDashboard(renderOpts) {
                   <div class="sto-rpt-name">${esc(it.nama)}</div>
                   ${it.spesifikasi ? `<div class="dash-item-spek">${esc(it.spesifikasi)}</div>` : ''}
                 </button>
-                ${metaExtras ? `<div class="sto-rpt-sub">${metaExtras}</div>` : ''}
+                ${metaPillsHtml}
               </td>
               <td>
-                <div class="tnum" style="font-weight:700">${it.countedBins} / ${it.totalBins} rak</div>
+                <div class="tnum dash-lvl1-bins">${it.countedBins} / ${it.totalBins} rak</div>
                 <div class="sto-rpt-sub">${locPreview || '-'}</div>
               </td>
               <td class="num">
@@ -2771,60 +2835,84 @@ function renderDashboard(renderOpts) {
                 ${unblindSub}
               </td>
               <td>
-                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap">
+                <div class="dash-st-row">
                   <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.label)}</span>
                   ${it.hasUnsynced ? `<span class="dash-st-chip warn">UNSYNCED</span>` : ''}
                 </div>
                 <div class="sto-rpt-sub">${esc(opDisp)}${timeDisp ? ` · <span class="tnum">${esc(timeDisp)}</span>` : ''}</div>
-                ${!isBlind && it.needRecountCount > 0 ? `<div class="sto-rpt-sub" style="color:var(--warn);font-weight:700">${it.needRecountCount} lokasi perlu ulang</div>` : ''}
+                ${!isBlind && it.needRecountCount > 0 ? `<div class="sto-rpt-sub dash-warn-txt">${it.needRecountCount} lokasi perlu ulang</div>` : ''}
               </td>
             </tr>
             ${isOpen ? `<tr class="dash-lvl2-tr"><td colspan="5">${renderLevel2Html(it, lvlOpts)}</td></tr>` : ''}`;
         }).join('')}
       </tbody>
-    </table>` : `<div style="padding:28px 16px;text-align:center;color:var(--tx3)">${emptyMsg}</div>`;
+    </table>` : `<div class="dash-empty-box">${emptyMsg}</div>`;
 
   const mobileOpHtml = shownItems.length ? shownItems.map(it => {
     const isOpen = _dash.expandedItems.has(it.itemKey);
     const stMeta = dashCovStatusMeta(it.itemStatus);
     const qtyDisp = it.displayQty === null ? '–' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
-    const opSub = it.operators.length ? it.operators[0] + (it.operators.length > 1 ? ` +${it.operators.length - 1}` : '') : 'Belum dihitung';
-    const line3Parts = [
-      `${it.countedBins}/${it.totalBins} rak`,
-      it.kategori ? esc(it.kategori) : '',
-      it.batchCount > 1 ? `${it.batchCount} batch` : (it.batches[0] ? `Batch ${esc(it.batches[0])}` : ''),
-      it.tags && it.tags.length ? `${it.tags.length} tag` : '',
-      esc(opSub),
-      it.rakAddedCount ? `${it.rakAddedCount} temuan` : '',
-      it.hasUnsynced ? '<span style="color:var(--warn);font-weight:700">UNSYNCED</span>' : ''
-    ].filter(Boolean).join(' · ');
+    const locPreview = it.locations.slice(0, 3).map(l => esc(l.lokasi)).join(', ') + (it.locations.length > 3 ? ` (+${it.locations.length - 3})` : '');
+    const opSub = it.operators.length ? it.operators.slice(0, 2).join(', ') + (it.operators.length > 2 ? ` +${it.operators.length - 2}` : '') : (it.countedBins > 0 ? '-' : 'Belum dihitung');
+    const timeDisp = it.lastCountedAt ? (fmtShortTime(it.lastCountedAt) || fmtTs(it.lastCountedAt)) : '';
+    const metaPillsHtml = buildItemMetaPills(it);
+    const sysGridHtml = (!isBlind && it.hasUnmasked && it.totalSistem !== null)
+      ? `<div class="dash-mcard-cell is-wide tnum">
+          <span class="dash-mcard-clbl">Sistem &amp; Selisih</span>
+          <span class="dash-mcard-cval">Sis ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · Sel <span class="dash-sel-val ${it.netSelisih !== 0 ? 'is-diff' : ''}">${it.netSelisih > 0 ? '+' : ''}${fmtNumId(it.netSelisih)}</span>` : ''}</span>
+        </div>`
+      : '';
 
-    return `<div class="dash-lvl1-mcard ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}">
+    return `<div class="dash-lvl1-mcard is-st-${stMeta.cls} ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}">
       <button type="button" class="dash-lvl1-mbtn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}">
-        <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
-        <div class="dash-lvl1-mmain">
-          <div class="dash-lvl1-mtop">
+        <div class="dash-mcard-head">
+          <div class="dash-mcard-head-left">
+            <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
             <span class="mcard-code">${esc(it.kode)}</span>
             <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
+            ${!isBlind && it.needRecountCount > 0 ? `<span class="dash-st-chip warn">${it.needRecountCount} Ulang</span>` : ''}
+            ${it.hasUnsynced ? `<span class="dash-st-chip warn">UNSYNCED</span>` : ''}
           </div>
+          <div class="dash-lvl1-mright">
+            <div class="dash-lvl1-mqty tnum ${it.itemStatus === 'NOT_COUNTED' ? 'is-idle' : (it.itemStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyDisp}</div>
+          </div>
+        </div>
+        <div class="dash-mcard-body">
           <div class="mcard-title">${esc(it.nama)}</div>
           ${it.spesifikasi ? `<div class="mcard-spek">${esc(it.spesifikasi)}</div>` : ''}
-          <div class="mcard-sub tnum">${line3Parts}</div>
+          ${metaPillsHtml}
         </div>
-        <div class="dash-lvl1-mright">
-          <div class="dash-lvl1-mqty tnum ${it.itemStatus === 'NOT_COUNTED' ? 'is-idle' : (it.itemStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyDisp}</div>
-          ${!isBlind && it.hasUnmasked && it.totalSistem !== null ? `<div class="mcard-sub tnum">Sis ${fmtNumId(it.totalSistem)}</div>` : ''}
+        <div class="dash-mcard-grid">
+          <div class="dash-mcard-cell">
+            <div class="dash-mcard-clbl">Lokasi / Rak</div>
+            <div class="dash-mcard-cval tnum">${it.countedBins} / ${it.totalBins} rak</div>
+            <div class="dash-mcard-csub">${locPreview || '-'}</div>
+          </div>
+          <div class="dash-mcard-cell">
+            <div class="dash-mcard-clbl">Operator</div>
+            <div class="dash-mcard-cval">${esc(opSub)}</div>
+            ${timeDisp ? `<div class="dash-mcard-csub tnum">${esc(timeDisp)}</div>` : ''}
+          </div>
+          ${sysGridHtml}
         </div>
       </button>
       ${isOpen ? renderLevel2Html(it, lvlOpts) : ''}
     </div>`;
-  }).join('') : `<div style="padding:24px 16px;text-align:center;color:var(--tx3)">${emptyMsg}</div>`;
+  }).join('') : `<div class="dash-empty-box">${emptyMsg}</div>`;
 
-  const hasMore = totalCount > shownItems.length;
+  const remainingCount = Math.max(0, totalCount - shownItems.length);
+  const nextStepCount = Math.min(100, remainingCount);
+  const nextLimitVal = shownItems.length + nextStepCount;
+  const footActionsHtml = remainingCount > 0
+    ? `<div class="dash-foot-actions">
+        <button type="button" class="btn btn-secondary btn-sm" data-act="dash-click" data-kind="limit" data-val="${nextLimitVal}">${remainingCount <= 100 ? `Tampilkan ${remainingCount} Sisa` : `Muat +${nextStepCount} Lagi`}</button>
+        ${remainingCount > 100 ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="limit" data-val="${totalCount}">Semua (${totalCount})</button>` : ''}
+      </div>`
+    : '';
   const footHtml = `
     <div class="sto-rpt-foot">
       <span>Menampilkan <b class="tnum">${shownItems.length}</b> dari <b class="tnum">${totalCount}</b> item unik (${activeScopeMode === 'multi' ? 'gabungan multi-sesi' : 'sesi aktif/terpilih'})</span>
-      ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" data-act="dash-click" data-kind="limit" data-val="${totalCount}">Tampilkan Semua (${totalCount})</button>` : ''}
+      ${footActionsHtml}
     </div>`;
 
   const activeChipsHtml = activeFilterChips.length ? `
@@ -2842,7 +2930,9 @@ function renderDashboard(renderOpts) {
     ${trendCardHtml}
     ${dashTagSpotlightHtml}
     <div class="mobile-cards-wrap">
-      <div class="list-card">${mobileOpHtml}${footHtml}</div>
+      ${shownItems.length
+        ? `<div class="dash-mcards-list">${mobileOpHtml}</div><div class="dash-mfoot-card">${footHtml}</div>`
+        : `<div class="list-card">${mobileOpHtml}${footHtml}</div>`}
     </div>
     <div class="desktop-table-wrap">
       <div class="data-table-scroll">${desktopOpHtml}${footHtml}</div>

@@ -795,12 +795,12 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
           <span class="smp-tag-row-code">${esc(it.kode || '-')}</span>
         </div>
         <div class="smp-tag-row-name">${esc(it.nama || '-')}</div>
-        ${it.spesifikasi ? `<div style="font-size:12px;color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${esc(it.spesifikasi)}</div>` : ''}
+        ${it.spesifikasi ? `<div class="smp-tag-spek">${esc(it.spesifikasi)}</div>` : ''}
         <div class="smp-tag-row-meta">${metaParts}</div>
       </div>
       <div class="smp-tag-row-side">
         <div class="smp-tag-qty">${fisTx}</div>
-        <div style="font-size:12px;font-weight:800;color:${it.statusColor}">${esc(it.statusLabel)}</div>
+        <div class="smp-tag-status" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>
         ${showSessionBtn && it.sessionId ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="openSession" data-val="${esc(it.sessionId)}">Lihat Sesi</button>` : ''}
       </div>
     </div>`;
@@ -808,7 +808,7 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
   return `<div class="sto-tag-spotlight" role="region" aria-label="Ringkasan kecocokan No Tag STO">
     <div class="sto-tag-spotlight-head">
       <span>🏷 Detail No Tag STO cocok dengan "${esc(String(rawQuery).trim().toUpperCase())}" (${matches.length})</span>
-      ${matches.length > shown.length ? `<span style="font-weight:600;font-size:11.5px">Menampilkan ${shown.length} dari ${matches.length}</span>` : ''}
+      ${matches.length > shown.length ? `<span class="sto-tag-more">Menampilkan ${shown.length} dari ${matches.length}</span>` : ''}
     </div>
     <div>${rowsHtml}</div>
   </div>`;

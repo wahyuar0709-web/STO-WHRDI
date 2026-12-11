@@ -2847,6 +2847,483 @@ async function main() {
     assert.strictEqual(fetchCalls, 0);
   });
 
+  await test('Reg-15 (Dashboard UI & UX): single page header, sorting modes + Blind guard, progressive +100 pagination, & 1-point trend chart behavior', async () => {
+    const indexHtml = fs.readFileSync(path.join(__dirname, '..', 'index.html'), 'utf8');
+    const dashPageBlock = indexHtml.slice(indexHtml.indexOf('id="page-dashboard"'), indexHtml.indexOf('id="page-history"'));
+    assert.ok(!dashPageBlock.includes('class="page-title"'));
+    assert.ok(dashPageBlock.includes('class="sr-only"'));
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const rows120 = [];
+    for (let i = 1; i <= 120; i++) {
+      rows120.push({
+        'Material Code': `ITEM-${String(i).padStart(3, '0')}`,
+        'Material Name': `Barang ${i}`,
+        Lokasi: `R-${i}`,
+        Unit: 'Pcs',
+        stokSistem: i * 2,
+        stokFisik: i === 1 ? 500 : (i === 2 ? 0 : (i === 3 ? 5 : (i <= 30 ? '' : i))),
+        countedBy: 'admin'
+      });
+    }
+    // Add extra uncounted rack for ITEM-003 so uncountedBins & totalBins differ
+    rows120.push({
+      'Material Code': 'ITEM-003',
+      'Material Name': 'Barang 3',
+      Lokasi: 'R-3B',
+      Unit: 'Pcs',
+      stokSistem: 10,
+      stokFisik: '',
+      countedBy: ''
+    });
+
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'admin', role: 'admin' };
+      appState.accounts = [{ id: 'w1', name: 'Gudang UX', sheetName: 'Gudang_UX' }];
+      _dash.warehouseKey = 'Gudang_UX';
+      _dash.showTrend = true;
+      _dash.f.scopeMode = 'latest';
+      _dash.sessions = [{ sessionId: 'S-UX-1', sheetName: 'Gudang_UX', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z' }];
+      _dash.cache.set('S-UX-1', {
+        sessionId: 'S-UX-1', sheetName: 'Gudang_UX', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z',
+        rows: ${JSON.stringify(rows120)}
+      });
+      renderDashboard();
+    `, ctx);
+
+    const dom1 = ensureEl('dashboard-root').innerHTML;
+    assert.ok(dom1.includes('id="dash-f-sort"'));
+    assert.ok(dom1.includes('value="selisih_desc"'));
+    // 120 unique items -> 100 shown, 20 remaining -> "Tampilkan 20 Sisa"
+    assert.ok(dom1.includes('Tampilkan 20 Sisa'));
+    // 1-point trend chart should be non-clickable (is-static) and clicking dateExact must not apply dateExact filter
+    assert.ok(dom1.includes('dash-chart-pt is-static'));
+    ctx.dashHandleClick({ dataset: { val: '2026-12-10' } }, 'dateExact');
+    assert.strictEqual(vm.runInContext(`_dash.f.dateExact`, ctx), '');
+
+    // Opsi B structure: separated mobile cards + mini grid (including rack preview & Ulang chip) + desktop zebra/status accent
+    assert.ok(dom1.includes('dash-mcards-list'));
+    assert.ok(dom1.includes('dash-mcard-grid'));
+    assert.ok(dom1.includes('R-3, R-3B'));
+    assert.ok(dom1.includes('1 Ulang'));
+    assert.ok(dom1.includes('dash-lvl1-row dash-table-clickrow is-st-ok'));
+    assert.ok(dom1.includes('is-alt'));
+    assert.ok(dom1.includes('Sistem &amp; Selisih'));
+
+    // Sort by code_asc -> ITEM-001 first, qty_asc -> ITEM-002 (0) first, bins_desc / uncounted_desc -> ITEM-003 (2 bins, 1 uncounted)
+    ctx.dashUpdateFilter({ sortBy: 'qty_asc' }, true);
+    assert.strictEqual(vm.runInContext(`_dash.lastFilteredOpItems[0].kode`, ctx), 'ITEM-002');
+    ctx.dashUpdateFilter({ sortBy: 'uncounted_desc' }, true);
+    assert.strictEqual(vm.runInContext(`_dash.lastFilteredOpItems[0].kode`, ctx), 'ITEM-003');
+    ctx.dashUpdateFilter({ sortBy: 'selisih_desc' }, true);
+    assert.strictEqual(vm.runInContext(`_dash.lastFilteredOpItems[0].kode`, ctx), 'ITEM-001'); // |500 - 2| = 498
+
+    // Blind mode hides selisih_desc option, hides Sistem & Selisih cell & Ulang chip, & falls back safely to default
+    vm.runInContext(`appState.auth = { token: 't', username: 'op1', role: 'operator' }; appState.config.blindCount = true; renderDashboard();`, ctx);
+    const blindDom = ensureEl('dashboard-root').innerHTML;
+    assert.ok(!blindDom.includes('value="selisih_desc"'));
+    assert.ok(!blindDom.includes('Sistem &amp; Selisih'));
+    assert.ok(!blindDom.includes('1 Ulang'));
+    assert.strictEqual(vm.runInContext(`_dash.f.sortBy`, ctx), 'default');
+  });
+
+  await test('Reg-16 (Simulasi Lapangan Multi-Operator): 4 perangkat paralel, mutasi offline/negatif/void, Sesi Bersama Blind + offline corridor, Dashboard Opsi B, export, Cycle Count & HTTP routes', async () => {
+    // 1. Setup 1 shared Code.gs backend with realistic warehouse master + Config Blind Count
+    const { gasCtx, ss } = createGasHarness({
+      _Config: [['key', 'value'], ['blindCount', 'true'], ['tolerancePercent', '2'], ['requireTag', 'false']],
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt']],
+      _Accounts: [
+        ['id', 'name', 'sheetName', 'createdAt', 'createdBy'],
+        ['acc-lap', 'Gudang Lapangan', 'Gudang_Lapangan', '2026-12-01T00:00:00Z', 'admin']
+      ],
+      _Periods: [
+        ['periodId', 'sheetName', 'status', 'openedAt', 'openedBy', 'closedAt', 'closedBy', 'closeReason'],
+        ['PRD-LAP-1', 'Gudang_Lapangan', 'OPEN', '2026-12-01T00:00:00Z', 'admin', '', '', '']
+      ],
+      _Mutasi: [['mutId', 'periodId', 'sheetName', 'type', 'code', 'name', 'spek', 'unit', 'kategori', 'batch', 'fromLokasi', 'toLokasi', 'qty', 'refNo', 'reason', 'note', 'status', 'createdAt', 'createdBy', 'effectiveAt', 'voidedAt', 'voidedBy', 'voidReason']],
+      Gudang_Lapangan: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'],
+        ['MAT-01', 'Bearing 6205', '25x52x15mm', 'Sparepart', '2025-05-01', 'B24', 'A-01', 10, 'Pcs', 'SKF'],
+        ['MAT-01', 'Bearing 6205', '25x52x15mm', 'Sparepart', '2026-11-01', 'B25', 'A-02', 15, 'Pcs', 'SKF'],
+        ['MAT-02', 'Kabel NYA 2.5', '450/750V Hitam', 'Listrik', '2026-10-15', '', 'B-01', 50, 'Meter', 'Supreme'],
+        ['MAT-02', 'Kabel NYA 2.5', '450/750V Hitam', 'Listrik', '2026-10-15', '', 'B-02', 2, 'Roll', 'Supreme'],
+        ['MAT-03', 'Filter Oli', 'Hino 500', 'Consumable', '2026-09-20', 'F1', 'C-01', 20, 'Pcs', 'Denso'],
+        ['MAT-04', 'Seal Kit', 'Hydraulic 40mm', 'Sparepart', '2026-08-01', 'S1', 'D-01', 0, 'Pcs', 'NOK']
+      ]
+    });
+
+    // Seed real users in _Users via admin bootstrap
+    assert.strictEqual(gasCtx.handleAdminAddUser({ newUsername: 'admin', newPassword: 'Admin#123', newRole: 'admin' }, { username: 'bootstrap', role: 'admin' }).ok, true);
+    assert.strictEqual(gasCtx.handleAdminAddUser({ newUsername: 'andi', newPassword: 'Andi#1234', newRole: 'operator' }, { username: 'admin', role: 'admin' }).ok, true);
+    assert.strictEqual(gasCtx.handleAdminAddUser({ newUsername: 'budi', newPassword: 'Budi#1234', newRole: 'operator' }, { username: 'admin', role: 'admin' }).ok, true);
+    assert.strictEqual(gasCtx.handleAdminAddUser({ newUsername: 'citra', newPassword: 'Citra#123', newRole: 'operator' }, { username: 'admin', role: 'admin' }).ok, true);
+
+    // Build shared fetch bridge routing each device's HTTP requests to Code.gs doPost(e)
+    function makeDevice(username, password) {
+      let devOnline = true;
+      const exportedFiles = [];
+      const devFetch = async (_url, init) => {
+        if (!devOnline) throw new Error('Network offline');
+        const out = gasCtx.doPost({ postData: { contents: init && init.body ? init.body : '{}' } });
+        const json = JSON.parse(out.getContent());
+        return { ok: true, json: async () => json };
+      };
+      const box = createAppSandbox({ fetch: devFetch });
+      const { ctx, ensureEl } = box;
+      const loginOut = gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'login', username, password }) } });
+      const loginRes = JSON.parse(loginOut.getContent());
+      assert.strictEqual(loginRes.ok, true, `Login gagal untuk ${username}: ${loginRes.error}`);
+
+      vm.runInContext(`
+        appState.auth = ${JSON.stringify({ token: loginRes.token, username: loginRes.username, role: loginRes.role })};
+        appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/field-sim/exec';
+        appState.config.username = ${JSON.stringify(loginRes.username)};
+        appState.config.blindCount = true;
+        appState.config.tolerancePercent = 2;
+        appState.accounts = [{ id: 'acc-lap', name: 'Gudang Lapangan', sheetName: 'Gudang_Lapangan' }];
+        appState.currentAccount = { id: 'acc-lap', name: 'Gudang Lapangan', sheetName: 'Gudang_Lapangan' };
+        appState.serverCaps = { compactSession: true };
+        confirmDialog = async () => 'ok';
+      `, ctx);
+
+      // Stub XLSX / jsPDF / chart/export readiness inside sandbox to test real export invocation & row shaping
+      ctx.__exportedFiles = exportedFiles;
+      ctx.ensureXlsxReady = async () => true;
+      ctx.ensureJspdfReady = async () => true;
+      ctx.XLSX = {
+        utils: {
+          book_new: () => ({ SheetNames: [], Sheets: {} }),
+          aoa_to_sheet: (aoa) => ({ _aoa: aoa }),
+          book_append_sheet: (wb, ws, nm) => { wb.SheetNames.push(nm); wb.Sheets[nm] = ws; }
+        },
+        writeFile: (wb, filename) => { exportedFiles.push({ type: 'xlsx', filename, wb }); }
+      };
+      ctx.window.jspdf = {
+        jsPDF: function MockJsPdf() {
+          const pdfDoc = {
+            internal: { pageSize: { getWidth: () => 297, getHeight: () => 210 } },
+            _texts: [],
+            setFont() {}, setFontSize() {}, setTextColor() {}, setFillColor() {}, setDrawColor() {},
+            rect() {}, line() {}, addPage() {},
+            getTextWidth(t) { return String(t || '').length * 2; },
+            text(t) { this._texts.push(String(t)); },
+            save(filename) { exportedFiles.push({ type: 'pdf', filename, texts: this._texts }); }
+          };
+          return pdfDoc;
+        }
+      };
+
+      const setOnline = (val) => {
+        devOnline = !!val;
+        ctx.navigator.onLine = !!val;
+      };
+      return { ...box, username, role: loginRes.role, setOnline, exportedFiles };
+    }
+
+    const devAdmin = makeDevice('admin', 'Admin#123');
+    const devAndi = makeDevice('andi', 'Andi#1234');
+    const devBudi = makeDevice('budi', 'Budi#1234');
+    const devCitra = makeDevice('citra', 'Citra#123');
+
+    try {
+      // 2. SKENARIO A: Mutasi Harian Sebelum STO (Offline queue Andi -> Flush, Negative stock validation + Void Budi/Admin)
+      await devAndi.ctx.enterMutasiPage();
+      devAndi.setOnline(false);
+      await vm.runInContext(`
+        (async () => {
+          _mutState.formType = 'OUT';
+          _mutState.code = 'MAT-01'; _mutState.name = 'Bearing 6205'; _mutState.unit = 'Pcs';
+          _mutState.batch = 'B24'; _mutState.fromLokasi = 'A-01'; _mutState.qty = '2';
+          _mutState.reason = 'Pemakaian Produksi / Teknisi'; _mutState.refNo = 'WO-01';
+          await submitMutasiForm();
+
+          _mutState.formType = 'MOVE';
+          _mutState.code = 'MAT-03'; _mutState.name = 'Filter Oli'; _mutState.unit = 'Pcs';
+          _mutState.batch = 'F1'; _mutState.fromLokasi = 'C-01'; _mutState.toLokasi = 'C-02'; _mutState.qty = '5';
+          _mutState.reason = 'Penataan Rak'; _mutState.refNo = 'MV-01';
+          await submitMutasiForm();
+        })()
+      `, devAndi.ctx);
+      // Signal returns -> flush offline mutations to Code.gs
+      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devAndi.ctx), 2);
+
+      devAndi.setOnline(true);
+      const flMut = await devAndi.ctx.flushPendingMutations('Gudang_Lapangan');
+      assert.strictEqual(flMut.synced, 2);
+      assert.strictEqual(flMut.rejectedCount, 0);
+
+      // Budi tries negative OUT on MAT-01 A-01 (projected 8, attempts 12 -> -4) WITHOUT reason -> blocked!
+      await devBudi.ctx.enterMutasiPage({ force: true });
+      await vm.runInContext(`
+        (async () => {
+          _mutState.formType = 'OUT';
+          _mutState.code = 'MAT-01'; _mutState.name = 'Bearing 6205'; _mutState.unit = 'Pcs';
+          _mutState.batch = 'B24'; _mutState.fromLokasi = 'A-01'; _mutState.qty = '12';
+          _mutState.reason = '';
+          await submitMutasiForm();
+        })()
+      `, devBudi.ctx);
+      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devBudi.ctx), 0);
+      assert.strictEqual(vm.runInContext(`_mutState.showExtra`, devBudi.ctx), true);
+
+      // Budi adds valid reason -> accepted -> then Admin voids erroneous mutation
+      await vm.runInContext(`
+        (async () => {
+          _mutState.reason = 'Pemakaian Internal';
+          _mutState.refNo = 'ERR-99';
+          await submitMutasiForm();
+        })()
+      `, devBudi.ctx);
+      await devBudi.ctx.flushPendingMutations('Gudang_Lapangan');
+      await devAdmin.ctx.enterMutasiPage({ force: true });
+      const errMutId = vm.runInContext(`(_mutState.mutations.find(m => m.refNo === 'ERR-99') || {}).mutId`, devAdmin.ctx);
+      assert.ok(errMutId, 'Mutasi ERR-99 harus tercatat di server');
+      await devAdmin.ctx.confirmVoidMutation(errMutId);
+      const afterVoidStatus = vm.runInContext(`(_mutState.mutations.find(m => m.refNo === 'ERR-99') || {}).status`, devAdmin.ctx);
+      assert.strictEqual(afterVoidStatus, 'VOID');
+
+      // Verify projected inventory on master before STO: A-01=8, C-01=15, C-02=5
+      const projMap = vm.runInContext(`
+        (() => {
+          const b1 = getBinBalancePreview('MAT-01', 'B24', 'A-01');
+          const c1 = getBinBalancePreview('MAT-03', 'F1', 'C-01');
+          const c2 = getBinBalancePreview('MAT-03', 'F1', 'C-02');
+          return { a01: b1 ? b1.projectedQty : null, c01: c1 ? c1.projectedQty : null, c02: c2 ? c2.projectedQty : null };
+        })()
+      `, devAdmin.ctx);
+      assert.deepStrictEqual({ ...projMap }, { a01: 8, c01: 15, c02: 5 });
+
+      // 3. SKENARIO B: Sesi Bersama Live (4 Perangkat: Admin start, Andi/Citra/Budi join + Blind Count + Budi offline)
+      await devAdmin.ctx.sharedStartOrJoin();
+      const sid = vm.runInContext(`SH && SH.sid`, devAdmin.ctx);
+      assert.ok(sid && sid.length > 3);
+      assert.strictEqual(vm.runInContext(`SH.master.length`, devAdmin.ctx), 7); // 6 master bins + C-02 bin from MOVE mutation!
+
+      await devAndi.ctx.sharedStartOrJoin(sid);
+      await devBudi.ctx.sharedStartOrJoin(sid);
+      await devCitra.ctx.sharedStartOrJoin(sid);
+      assert.strictEqual(vm.runInContext(`SH.sid`, devAndi.ctx), sid);
+      assert.strictEqual(vm.runInContext(`SH.sid`, devBudi.ctx), sid);
+      assert.strictEqual(vm.runInContext(`SH.sid`, devCitra.ctx), sid);
+
+      // Verify Blind Count hides system stock in Andi's Walk Mode UI
+      assert.strictEqual(vm.runInContext(`isSessionBlind()`, devAndi.ctx), true);
+      devAndi.ensureEl('wk-q').value = 'MAT-01';
+      devAndi.ctx.walkSearch();
+      devAndi.ctx.walkPick(0);
+      assert.ok(!devAndi.ensureEl('wk-entry').innerHTML.includes('Sistem'), 'Mode Blind tidak boleh bocorkan stok sistem ke operator');
+
+      // Andi (Online): counts MAT-01 B24 A-01 = 8 (Tag T-101) & MAT-03 F1 C-01 = 7 (Tag T-102)
+      devAndi.ensureEl('wk-batch').value = 'B24';
+      devAndi.ensureEl('wk-lok').value = 'A-01';
+      devAndi.ensureEl('wk-qty').value = '8';
+      devAndi.ensureEl('wk-tag').value = 'T-101';
+      await devAndi.ctx.walkSave();
+
+      devAndi.ensureEl('wk-q').value = 'MAT-03';
+      devAndi.ctx.walkSearch();
+      devAndi.ctx.walkPick(0);
+      devAndi.ensureEl('wk-batch').value = 'F1';
+      devAndi.ensureEl('wk-lok').value = 'C-01';
+      devAndi.ensureEl('wk-qty').value = '7';
+      devAndi.ensureEl('wk-tag').value = 'T-102';
+      await devAndi.ctx.walkSave();
+      await devAndi.ctx.shFlush();
+      assert.strictEqual(vm.runInContext(`SH.queue.size`, devAndi.ctx), 0);
+
+      // Citra (Online): counts MAT-02 Meter B-01 using calculator expression (45+5 = 50), Tag T-201; leaves Roll B-02 untouched
+      vm.runInContext(`calcExpr = '45+5'; calcEquals();`, devCitra.ctx);
+      assert.strictEqual(devCitra.ensureEl('calc-display').textContent, '50');
+      devCitra.ensureEl('wk-q').value = 'MAT-02';
+      devCitra.ctx.walkSearch();
+      devCitra.ctx.walkPick(0);
+      devCitra.ensureEl('wk-batch').value = '';
+      devCitra.ensureEl('wk-lok').value = 'B-01';
+      devCitra.ensureEl('wk-qty').value = devCitra.ensureEl('calc-display').textContent;
+      devCitra.ensureEl('wk-tag').value = 'T-201';
+      await devCitra.ctx.walkSave();
+      await devCitra.ctx.shFlush();
+
+      // Budi polls Andi's & Citra's counts, then loses signal inside warehouse aisle
+      await devBudi.ctx.shPoll();
+      assert.strictEqual(vm.runInContext(`appState.rows.find(r => r['Material Code']==='MAT-03' && r.Lokasi==='C-01').stokFisik`, devBudi.ctx), 7);
+      devBudi.setOnline(false);
+
+      // Budi (Offline):
+      // 1) Duplicate Tag T-102 is blocked by findTagConflict
+      devBudi.ensureEl('wk-q').value = 'MAT-01';
+      devBudi.ctx.walkSearch();
+      devBudi.ctx.walkPick(0);
+      devBudi.ensureEl('wk-batch').value = 'B25';
+      devBudi.ensureEl('wk-lok').value = 'A-02';
+      devBudi.ensureEl('wk-qty').value = '14';
+      devBudi.ensureEl('wk-tag').value = 'T-102';
+      await devBudi.ctx.walkSave();
+      assert.ok(devBudi.ensureEl('wk-status').innerHTML.includes('sudah dipakai'), 'Tag duplikat T-102 wajib ditolak');
+
+      // 2) Retries with valid Tag T-302 -> MAT-01 B25 A-02 qty 14 (selisih -1 vs projected 15) -> queued offline
+      devBudi.ensureEl('wk-tag').value = 'T-302';
+      await devBudi.ctx.walkSave();
+
+      // 3) Budi also counts MAT-03 F1 C-01 qty 8 (Tag T-301) alongside Andi (7 + 8 = 15)
+      devBudi.ensureEl('wk-q').value = 'MAT-03';
+      devBudi.ctx.walkSearch();
+      devBudi.ctx.walkPick(0);
+      devBudi.ensureEl('wk-batch').value = 'F1';
+      devBudi.ensureEl('wk-lok').value = 'C-01';
+      devBudi.ensureEl('wk-qty').value = '8';
+      devBudi.ensureEl('wk-tag').value = 'T-301';
+      await devBudi.ctx.walkSave();
+
+      // 4) Budi discovers stray MAT-03 F1 in A-02 (rakAdded=true, qty 2, Tag T-303)
+      devBudi.ensureEl('wk-q').value = 'MAT-03';
+      devBudi.ctx.walkSearch();
+      devBudi.ctx.walkPick(0);
+      devBudi.ensureEl('wk-batch').value = 'F1';
+      devBudi.ensureEl('wk-lok').value = 'A-02';
+      devBudi.ensureEl('wk-qty').value = '2';
+      devBudi.ensureEl('wk-tag').value = 'T-303';
+      await devBudi.ctx.walkSave();
+
+      // 5) Budi finds uncatalogued external item NEW-99 (isNewItem=true, qty 3, Tag T-304)
+      devBudi.ensureEl('newitem-code').value = 'NEW-99';
+      devBudi.ensureEl('newitem-name').value = 'Palu Karet';
+      devBudi.ensureEl('newitem-spek').value = '16oz';
+      devBudi.ensureEl('newitem-unit').value = 'Pcs';
+      devBudi.ensureEl('newitem-lokasi').value = 'E-01';
+      devBudi.ensureEl('newitem-batch').value = '';
+      devBudi.ensureEl('newitem-fisik').value = '3';
+      devBudi.ensureEl('newitem-tag').value = 'T-304';
+      devBudi.ctx.saveNewItem();
+      await devBudi.ctx.shFlush(); // Offline -> stays in queue!
+      assert.strictEqual(vm.runInContext(`SH.queue.size`, devBudi.ctx), 4);
+      devBudi.ctx.shSaveLocalSnap();
+      await new Promise(r => setTimeout(r, 30));
+
+      // Verify Budi's OFFLINE Dashboard merges local snapshot + pending queue, masks blind data, and renders Opsi B
+      await devBudi.ctx.enterDashboardPage();
+      const budiOfflineDash = devBudi.ensureEl('dashboard-root').innerHTML;
+      assert.ok(budiOfflineDash.includes('NEW-99'), 'Item baru offline NEW-99 harus tampil di Dashboard offline Budi');
+      assert.ok(budiOfflineDash.includes('Belum sinkron'), 'Status Belum sinkron wajib muncul saat offline queue ada');
+      assert.ok(budiOfflineDash.includes('Mode Blind Count aktif'), 'Notice Blind Count wajib aktif untuk operator');
+      assert.ok(!budiOfflineDash.includes('Sistem &amp; Selisih'), 'Operator blind offline tidak boleh melihat Sistem & Selisih');
+      assert.ok(budiOfflineDash.includes('dash-mcards-list'), 'Layout Opsi B mobile cards harus ter-render saat offline');
+
+      // Budi cannot export ERP reconciliation while Blind Count is active
+      await devBudi.ctx.dashExportReconcile();
+      assert.strictEqual(devBudi.exportedFiles.length, 0);
+
+      // Budi regains signal -> flushes all 4 offline entries -> Andi & Admin poll merged counts!
+      devBudi.setOnline(true);
+      await devBudi.ctx.shFlush();
+      assert.strictEqual(vm.runInContext(`SH.queue.size`, devBudi.ctx), 0);
+
+      await devAndi.ctx.shPoll();
+      await devAdmin.ctx.shPoll();
+
+      const mergedC01 = vm.runInContext(`appState.rows.find(r => r['Material Code']==='MAT-03' && r.Lokasi==='C-01')`, devAdmin.ctx);
+      assert.strictEqual(mergedC01.stokFisik, 15);
+      assert.ok(String(mergedC01.calcNote).includes('andi 7 + budi 8') || String(mergedC01.calcNote).includes('budi 8'), 'Catatan tim harus menggabungkan hitungan Andi & Budi');
+      assert.ok(String(mergedC01.tagNo).includes('T-102') && String(mergedC01.tagNo).includes('T-301'));
+
+      // 4. SKENARIO C: Non-admin blocked from sharedFinish, Admin Supervisor Dashboard Opsi B + Filters + Exports + Cycle Count + Finalize
+      const budiToken = vm.runInContext(`appState.auth.token`, devBudi.ctx);
+      const opFinishRes = gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'sharedFinish', sessionId: sid, token: budiToken }) } });
+      assert.strictEqual(JSON.parse(opFinishRes.getContent()).code, 'FORBIDDEN');
+      await devBudi.ctx.sharedFinish();
+      assert.strictEqual(vm.runInContext(`SH.status`, devBudi.ctx), 'shared');
+
+      // Admin opens Dashboard while live shared session runs -> full visibility (no Blind masking for admin)
+      await devAdmin.ctx.enterDashboardPage();
+      const adminDash = devAdmin.ensureEl('dashboard-root').innerHTML;
+      assert.ok(adminDash.includes('Sistem &amp; Selisih'), 'Supervisor Admin harus melihat kolom Sistem & Selisih meski Blind aktif');
+      assert.ok(adminDash.includes('MAT-02 (Meter)') || (adminDash.includes('MAT-02') && adminDash.includes('Meter') && adminDash.includes('Roll')), 'Mixed UOM Meter & Roll tidak boleh digabung');
+      assert.ok(adminDash.includes('NEW-99'), 'Item baru NEW-99 harus tampil di Dashboard Admin');
+      assert.ok(adminDash.includes('dash-mcards-list') && adminDash.includes('dash-lvl1-row'), 'Opsi B desktop & mobile markup harus aktif');
+
+      // Admin inspects Level 2 & Level 3 traceability on MAT-03 C-01 (multi-operator Andi + Budi)
+      const mat03OpKey = vm.runInContext(`_dash.lastFilteredOpItems.find(x => x.kode === 'MAT-03').itemKey`, devAdmin.ctx);
+      const mat03C01LocKey = vm.runInContext(`_dash.lastFilteredOpItems.find(x => x.kode === 'MAT-03').locations.find(l => l.lokasi === 'C-01').compositeKey`, devAdmin.ctx);
+      devAdmin.ctx.dashHandleClick({ dataset: { item: mat03OpKey } }, 'toggleItem');
+      devAdmin.ctx.dashHandleClick({ dataset: { loc: mat03C01LocKey } }, 'toggleLoc');
+      const traceDom = devAdmin.ensureEl('dashboard-root').innerHTML;
+      assert.ok(traceDom.includes('C-01') && traceDom.includes('A-02') && traceDom.includes('andi') && traceDom.includes('budi'), 'Level 2 & Level 3 harus menampilkan lokasi & rincian per operator');
+
+      // Test coverage & condition filters on Dashboard Admin
+      devAdmin.ctx.dashUpdateFilter({ covTab: 'rak_added' }, true);
+      assert.deepStrictEqual(Array.from(vm.runInContext(`_dash.lastFilteredOpItems.map(x => x.kode).sort()`, devAdmin.ctx)), ['MAT-03', 'NEW-99']);
+      devAdmin.ctx.dashUpdateFilter({ covTab: 'all', rowCondition: 'aged180' }, true);
+      assert.deepStrictEqual(Array.from(vm.runInContext(`_dash.lastFilteredOpItems.map(x => x.kode)`, devAdmin.ctx)), ['MAT-01']);
+      devAdmin.ctx.dashUpdateFilter({ rowCondition: '', sortBy: 'selisih_desc' }, true);
+
+      // Admin exports Excel, PDF & ERP Reconciliation while unmasked
+      await devAdmin.ctx.dashExportExcel();
+      await devAdmin.ctx.dashExportPdf();
+      await devAdmin.ctx.dashExportReconcile();
+      assert.strictEqual(devAdmin.exportedFiles.length, 3, 'Excel, PDF, dan Rekonsiliasi ERP Admin harus berhasil diexport');
+      assert.strictEqual(devAdmin.exportedFiles[0].wb.SheetNames[0], 'Item Aktual');
+      assert.strictEqual(devAdmin.exportedFiles[0].wb.SheetNames[1], 'Distribusi Lokasi');
+
+      // Admin tests Cycle Count trigger for untouched MAT-04 -> switches to Sampling & searches MAT-04
+      await devAdmin.ctx.dashStartCycleCountForSku('MAT-04', 'Gudang_Lapangan');
+      assert.strictEqual(devAdmin.ensureEl('wk-q').value, 'MAT-04');
+
+      // Admin finalizes shared session -> writes _Ringkasan_STO & _Hasil_STO -> marks session final
+      await devAdmin.ctx.sharedFinish();
+      assert.ok(!vm.runInContext(`SH`, devAdmin.ctx), 'SH lokal harus ditutup setelah final');
+      const sessSheet = ss.getSheetByName('_Sessions').getDataRange().getValues();
+      const targetSessRow = sessSheet.find(r => r[0] === sid);
+      assert.strictEqual(targetSessRow[2], 'final');
+      assert.ok(ss.getSheetByName('_Ringkasan_STO').getLastRow() >= 2, '_Ringkasan_STO harus terisi ringkasan final');
+      assert.ok(ss.getSheetByName('_Hasil_STO').getLastRow() >= 5, '_Hasil_STO harus terisi detail item final');
+
+      // Operator Andi polls -> detects session closed -> sampling-result-wrap shown; Dashboard keeps Blind guard while config.blindCount=true, Admin sees Final audit, & unmasks for Andi once Admin turns blindCount off
+      await devAndi.ctx.shPoll();
+      assert.ok(!vm.runInContext(`SH`, devAndi.ctx), 'Operator Andi harus keluar otomatis saat sesi ditutup Admin');
+      assert.ok(devAndi.ensureEl('sampling-result-wrap').innerHTML.length > 0, 'Hasil akhir STO harus tampil di perangkat Andi');
+      await devAndi.ctx.enterDashboardPage();
+      const andiWhileBlindDash = devAndi.ensureEl('dashboard-root').innerHTML;
+      assert.ok(!andiWhileBlindDash.includes('Sistem &amp; Selisih'), 'Operator tidak boleh melihat Sistem & Selisih selama config.blindCount masih aktif');
+
+      await devAdmin.ctx.enterDashboardPage();
+      const adminFinalDash = devAdmin.ensureEl('dashboard-root').innerHTML;
+      assert.ok(adminFinalDash.includes('Final') && adminFinalDash.includes('Sistem &amp; Selisih'), 'Dashboard Admin menampilkan status Final beserta angka audit lengkap');
+
+      vm.runInContext(`appState.config.blindCount = false;`, devAndi.ctx);
+      await devAndi.ctx.enterDashboardPage();
+      const andiFinalDash = devAndi.ensureEl('dashboard-root').innerHTML;
+      assert.ok(andiFinalDash.includes('Sistem &amp; Selisih'), 'Sesi final dapat diaudit di Dashboard pasca-STO setelah Blind Count dinonaktifkan');
+
+      // 5. SKENARIO D: Verifikasi server Express live di port 3000 (HTML, CSS, JS, PWA, & security guard)
+      const checkHttp = (urlPath) => new Promise((resolve, reject) => {
+        http.get(`http://127.0.0.1:3000${urlPath}`, (res) => {
+          let body = '';
+          res.setEncoding('utf8');
+          res.on('data', chunk => { body += chunk; });
+          res.on('end', () => resolve({ status: res.statusCode, body }));
+        }).on('error', reject);
+      });
+      const rHome = await checkHttp('/');
+      const rCss = await checkHttp('/styles/app.css');
+      const rDash = await checkHttp('/js/features/dashboard.js');
+      const rSw = await checkHttp('/sw.js');
+      const rGasBlocked = await checkHttp('/Code.gs');
+      const rSrvBlocked = await checkHttp('/server.js');
+      assert.strictEqual(rHome.status, 200);
+      assert.strictEqual(rCss.status, 200);
+      assert.ok(rCss.body.includes('.dash-mcards-list'));
+      assert.strictEqual(rDash.status, 200);
+      assert.strictEqual(rSw.status, 200);
+      assert.strictEqual(rGasBlocked.status, 404);
+      assert.strictEqual(rSrvBlocked.status, 404);
+    } finally {
+      [devAdmin, devAndi, devBudi, devCitra].forEach(d => {
+        try { d.ctx.shStop(); } catch (e) {}
+        try { if (d.ctx._mutPollT) clearInterval(d.ctx._mutPollT); } catch (e) {}
+      });
+    }
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }
