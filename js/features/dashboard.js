@@ -626,6 +626,8 @@ function dashSessionMatchesDate(sess) {
     const startKey = dashDateKey(start.toISOString());
     if (dk < startKey) return false;
   }
+  _dashZoneHtml.delete(zRes);
+  _dashZoneHtml.delete(zRes);
   return true;
 }
 
@@ -979,6 +981,9 @@ function dashFastCollapseAll() {
       actBtn.textContent = `Lihat Lokasi (${binMap.get(row.dataset.dashItem)})`;
     }
   }
+  _dashZoneHtml.delete(zRes);
+  _dashZoneHtml.delete(zRes);
+  _dashZoneHtml.delete(zRes);
   _dashZoneHtml.delete(zRes);
   dashSyncCollapseButtons(root);
   return true;

@@ -35,6 +35,9 @@
 6. **Dashboard UI Responsiveness & Focus Guard (`Reg-14`)**:
    - `<button>` clicks inside `zTop` (`scopeMode`, `opTab`) update DOM immediately without being blocked by `activeElement` containment, while `<input>` controls keep focus guard.
    - Non-scope filters (`covTab`, `rowTab`, `query`, dropdown item/lokasi/operator/kategori) preserve `_dash.memoVersion` and derived pre-render memo; mobile `Filter` button and Level 1/2/3 accordion toggles (`toggleItem`, `toggleLoc`, `collapseAll`) patch DOM directly; and `opTab === 'audit'` in `latest` mode skips unnecessary historical session fetches.
+6. **Dashboard UI Responsiveness & Focus Guard (`Reg-14`)**:
+   - `<button>` clicks inside `zTop` (`scopeMode`, `opTab`) update DOM immediately without being blocked by `activeElement` containment, while `<input>` controls keep focus guard.
+   - Non-scope filters (`covTab`, `rowTab`, `query`, dropdown item/lokasi/operator/kategori) preserve `_dash.memoVersion` and derived pre-render memo; mobile `Filter` button and Level 1/2/3 accordion toggles (`toggleItem`, `toggleLoc`, `collapseAll`) patch DOM directly; and `opTab === 'audit'` in `latest` mode skips unnecessary historical session fetches.
 
 ---
 
