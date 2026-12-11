@@ -317,10 +317,56 @@ const SVG = {
   loader: '<svg class="ic spin" viewBox="0 0 24 24"><path d="M12 3a9 9 0 1 0 9 9"/></svg>',
   info: '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 10.5v6"/><circle cx="12" cy="7.4" r="0.6" fill="currentColor" stroke="none"/></svg>',
   box: '<svg class="ic" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>',
+  close: '<svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>',
 };
 
-function renderSkeletonCards(count = 3) {
-  return `<div class="skeleton-stack" aria-busy="true" aria-label="Memuat data">${Array.from({ length: count }, () => `
+function renderSkeletonCards(count = 3, variant = 'cards') {
+  const n = Math.max(1, Number(count) || 3);
+  if (variant === 'compact') {
+    return `<div class="skeleton-stack" aria-busy="true" aria-label="Memuat ringkasan">
+      <div class="skeleton-card is-compact">
+        <div class="skeleton-row">
+          <div class="skeleton-main"><div class="skeleton-line w-60"></div><div class="skeleton-line w-80"></div></div>
+          <div class="skeleton-pill"></div>
+        </div>
+      </div>
+    </div>`;
+  }
+  if (variant === 'list') {
+    return `<div class="skeleton-stack" aria-busy="true" aria-label="Memuat daftar data">${Array.from({ length: n }, () => `
+      <div class="skeleton-card is-list">
+        <div class="skeleton-row">
+          <div class="skeleton-avatar"></div>
+          <div class="skeleton-main">
+            <div class="skeleton-line w-60"></div>
+            <div class="skeleton-line w-80"></div>
+          </div>
+          <div class="skeleton-pill"></div>
+        </div>
+      </div>`).join('')}</div>`;
+  }
+  if (variant === 'dashboard') {
+    return `<div class="skeleton-stack" aria-busy="true" aria-label="Memuat dasbor">
+      <div class="skeleton-kpi-grid">${Array.from({ length: 3 }, () => `
+        <div class="skeleton-card">
+          <div class="skeleton-line w-40"></div>
+          <div class="skeleton-line w-60 is-tall"></div>
+          <div class="skeleton-line w-80"></div>
+        </div>`).join('')}</div>
+      ${Array.from({ length: n }, () => `
+        <div class="skeleton-card is-list">
+          <div class="skeleton-row">
+            <div class="skeleton-avatar"></div>
+            <div class="skeleton-main">
+              <div class="skeleton-line w-60"></div>
+              <div class="skeleton-line w-80"></div>
+            </div>
+            <div class="skeleton-pill"></div>
+          </div>
+        </div>`).join('')}
+    </div>`;
+  }
+  return `<div class="skeleton-stack" aria-busy="true" aria-label="Memuat data">${Array.from({ length: n }, () => `
     <div class="skeleton-card">
       <div class="skeleton-line w-60"></div>
       <div class="skeleton-line w-40"></div>
@@ -383,26 +429,150 @@ function initUploadDropzone() {
 // URL Google Apps Script default (diisi melalui /app-config.json STO_CLOUD_URL atau Pengaturan Cloud)
 const CLOUD_URL = '';
 
-// ====== TOAST & INLINE STATUS ======
-let toastTimer = null;
-function showToast(msg, type = 'info') {
-  const t = document.getElementById('toast');
-  if (!t) return;
-  const icon = type === 'success' ? SVG.check : type === 'error' ? SVG.error : SVG.info;
-  t.innerHTML = `${icon}<span>${escapeHtml(msg)}</span>`;
-  t.className = `toast toast-${type} show`;
-  if (type === 'error' && typeof playTxSound === 'function') playTxSound('error', 'toast-err');
-  if (toastTimer) clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => t.classList.remove('show'), 3000);
+// ====== TOAST STACK & INLINE STATUS ======
+let _toastSeq = 0;
+const _toastRecords = new Map();
+
+function _removeToastRecord(rec) {
+  if (!rec) return;
+  if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+  if (rec.exitTimer) { clearTimeout(rec.exitTimer); rec.exitTimer = null; }
+  _toastRecords.delete(rec.id);
+  const stack = document.getElementById('toast');
+  if (stack && Array.isArray(stack.children)) {
+    const idx = stack.children.indexOf(rec.el);
+    if (idx >= 0) stack.children.splice(idx, 1);
+  }
+  if (rec.el && typeof rec.el.remove === 'function') rec.el.remove();
+}
+
+function dismissToast(toastId) {
+  const rec = _toastRecords.get(String(toastId || ''));
+  if (!rec || rec.closing) return;
+  rec.closing = true;
+  if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+  if (rec.el && rec.el.classList) {
+    rec.el.classList.remove('show');
+    rec.el.classList.add('is-leaving');
+  }
+  rec.exitTimer = setTimeout(() => _removeToastRecord(rec), 200);
+}
+
+function _scheduleToastAutoClose(rec, ms) {
+  if (!rec || rec.closing) return;
+  if (rec.timer) clearTimeout(rec.timer);
+  rec.remainingMs = ms;
+  rec.startedAt = Date.now();
+  rec.timer = setTimeout(() => dismissToast(rec.id), ms);
+}
+
+function showToast(msg, type = 'info', opts = {}) {
+  const stack = document.getElementById('toast');
+  if (!stack) return '';
+  const cleanMsg = String(msg === undefined || msg === null ? '' : msg);
+  const safeType = (type === 'success' || type === 'error' || type === 'warn') ? type : 'info';
+  const duration = Number(opts && opts.duration) > 0
+    ? Number(opts.duration)
+    : (safeType === 'error' ? 4500 : (safeType === 'warn' ? 4000 : (safeType === 'success' ? 3200 : 3000)));
+  const durClass = duration >= 4400 ? 'toast-dur-long' : (duration >= 3800 ? 'toast-dur-med' : 'toast-dur-short');
+
+  if (safeType === 'error' && typeof playTxSound === 'function') playTxSound('error', 'toast-err');
+
+  // Collapse identical active toast so startup/sync notices do not duplicate
+  for (const existing of _toastRecords.values()) {
+    if (!existing.closing && existing.type === safeType && existing.msg === cleanMsg) {
+      if (existing.el && existing.el.classList) {
+        existing.el.classList.remove('is-pulsing');
+        void existing.el.offsetWidth;
+        existing.el.classList.add('is-pulsing');
+      }
+      _scheduleToastAutoClose(existing, duration);
+      return existing.id;
+    }
+  }
+
+  // Cap visible toast stack at 3 items
+  const active = [..._toastRecords.values()].filter(r => !r.closing);
+  if (active.length >= 3) {
+    _removeToastRecord(active[0]);
+  }
+
+  const id = 't_' + (++_toastSeq);
+  const icon = safeType === 'success' ? SVG.check : (safeType === 'error' ? SVG.error : (safeType === 'warn' ? SVG.warn : SVG.info));
+  const item = document.createElement('div');
+  item.className = `toast-item toast-${safeType} ${durClass}`;
+  item.dataset.toastId = id;
+  item.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
+  item.setAttribute('aria-atomic', 'true');
+  item.innerHTML = `
+    <span class="toast-ic" aria-hidden="true">${icon}</span>
+    <span class="toast-msg">${escapeHtml(cleanMsg)}</span>
+    <button type="button" class="toast-close" data-act="dismiss-toast" data-toast-id="${id}" aria-label="Tutup notifikasi">${SVG.close}</button>
+    <span class="toast-prog" aria-hidden="true"></span>`;
+
+  const rec = {
+    id,
+    type: safeType,
+    msg: cleanMsg,
+    el: item,
+    timer: null,
+    exitTimer: null,
+    closing: false,
+    paused: false,
+    remainingMs: duration,
+    startedAt: Date.now()
+  };
+  _toastRecords.set(id, rec);
+
+  const pause = () => {
+    if (rec.closing || rec.paused) return;
+    rec.paused = true;
+    const elapsed = Date.now() - rec.startedAt;
+    rec.remainingMs = Math.max(800, rec.remainingMs - elapsed);
+    if (rec.timer) { clearTimeout(rec.timer); rec.timer = null; }
+    if (item.classList) item.classList.add('is-paused');
+  };
+  const resume = () => {
+    if (rec.closing || !rec.paused) return;
+    rec.paused = false;
+    if (item.classList) item.classList.remove('is-paused');
+    _scheduleToastAutoClose(rec, rec.remainingMs);
+  };
+  item.addEventListener('mouseenter', pause);
+  item.addEventListener('mouseleave', resume);
+  item.addEventListener('focusin', pause);
+  item.addEventListener('focusout', resume);
+
+  stack.appendChild(item);
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      if (!rec.closing && item.classList) item.classList.add('show');
+    });
+  } else if (item.classList) {
+    item.classList.add('show');
+  }
+  _scheduleToastAutoClose(rec, duration);
+  return id;
 }
 
 const statusTimers = {};
 function scheduleStatusClear(elementId, ms) {
   if (statusTimers[elementId]) clearTimeout(statusTimers[elementId]);
+  const wait = Math.max(300, Number(ms) || 4000);
   statusTimers[elementId] = setTimeout(() => {
     const el = document.getElementById(elementId);
-    if (el) el.innerHTML = '';
-  }, ms);
+    if (!el) return;
+    const box = el.querySelector ? el.querySelector('.settings-status') : null;
+    if (box && box.classList) {
+      box.classList.add('is-hiding');
+      statusTimers[elementId] = setTimeout(() => {
+        const cur = document.getElementById(elementId);
+        if (cur) cur.innerHTML = '';
+      }, 200);
+    } else {
+      el.innerHTML = '';
+    }
+  }, wait);
 }
 function showSuccess(elementId, msg, autoHideMs = 4000) {
   const el = document.getElementById(elementId);

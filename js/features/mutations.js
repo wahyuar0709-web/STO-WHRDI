@@ -105,6 +105,10 @@ async function enterMutasiPage(opts) {
   if (!acc || !acc.sheetName) {
     _mutState.sheetName = '';
     _mutState.warehouseName = '';
+    if (typeof isWarehouseBootSyncing === 'function' && isWarehouseBootSyncing()) {
+      root.innerHTML = renderSkeletonCards(3, 'list');
+      return;
+    }
     root.innerHTML = renderEmptyState({
       icon: SVG.box,
       title: 'Pilih Gudang Terlebih Dahulu',
@@ -768,7 +772,7 @@ function renderMutasiPage() {
   const esc = escapeHtml;
 
   if (_mutState.loading && !_mutState.mutations.length && !_mutState.masterRows.length) {
-    root.innerHTML = renderSkeletonCards(3);
+    root.innerHTML = renderSkeletonCards(3, 'list');
     return;
   }
 

@@ -76,6 +76,7 @@ function handleAuthExpired() {
   const ov = document.getElementById('login-overlay');
   if (ov) {
     ov.style.display = 'flex';
+    ov.classList.add('is-open');
     ov.setAttribute('aria-hidden', 'false');
     if (typeof focusModalOnOpen === 'function') {
       focusModalOnOpen('login-overlay', '#login-username');

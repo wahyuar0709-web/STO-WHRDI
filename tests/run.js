@@ -3324,6 +3324,80 @@ async function main() {
     }
   });
 
+  await test('Reg-17 (Boot Splash, Loading/Empty States, Recovery Banner & Stacked Toasts)', () => {
+    const html = readRel('index.html');
+    assert.ok(html.includes('id="app-boot-splash"'), 'index.html harus punya #app-boot-splash untuk first paint');
+    assert.ok(html.includes('id="toast" class="toast-stack"'), 'index.html harus punya .toast-stack pada #toast');
+    assert.ok(!html.includes('>Belum dipilih<'), 'HTML awal Home tidak boleh menampilkan "Belum dipilih" sebelum sync selesai');
+
+    const { ctx, ensureEl } = createAppSandbox({
+      localStorage: { sto_auth_token: 'tok-1', sto_auth_username: 'andi', sto_auth_role: 'operator' }
+    });
+
+    // 1. Boot splash transition
+    const sp = ensureEl('app-boot-splash');
+    ctx.setAppBootStatus('Memuat daftar gudang...');
+    assert.strictEqual(ensureEl('app-boot-msg').textContent, 'Memuat daftar gudang...');
+    ctx.finishAppBootSplash();
+    assert.ok(sp.classList.contains('is-leaving'), 'finishAppBootSplash harus menandai splash is-leaving');
+
+    // 2. While _pullAccountsInFlight active & accounts empty -> NO premature "Belum ada gudang"
+    vm.runInContext(`_pullAccountsInFlight = Promise.resolve({ ok: true });`, ctx);
+    assert.strictEqual(ctx.isWarehouseBootSyncing(), true);
+
+    ctx.renderAccountsList();
+    assert.ok(ensureEl('accounts-list').innerHTML.includes('skeleton-card'), 'Kelola Gudang harus tampil skeleton saat sync berjalan');
+    assert.ok(!ensureEl('accounts-list').innerHTML.includes('Belum ada gudang'));
+
+    ctx.renderHomeRecentList([]);
+    assert.ok(ensureEl('home-recent-list').innerHTML.includes('skeleton-card'), 'Home recent harus tampil skeleton saat sync berjalan');
+
+    ctx.enterDashboardPage();
+    assert.ok(ensureEl('dashboard-root').innerHTML.includes('skeleton-kpi-grid'), 'Dashboard harus tampil skeleton KPI saat daftar gudang masih disinkron');
+    assert.ok(!ensureEl('dashboard-root').innerHTML.includes('Belum ada gudang terdaftar'));
+
+    ctx.enterHistoryPage();
+    assert.ok(ensureEl('history-list').innerHTML.includes('skeleton-card'), 'Riwayat harus tampil skeleton saat daftar gudang masih disinkron');
+
+    ctx.enterMutasiPage();
+    assert.ok(ensureEl('mut-root').innerHTML.includes('skeleton-card'), 'Mutasi harus tampil skeleton saat daftar gudang masih disinkron');
+
+    ctx.renderSamplingGudangPicker(true);
+    assert.ok(ensureEl('sampling-gudang-picker').innerHTML.includes('skeleton-card'), 'Sampling picker harus tampil skeleton saat daftar gudang masih disinkron');
+
+    // After sync resolves empty -> proper empty states render
+    vm.runInContext(`_pullAccountsInFlight = null;`, ctx);
+    ctx.renderAccountsList();
+    assert.ok(ensureEl('accounts-list').innerHTML.includes('Belum ada gudang'));
+
+    // History missing cloud URL shows setup state instead of blank page
+    vm.runInContext(`appState.currentAccount = { id: 'a1', name: 'Gudang A', sheetName: 'Gudang_A' }; appState.config.cloudSyncUrl = '';`, ctx);
+    ctx.enterHistoryPage();
+    assert.ok(ensureEl('history-list').innerHTML.includes('Sinkronisasi Cloud belum diatur'), 'Riwayat tanpa cloudSyncUrl harus tampil empty state informatif, bukan blank');
+
+    // 3. Stacked dismissible toast center (duplicate collapse + cap 3 + manual dismiss)
+    const toastRoot = ensureEl('toast');
+    const id1 = ctx.showToast('Sesi dimulai', 'success');
+    const id1Dup = ctx.showToast('Sesi dimulai', 'success');
+    assert.strictEqual(id1, id1Dup, 'Toast identik aktif harus digabung (tidak dobel)');
+    ctx.showToast('Peringatan stok', 'warn');
+    ctx.showToast('Simpan gagal', 'error');
+    ctx.showToast('Info baru', 'info');
+    assert.strictEqual(toastRoot.children.length, 3, 'Tumpukan toast dibatasi maksimal 3 item aktif');
+    assert.ok(toastRoot.children[2].innerHTML.includes('data-act="dismiss-toast"'), 'Toast harus punya tombol tutup delegasi');
+    ctx.dismissToast(toastRoot.children[2].dataset.toastId);
+    assert.ok(toastRoot.children[2].classList.contains('is-leaving'), 'dismissToast harus memicu animasi keluar');
+
+    // 4. Offline -> online recovery banner
+    const banner = ensureEl('offline-banner');
+    Object.defineProperty(ctx.navigator, 'onLine', { configurable: true, get: () => false });
+    ctx.updateConnectionBanner();
+    assert.ok(banner.classList.contains('is-visible') && !banner.classList.contains('is-online'));
+    Object.defineProperty(ctx.navigator, 'onLine', { configurable: true, get: () => true });
+    ctx.updateConnectionBanner();
+    assert.ok(banner.classList.contains('is-visible') && banner.classList.contains('is-online'), 'Saat kembali online banner harus tampilkan status pemulihan singkat');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   if (failed > 0) process.exitCode = 1;
 }

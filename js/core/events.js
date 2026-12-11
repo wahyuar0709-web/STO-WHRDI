@@ -20,6 +20,15 @@ function handleDelegatedAction(actEl, evt) {
     case 'close-session-detail': closeSessionDetail(); return true;
     case 'close-stock-card': closeStockCardModal(); return true;
     case 'close-calc': closeCalcModal(); return true;
+    case 'dismiss-toast':
+      if (typeof dismissToast === 'function') dismissToast(actEl.dataset.toastId);
+      return true;
+    case 'apply-sw-update':
+      if (typeof applySwUpdate === 'function') applySwUpdate();
+      return true;
+    case 'dismiss-sw-banner':
+      if (typeof dismissSwBanner === 'function') dismissSwBanner();
+      return true;
 
     // Auth & Theme
     case 'login': doLogin(); return true;

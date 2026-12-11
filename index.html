@@ -29,14 +29,27 @@
 <script defer src="js/core/events.js"></script>
 </head>
 <body>
+<div id="app-boot-splash" class="app-boot-splash" role="status" aria-live="polite" aria-label="Memuat aplikasi RDI-STO">
+  <div class="boot-card">
+    <div class="boot-logo" aria-hidden="true">
+      <svg class="ic ic-xl" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
+    </div>
+    <div class="boot-kicker">PT RAYARD DELI INDONESIA</div>
+    <div class="boot-title">RDI-STO</div>
+    <div class="boot-sub">Stock Take Opname &amp; Mutasi Gudang</div>
+    <div class="boot-track" aria-hidden="true"><div class="boot-bar"></div></div>
+    <div class="boot-msg" id="app-boot-msg">Menyiapkan ruang kerja stok...</div>
+  </div>
+</div>
 <div id="offline-banner" class="offline-banner" role="status" aria-live="polite">
-  Offline — perubahan disimpan lokal, akan disinkron otomatis saat sinyal kembali
+  <span id="offline-banner-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19L12 3.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.7" r="0.6" fill="currentColor" stroke="none"/></svg></span>
+  <span id="offline-banner-text">Offline — perubahan disimpan lokal, akan disinkron otomatis saat sinyal kembali</span>
 </div>
 <div class="app-wrap">
 
   <!-- LOGIN OVERLAY -->
-  <div id="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title" style="position:fixed;inset:0;z-index:999;background:var(--bg);display:none;flex-direction:column;justify-content:center;padding:24px">
-    <div style="max-width:380px;margin:0 auto;width:100%;background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-lg);padding:24px;box-shadow:var(--sh-md)">
+  <div id="login-overlay" class="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title" style="display:none">
+    <div class="login-card">
       <div style="text-align:center;margin-bottom:22px">
         <div style="width:44px;height:44px;border-radius:var(--r-md);background:var(--blue);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px" aria-hidden="true">
           <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
@@ -141,7 +154,7 @@
             <div class="home-wh-top">
               <div style="min-width:0;flex:1">
                 <div class="home-wh-label">Gudang Aktif</div>
-                <div class="home-wh-name" id="home-acc-name">Belum dipilih</div>
+                <div class="home-wh-name" id="home-acc-name">Memuat gudang...</div>
               </div>
               <button type="button" class="home-wh-switch" id="home-acc-badge" data-page="page-accounts">
                 <svg class="ic" style="width:15px;height:15px" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
@@ -150,8 +163,8 @@
             </div>
             <div class="home-wh-focal">
               <div style="min-width:0;flex:1">
-                <div class="home-wh-metric" id="home-hero-metric">Siap Hitung Stok</div>
-                <div class="home-wh-sub" id="home-hero-sub">Gunakan menu Hitung di navigasi untuk memulai STO</div>
+                <div class="home-wh-metric" id="home-hero-metric">Menyiapkan Gudang...</div>
+                <div class="home-wh-sub" id="home-hero-sub">Memeriksa daftar gudang &amp; progres STO</div>
               </div>
               <div class="home-hero-ring is-hidden" id="home-hero-ring" aria-hidden="true">
                 <svg viewBox="0 0 60 60">
@@ -162,7 +175,7 @@
               </div>
             </div>
             <div class="home-wh-foot">
-              <span id="home-wh-meta-left"><strong>0</strong> gudang terdaftar</span>
+              <span id="home-wh-meta-left">Memeriksa gudang...</span>
               <span id="home-sync-status">Sinkron: Siap</span>
             </div>
             <div class="home-cta-row">
@@ -189,7 +202,11 @@
               <span class="home-sec-title" id="home-live-title">STO Sedang Berjalan</span>
               <button type="button" class="home-sec-link" data-act="home-refresh">Perbarui</button>
             </div>
-            <div id="home-live-list"></div>
+            <div id="home-live-list">
+              <div class="skeleton-stack" aria-busy="true" aria-label="Memuat status STO">
+                <div class="skeleton-card"><div class="skeleton-line w-60"></div><div class="skeleton-line w-40"></div><div class="skeleton-line w-80"></div></div>
+              </div>
+            </div>
           </div>
         </div>
 
@@ -200,7 +217,11 @@
               <span class="home-sec-title">Riwayat Sesi Terakhir</span>
               <button type="button" class="home-sec-link" data-page="page-history">Lihat Semua</button>
             </div>
-            <div id="home-recent-list"></div>
+            <div id="home-recent-list">
+              <div class="skeleton-stack" aria-busy="true" aria-label="Memuat riwayat STO">
+                <div class="skeleton-card"><div class="skeleton-line w-60"></div><div class="skeleton-line w-40"></div><div class="skeleton-line w-80"></div></div>
+              </div>
+            </div>
           </div>
 
           <!-- ANALITIK & LAPORAN -->
@@ -1062,7 +1083,7 @@
   </div>
 </div>
 
-<!-- TOAST -->
-<div id="toast" class="toast" role="status" aria-live="polite" aria-atomic="true"></div>
+<!-- TOAST NOTIFICATION STACK -->
+<div id="toast" class="toast-stack" role="region" aria-label="Notifikasi" aria-live="polite"></div>
 </body>
 </html>

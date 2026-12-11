@@ -3,9 +3,16 @@ let historySessions = [];
 
 function enterHistoryPage() {
   const acc = appState.currentAccount;
-  document.getElementById('history-acc-name').textContent = acc ? `${acc.name} (${acc.sheetName})` : 'Belum pilih gudang';
+  const syncingWh = typeof isWarehouseBootSyncing === 'function' && isWarehouseBootSyncing();
+  document.getElementById('history-acc-name').textContent = acc
+    ? `${acc.name} (${acc.sheetName})`
+    : (syncingWh ? 'Memuat gudang...' : 'Belum pilih gudang');
   const listEl = document.getElementById('history-list');
   if (!acc) {
+    if (syncingWh) {
+      listEl.innerHTML = renderSkeletonCards(3, 'list');
+      return;
+    }
     listEl.innerHTML = renderEmptyState({
       title: 'Gudang belum dipilih',
       desc: 'Pilih gudang terlebih dahulu untuk melihat riwayat sesi STO.',
@@ -14,12 +21,30 @@ function enterHistoryPage() {
     });
     return;
   }
-  if (!appState.config.cloudSyncUrl) return;
-  listEl.innerHTML = renderSkeletonCards(3);
+  if (!appState.config.cloudSyncUrl) {
+    listEl.innerHTML = renderEmptyState({
+      icon: SVG.cloud,
+      title: 'Sinkronisasi Cloud belum diatur',
+      desc: 'Atur Google Apps Script URL di Pengaturan untuk melihat seluruh riwayat STO dari spreadsheet.',
+      btnText: 'Buka Pengaturan',
+      btnPage: 'page-settings'
+    });
+    return;
+  }
+  listEl.innerHTML = renderSkeletonCards(3, 'list');
   callApi('listGroupSessions', { groupId: acc.sheetName, tolerancePercent: appState.config.tolerancePercent, summaryOnly: true })
     .then(res => {
       if (!res.ok) {
-        if (res.authExpired) { listEl.innerHTML = ''; return; }
+        if (res.authExpired) {
+          listEl.innerHTML = renderEmptyState({
+            icon: SVG.warn,
+            title: 'Sesi login berakhir',
+            desc: 'Silakan login kembali untuk memuat riwayat STO dari spreadsheet.',
+            btnText: 'Muat Ulang',
+            btnAct: 'retry-history'
+          });
+          return;
+        }
         listEl.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat riwayat</h4>
           <div style="font-size:12.5px;margin-bottom:10px">${escapeHtml(res.error || 'Periksa koneksi internet Anda lalu coba lagi.')}</div>
           <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="retry-history">Coba Lagi</button></div>`;

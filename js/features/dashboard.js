@@ -2156,6 +2156,19 @@ function renderDashboard(renderOpts) {
 
   const accounts = appState.accounts || [];
   if (!accounts.length) {
+    if (typeof isWarehouseBootSyncing === 'function' && isWarehouseBootSyncing()) {
+      root.innerHTML = `
+        <div class="dash-hero">
+          <div class="dash-hero-top">
+            <div style="min-width:0;flex:1">
+              <div class="dash-hero-kicker">Dasbor Stok Gudang</div>
+              <div class="dash-hero-title">Menyiapkan Daftar Gudang...</div>
+            </div>
+          </div>
+        </div>
+        ${renderSkeletonCards(3, 'dashboard')}`;
+      return;
+    }
     root.innerHTML = renderEmptyState({
       title: 'Belum ada gudang terdaftar',
       desc: 'Tarik daftar gudang dari spreadsheet atau tambahkan gudang terlebih dahulu untuk membuka Dashboard STO.',
@@ -2182,7 +2195,7 @@ function renderDashboard(renderOpts) {
           </div>
         </div>
       </div>
-      ${renderSkeletonCards(4)}`;
+      ${renderSkeletonCards(3, 'dashboard')}`;
     return;
   }
 

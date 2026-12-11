@@ -282,7 +282,17 @@ function renderSamplingGudangPicker(first) {
   const el = document.getElementById('sampling-gudang-picker'); if (!el) return;
   const list = appState.accounts || [];
   if (!list.length) {
-    el.innerHTML = `<button type="button" class="settings-status" style="width:100%;text-align:left;border:none;background:var(--blue-lt);color:var(--blue);margin-bottom:16px;cursor:pointer" data-page="page-accounts">${SVG.info}<span>Belum ada gudang. Ketuk untuk pull dari spreadsheet atau tambah gudang.</span></button>`;
+    if (typeof isWarehouseBootSyncing === 'function' && isWarehouseBootSyncing()) {
+      el.innerHTML = renderSkeletonCards(3, 'list');
+      return;
+    }
+    el.innerHTML = renderEmptyState({
+      icon: SVG.box,
+      title: 'Belum ada gudang',
+      desc: 'Ambil daftar gudang dari spreadsheet atau tambahkan gudang terlebih dahulu sebelum menghitung stok.',
+      btnText: 'Buka Kelola Gudang',
+      btnPage: 'page-accounts'
+    });
     return;
   }
   const curId = appState.currentAccount && appState.currentAccount.id;

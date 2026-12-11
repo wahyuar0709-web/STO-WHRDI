@@ -26,6 +26,27 @@ const appState = {
   dashMemoVersion: 0,
 };
 
+let _bootSplashDone = false;
+function setAppBootStatus(msg) {
+  const el = document.getElementById('app-boot-msg');
+  if (el && msg) el.textContent = String(msg);
+}
+function finishAppBootSplash() {
+  if (_bootSplashDone) return;
+  _bootSplashDone = true;
+  const sp = document.getElementById('app-boot-splash');
+  if (!sp) return;
+  sp.classList.add('is-leaving');
+  sp.setAttribute('aria-hidden', 'true');
+  setTimeout(() => {
+    const cur = document.getElementById('app-boot-splash');
+    if (cur && cur.classList.contains('is-leaving')) cur.style.display = 'none';
+  }, 320);
+}
+function isWarehouseBootSyncing() {
+  return !!(typeof _pullAccountsInFlight !== 'undefined' && _pullAccountsInFlight);
+}
+
 const _modalOpenerMap = new Map();
 let _modalOpenSeq = 0;
 
@@ -564,7 +585,17 @@ function renderHomeLiveList(sessions, opts) {
       : 'STO Sedang Berjalan';
   }
   if (o.loading && (!sessions || !sessions.length)) {
-    box.innerHTML = renderSkeletonCards(2);
+    box.innerHTML = renderSkeletonCards(2, 'list');
+    return;
+  }
+  if (o.error && (!sessions || !sessions.length)) {
+    box.innerHTML = `<div class="home-live-empty">
+      <div>
+        <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Status live belum dapat dimuat</div>
+        <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">Koneksi ke spreadsheet terganggu. Ketuk Perbarui saat sinyal kembali.</div>
+      </div>
+      <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="home-refresh">Perbarui</button>
+    </div>`;
     return;
   }
   if (!sessions || !sessions.length) {
@@ -572,8 +603,10 @@ function renderHomeLiveList(sessions, opts) {
       ? 'Saat operator mulai menghitung stok di gudang mana pun, progres barang per item akan muncul otomatis di sini.'
       : 'Belum ada tim atau draf STO yang aktif. Mulai dari menu Hitung di navigasi saat siap bertugas.';
     box.innerHTML = `<div class="home-live-empty">
-      <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada STO yang sedang berjalan</div>
-      <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">${escapeHtml(emptyDesc)}</div>
+      <div>
+        <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada STO yang sedang berjalan</div>
+        <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">${escapeHtml(emptyDesc)}</div>
+      </div>
     </div>`;
     return;
   }
@@ -664,12 +697,12 @@ async function homeLoadLiveSessions(force) {
       renderHomeLiveList(homeMergeLiveSessions(latestLocal, cloud));
       if (pruned) renderHomeResumeSlot();
     } else if (!localActive.length && !_homeLiveCache.items.length) {
-      renderHomeLiveList([]);
+      renderHomeLiveList([], { error: true });
     }
   } catch (e) {
     reportLocalError('home_load_live', e);
     if (seq !== _homeLiveSeq) return;
-    if (!localActive.length && !_homeLiveCache.items.length) renderHomeLiveList([]);
+    if (!localActive.length && !_homeLiveCache.items.length) renderHomeLiveList([], { error: true });
   }
 }
 
@@ -699,6 +732,10 @@ function renderHomeRecentList(sessions, opts) {
   const o = opts || {};
   const acc = appState.currentAccount;
   if (!acc) {
+    if (isWarehouseBootSyncing()) {
+      box.innerHTML = renderSkeletonCards(2, 'list');
+      return;
+    }
     box.innerHTML = `<div class="list-card" style="padding:18px 16px;text-align:center">
       <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada gudang dipilih</div>
       <div style="font-size:12px;color:var(--tx3);margin-top:4px;margin-bottom:12px">Pilih gudang terlebih dahulu untuk melihat riwayat STO.</div>
@@ -707,7 +744,15 @@ function renderHomeRecentList(sessions, opts) {
     return;
   }
   if (o.loading && (!sessions || !sessions.length)) {
-    box.innerHTML = renderSkeletonCards(2);
+    box.innerHTML = renderSkeletonCards(2, 'list');
+    return;
+  }
+  if (o.error && (!sessions || !sessions.length)) {
+    box.innerHTML = `<div class="list-card" style="padding:18px 16px;text-align:center">
+      <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Riwayat belum dapat dimuat</div>
+      <div style="font-size:12px;color:var(--tx3);margin-top:4px;margin-bottom:12px">Periksa koneksi lalu muat ulang data terbaru.</div>
+      <button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin:0 auto" data-act="home-refresh">Coba Lagi</button>
+    </div>`;
     return;
   }
   if (!sessions || !sessions.length) {
@@ -802,8 +847,9 @@ function updateHomeHeroMetricFromSessions(sessions) {
   if (!metricEl || !subEl) return;
   const acc = appState.currentAccount;
   if (!acc) {
-    metricEl.textContent = 'Belum Pilih Gudang';
-    subEl.textContent = _pullAccountsInFlight
+    const syncing = isWarehouseBootSyncing();
+    metricEl.textContent = syncing ? 'Menyiapkan Gudang...' : 'Belum Pilih Gudang';
+    subEl.textContent = syncing
       ? 'Mengambil daftar gudang dari spreadsheet...'
       : 'Pilih gudang dulu untuk mulai menghitung stok';
     updateHomeHeroRing(null);
@@ -850,7 +896,7 @@ async function homeLoadRecentActivity(force) {
   const acc = appState.currentAccount;
   if (!acc) {
     updateHomeHeroMetricFromSessions([]);
-    renderHomeRecentList([]);
+    renderHomeRecentList([], isWarehouseBootSyncing() ? { loading: true } : undefined);
     return;
   }
   const sheetName = acc.sheetName;
@@ -924,11 +970,13 @@ async function homeLoadRecentActivity(force) {
       const merged = homeMergeRecent(localSessions, cloud);
       updateHomeHeroMetricFromSessions(merged);
       renderHomeRecentList(merged);
+    } else if (!localSessions.length) {
+      renderHomeRecentList([], { error: true });
     }
   } catch (e) {
     reportLocalError('home_recent_cloud', e);
     if (seq !== _homeRecentSeq) return;
-    if (!localSessions.length) renderHomeRecentList([]);
+    if (!localSessions.length) renderHomeRecentList([], { error: true });
   }
 }
 
@@ -985,7 +1033,8 @@ function refreshHomeSummary() {
   const acc = appState.currentAccount;
   const accCount = (appState.accounts || []).length;
 
-  if (nameEl) nameEl.textContent = acc ? (acc.name || acc.sheetName || 'Gudang Terpilih') : 'Belum dipilih';
+  const syncingWh = isWarehouseBootSyncing();
+  if (nameEl) nameEl.textContent = acc ? (acc.name || acc.sheetName || 'Gudang Terpilih') : (syncingWh ? 'Memuat gudang...' : 'Belum dipilih');
   if (badgeEl) {
     const sp = badgeEl.querySelector('span');
     if (sp) sp.textContent = acc ? 'Ganti Gudang' : 'Pilih Gudang';
@@ -993,7 +1042,7 @@ function refreshHomeSummary() {
   if (metaLeftEl) {
     metaLeftEl.innerHTML = accCount
       ? `<strong>${accCount}</strong> gudang tersedia`
-      : (_pullAccountsInFlight ? 'Memuat dari spreadsheet...' : 'Belum ada gudang');
+      : (syncingWh ? 'Memuat dari spreadsheet...' : 'Belum ada gudang');
   }
 
   if (bannerIc) {
@@ -1042,11 +1091,12 @@ async function renderHomeMutasiSlot(force) {
   if (!slot) return;
   const acc = appState.currentAccount;
   if (!acc || !acc.sheetName) {
-    slot.innerHTML = '';
+    slot.innerHTML = isWarehouseBootSyncing() ? renderSkeletonCards(1, 'compact') : '';
     return;
   }
   const sheetName = acc.sheetName;
   const seq = ++_homeMutSeq;
+  let painted = false;
 
   const paint = (muts, period, pendingCount) => {
     if (seq !== _homeMutSeq) return;
@@ -1054,6 +1104,7 @@ async function renderHomeMutasiSlot(force) {
       slot.innerHTML = '';
       return;
     }
+    painted = true;
     const proj = buildProjectedLedgerMap([], muts || [], {
       sheetName,
       periodId: period && period.periodId ? period.periodId : ''
@@ -1091,14 +1142,20 @@ async function renderHomeMutasiSlot(force) {
       ]);
       const localMuts = _mergeLocalMutations(cached ? cached.mutations : [], pending);
       const localPer = (perCached && perCached.activePeriod) || (cached && cached.periodId ? { periodId: cached.periodId } : null);
-      paint(localMuts, localPer, pending.length);
+      if (localMuts.length || localPer || pending.length) {
+        paint(localMuts, localPer, pending.length);
+      }
     } catch (e) {
       reportLocalError('home_mut_cache', e);
     }
   }
 
   const fresh = !force && _homeMutCache.sheetName === sheetName && (Date.now() - _homeMutCache.ts < 30000);
-  if (fresh || !appState.config.cloudSyncUrl || navigator.onLine === false || !appState.auth.token) return;
+  if (fresh || !appState.config.cloudSyncUrl || navigator.onLine === false || !appState.auth.token) {
+    if (!painted) paint([], null, 0);
+    return;
+  }
+  if (!painted) slot.innerHTML = renderSkeletonCards(1, 'compact');
   try {
     const res = await fetchWarehouseMutations(sheetName, { activeOnly: true, skipFlush: false });
     if (seq !== _homeMutSeq) return;
@@ -1289,6 +1346,10 @@ function renderAccountsList() {
   if (admNote) admNote.innerHTML = '';
 
   if (!appState.accounts.length) {
+    if (isWarehouseBootSyncing()) {
+      el.innerHTML = renderSkeletonCards(3, 'list');
+      return;
+    }
     el.innerHTML = renderEmptyState({
       title: 'Belum ada gudang',
       desc: 'Ambil daftar gudang dari spreadsheet atau tambahkan gudang baru sebelum mulai menghitung stok.',
@@ -1467,10 +1528,16 @@ async function pullAccountsFromCloud(triggerBtn, opts) {
         refreshHomeSummary();
         updateAccountBars();
         if (document.getElementById('page-sampling')?.classList.contains('active') && !appState.currentAccount) {
-          renderSamplingGudangPicker(true);
+          enterSamplingPage();
         }
-        if (document.getElementById('page-dashboard')?.classList.contains('active') && !_dash.warehouseKey && appState.accounts.length) {
+        if (document.getElementById('page-dashboard')?.classList.contains('active') && !_dash.warehouseKey) {
           enterDashboardPage(false);
+        }
+        if (document.getElementById('page-history')?.classList.contains('active')) {
+          enterHistoryPage();
+        }
+        if (document.getElementById('page-mutasi')?.classList.contains('active') && typeof enterMutasiPage === 'function' && !_mutState.sheetName) {
+          enterMutasiPage();
         }
       }
     })();
@@ -1634,7 +1701,7 @@ async function saveGeneralSettings() {
 // ====== ADMIN: KELOLA OPERATOR & AUDIT LOG ======
 function loadAdminUsers() {
   const listEl = document.getElementById('admin-users-list');
-  listEl.innerHTML = renderSkeletonCards(3);
+  listEl.innerHTML = renderSkeletonCards(3, 'list');
   callApi('adminListUsers', {}, { timeout: 20000 }).then(res => {
     if (res.authExpired) return;
     if (!res.ok) {
@@ -1652,7 +1719,7 @@ function loadAdminUsers() {
 async function loadAdminAuditLog() {
   const el = document.getElementById('admin-audit-list');
   if (!el) return;
-  el.innerHTML = renderSkeletonCards(2);
+  el.innerHTML = renderSkeletonCards(2, 'list');
   const res = await callApi('adminGetAuditLog', { limit: 60 }, { timeout: 20000 });
   if (res.authExpired) return;
   if (!res.ok) {
@@ -1829,7 +1896,10 @@ async function doLogin() {
     if (res.config && typeof res.config === 'object') applyServerConfig(res.config);
     document.getElementById('login-password').value = '';
     const ov = document.getElementById('login-overlay');
-    if (ov) ov.style.display = 'none';
+    if (ov) {
+      ov.classList.remove('is-open');
+      ov.style.display = 'none';
+    }
     restoreModalFocus('login-overlay');
     if (typeof playTxSound === 'function') playTxSound('info', 'login-ok');
     showToast(`Selamat datang, ${res.username}`, 'success');
@@ -2036,20 +2106,62 @@ function loadConfig() {
 
 function initAppAfterLogin() {
   loadConfig();
+  const syncProm = autoSyncAccountsOnOpen();
   const h = (typeof location !== 'undefined' ? location.hash : '') || '';
   const initialPage = h === '#hitung' ? 'page-sampling' : (h === '#dasbor' ? 'page-dashboard' : 'page-home');
   showPage(initialPage);
   syncServerConfig();
-  autoSyncAccountsOnOpen();
+  return syncProm;
 }
 
+let _wasOfflineBanner = false;
+let _onlineBannerTimer = null;
 function updateConnectionBanner() {
   const el = document.getElementById('offline-banner');
   if (!el) return;
+  const txtEl = document.getElementById('offline-banner-text');
+  const icEl = document.getElementById('offline-banner-ic');
   const offline = !navigator.onLine;
-  el.style.display = offline ? 'block' : 'none';
-  document.body.classList.toggle('is-offline', offline);
-  document.body.style.setProperty('--offline-offset', offline ? `${el.offsetHeight || 32}px` : '0px');
+  if (_onlineBannerTimer) { clearTimeout(_onlineBannerTimer); _onlineBannerTimer = null; }
+
+  const setBodyOffset = (px) => {
+    if (document.body.style && typeof document.body.style.setProperty === 'function') {
+      document.body.style.setProperty('--offline-offset', px);
+    }
+  };
+
+  if (offline) {
+    _wasOfflineBanner = true;
+    el.classList.remove('is-online');
+    el.classList.add('is-visible');
+    el.style.display = 'flex';
+    if (icEl) icEl.innerHTML = SVG.warn;
+    if (txtEl) txtEl.textContent = 'Offline — perubahan disimpan lokal, akan disinkron otomatis saat sinyal kembali';
+    document.body.classList.add('is-offline');
+    setBodyOffset(`${el.offsetHeight || 36}px`);
+    return;
+  }
+
+  document.body.classList.remove('is-offline');
+  if (_wasOfflineBanner) {
+    _wasOfflineBanner = false;
+    el.classList.add('is-online', 'is-visible');
+    el.style.display = 'flex';
+    if (icEl) icEl.innerHTML = SVG.cloud;
+    if (txtEl) txtEl.textContent = 'Kembali online — menyinkronkan data...';
+    setBodyOffset(`${el.offsetHeight || 36}px`);
+    _onlineBannerTimer = setTimeout(() => {
+      el.classList.remove('is-visible', 'is-online');
+      setBodyOffset('0px');
+      setTimeout(() => {
+        if (!el.classList.contains('is-visible')) el.style.display = 'none';
+      }, 240);
+    }, 2600);
+  } else {
+    el.classList.remove('is-visible', 'is-online');
+    el.style.display = 'none';
+    setBodyOffset('0px');
+  }
 }
 
 // ====== PWA INSTALL PROMPT & SERVICE WORKER ======
@@ -2116,6 +2228,20 @@ async function triggerPwaInstall() {
 
 let _swWaitingWorker = null;
 let _swReloadPending = false;
+function applySwUpdate() {
+  if (_swWaitingWorker) {
+    _swReloadPending = true;
+    _swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
+  }
+}
+function dismissSwBanner() {
+  const bar = document.getElementById('sw-update-banner');
+  if (!bar) return;
+  bar.classList.remove('is-visible');
+  setTimeout(() => {
+    if (!bar.classList.contains('is-visible')) bar.style.display = 'none';
+  }, 220);
+}
 function showSwUpdatePrompt(worker) {
   if (!worker) return;
   _swWaitingWorker = worker;
@@ -2127,17 +2253,19 @@ function showSwUpdatePrompt(worker) {
     bar.setAttribute('role', 'status');
     bar.setAttribute('aria-live', 'polite');
     bar.innerHTML = `
-      <span>Versi baru aplikasi tersedia.</span>
-      <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn">Muat Ulang</button>`;
+      <span class="sw-update-msg">${SVG.cloud}<span>Versi baru aplikasi tersedia.</span></span>
+      <div class="sw-update-acts">
+        <button type="button" class="btn btn-primary btn-sm" id="sw-update-apply-btn" data-act="apply-sw-update">Muat Ulang</button>
+        <button type="button" class="btn-icon" data-act="dismiss-sw-banner" aria-label="Tutup pemberitahuan pembaruan">${SVG.close}</button>
+      </div>`;
     document.body.appendChild(bar);
-    document.getElementById('sw-update-apply-btn')?.addEventListener('click', () => {
-      if (_swWaitingWorker) {
-        _swReloadPending = true;
-        _swWaitingWorker.postMessage({ type: 'SKIP_WAITING' });
-      }
-    });
   }
   bar.style.display = 'flex';
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => bar.classList.add('is-visible'));
+  } else {
+    bar.classList.add('is-visible');
+  }
 }
 
 async function loadRuntimeCloudConfig() {
@@ -2220,21 +2348,36 @@ function initApp() {
   }, 30000);
 
   syncRoleBodyClass();
+  setTimeout(finishAppBootSplash, 4200);
   if (!appState.auth.token) {
-    const ov = document.getElementById('login-overlay');
-    if (ov) ov.style.display = 'flex';
-    const hasCloudUrl = !!(appState.config.cloudSyncUrl && isValidGasUrl(appState.config.cloudSyncUrl));
-    if (!hasCloudUrl) {
+    setAppBootStatus('Memeriksa konfigurasi server...');
+    const showLoginNow = () => {
+      const ov = document.getElementById('login-overlay');
+      const hasCloudUrl = !!(appState.config.cloudSyncUrl && isValidGasUrl(appState.config.cloudSyncUrl));
       const cw = document.getElementById('login-cloud-wrap');
-      if (cw) cw.style.display = 'block';
-    }
-    const cuEl = document.getElementById('login-cloud-url');
-    if (cuEl) cuEl.value = appState.config.cloudSyncUrl;
-    focusModalOnOpen('login-overlay', hasCloudUrl ? '#login-username' : '#login-cloud-url');
-    loadRuntimeCloudConfig();
+      if (cw) cw.style.display = hasCloudUrl ? 'none' : 'block';
+      const cuEl = document.getElementById('login-cloud-url');
+      if (cuEl) cuEl.value = appState.config.cloudSyncUrl;
+      if (ov) {
+        ov.style.display = 'flex';
+        if (typeof requestAnimationFrame === 'function') requestAnimationFrame(() => ov.classList.add('is-open'));
+        else ov.classList.add('is-open');
+      }
+      focusModalOnOpen('login-overlay', hasCloudUrl ? '#login-username' : '#login-cloud-url');
+      finishAppBootSplash();
+    };
+    const cfgProm = loadRuntimeCloudConfig();
+    Promise.race([cfgProm, new Promise(r => setTimeout(r, 700))]).finally(showLoginNow);
   } else {
     syncBodyModalLock();
-    loadRuntimeCloudConfig().finally(() => initAppAfterLogin());
+    setAppBootStatus('Memuat konfigurasi & daftar gudang...');
+    loadRuntimeCloudConfig().finally(async () => {
+      const syncProm = initAppAfterLogin();
+      if (!appState.accounts.length && appState.config.cloudSyncUrl && navigator.onLine !== false) {
+        await Promise.race([syncProm, new Promise(r => setTimeout(r, 1400))]);
+      }
+      finishAppBootSplash();
+    });
   }
 
   window.addEventListener('beforeinstallprompt', (e) => {
