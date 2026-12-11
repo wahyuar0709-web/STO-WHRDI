@@ -2661,10 +2661,15 @@ async function main() {
     await fetchCtx.dashEnsureMatchingSessionsLoaded(12);
     assert.deepStrictEqual(fetchedSessionIds, ['S-NEW']);
 
-    // Switching to single scope shows inline #dash-f-session-inline, and dead Per Item toggle is absent in audit tab
-    vm.runInContext(`dashUpdateFilter({ scopeMode: 'single' }, true); _dash.opTab = 'audit'; renderDashboard();`, fetchCtx);
+    // Unified dashboard: no 3-tab switcher, no duplicate Excel/PDF buttons in header, shows STO % KPI and inline session selector in single mode
+    vm.runInContext(`dashUpdateFilter({ scopeMode: 'single' }, true); _dash.showTrend = true; renderDashboard();`, fetchCtx);
     const dashDom = fetchEnsureEl('dashboard-root').innerHTML;
     assert.ok(dashDom.includes('id="dash-f-session-inline"'));
+    assert.ok(dashDom.includes('Progres Hitung STO'));
+    assert.ok(dashDom.includes('dash-kpi-pct-num'));
+    assert.ok(!dashDom.includes('dash-op-tabs'));
+    assert.ok(!dashDom.includes('dash-export-excel'));
+    assert.ok(!dashDom.includes('dash-export-pdf'));
     assert.ok(!dashDom.includes('data-kind="viewMode"'));
 
     // 3. Export Excel honors f.covTab ('zero') and Blind PDF omits Sistem/Selisih columns + Cycle Count falls back to lastOpModel
@@ -2708,11 +2713,14 @@ async function main() {
         docConfig: { blindCount: true },
         rows: [
           { 'Material Code': 'POS-1', 'Material Name': 'Item Ada', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 7, countedBy: 'budi' },
-          { 'Material Code': 'ZER-1', 'Material Name': 'Item Nol', Lokasi: 'RAK-Z9', Unit: 'Pcs', stokSistem: 4, stokFisik: 0, countedBy: 'budi' }
+          { 'Material Code': 'ZER-1', 'Material Name': 'Item Nol', Spesifikasi: 'NBR 70 Shore', Lokasi: 'RAK-Z9', Unit: 'Pcs', stokSistem: 4, stokFisik: 0, countedBy: 'budi' }
         ]
       });
       renderDashboard();
     `, fetchCtx);
+    const blindDom = fetchEnsureEl('dashboard-root').innerHTML;
+    assert.ok(blindDom.includes('dash-item-spek') && blindDom.includes('NBR 70 Shore'));
+    assert.ok(blindDom.includes('mcard-spek') && blindDom.includes('NBR 70 Shore'));
     await fetchCtx.dashExportExcel();
     await fetchCtx.dashExportPdf();
     const expItemsRows = xlsxCapturedSheets[0].Sheets['Item Aktual'].aoa.slice(5);
@@ -2731,7 +2739,7 @@ async function main() {
     if (typeof fetchCtx.stopHomeLivePoll === 'function') fetchCtx.stopHomeLivePoll();
   });
 
-  await test('Reg-14 (Dashboard Responsiveness): focused zTop button updates immediately, non-scope filters preserve memo, mobile filter toggles without full render, & audit tab skips history fetch in latest mode', async () => {
+  await test('Reg-14 (Dashboard Responsiveness): focused zTop button updates immediately, non-scope filters preserve memo, mobile filter toggles without full render, & trend toggle skips history fetch in latest mode', async () => {
     let fetchCalls = 0;
     const { ctx, ensureEl } = createAppSandbox({
       fetch: async () => {
@@ -2743,17 +2751,16 @@ async function main() {
     // Wire zoned elements onto dashboard-root so zoned render path is exercised directly
     const root = ensureEl('dashboard-root');
     const zTop = ensureEl('__zTop', 'div');
-    const zMob = ensureEl('__zMob', 'span');
+    const zMob = ensureEl('__zMob', 'div');
+    const zCov = ensureEl('__zCov', 'div');
     const zAdv = ensureEl('dash-filter-advanced', 'div');
     const zSec1 = ensureEl('__zSec1', 'div');
-    const zItem = ensureEl('__zItem', 'div');
     const zLok = ensureEl('__zLok', 'div');
     const zOp = ensureEl('__zOp', 'div');
     const zKat = ensureEl('__zKat', 'div');
     const zCond = ensureEl('__zCond', 'div');
     const zSec3 = ensureEl('__zSec3', 'div');
     const zRes = ensureEl('__zRes', 'div');
-    const mobInp = ensureEl('dash-f-search-mob', 'input');
     const deskInp = ensureEl('dash-f-search', 'input');
     const mobFilterBtn = ensureEl('dash-mobile-filter-btn', 'button');
     mobFilterBtn.dataset.filterCount = '0';
@@ -2766,8 +2773,8 @@ async function main() {
     const zoneMap = {
       '[data-dash-zone="top"]': zTop,
       '[data-dash-zone="mob-actions"]': zMob,
+      '[data-dash-zone="cov-bar"]': zCov,
       '[data-dash-zone="adv-sec1"]': zSec1,
-      '[data-dash-zone="adv-item"]': zItem,
       '[data-dash-zone="adv-lokasi"]': zLok,
       '[data-dash-zone="adv-operator"]': zOp,
       '[data-dash-zone="adv-kategori"]': zKat,
@@ -2783,6 +2790,7 @@ async function main() {
       appState.accounts = [{ id: 'w1', name: 'Gudang Fast', sheetName: 'Gudang_Fast' }];
       _dash.warehouseKey = 'Gudang_Fast';
       _dash.opTab = 'actual';
+      _dash.showTrend = false;
       _dash.f.scopeMode = 'latest';
       _dash.sessions = [
         { sessionId: 'S-FAST-1', sheetName: 'Gudang_Fast', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T10:00:00Z' },
@@ -2810,14 +2818,18 @@ async function main() {
     ctx.dashHandleClick({ dataset: { val: 'latest' } }, 'scopeMode');
     assert.strictEqual(zSec1.innerHTML, 'TYPING_SENTINEL');
     ctx.document.activeElement = null;
-    assert.ok(prevSec1.includes('dash-f-session'));
+    assert.ok(prevSec1.includes('dash-f-status'));
 
-    // 3. Non-scope filter updates (covTab, query) MUST NOT increment _dash.memoVersion
+    // 3. Non-scope filter updates (covTab, query) MUST NOT increment _dash.memoVersion AND MUST preserve stable session KPIs in zTop
     const memoBefore = vm.runInContext(`_dash.memoVersion`, ctx);
+    const zTopBeforeFilter = zTop.innerHTML;
     ctx.dashUpdateFilter({ covTab: 'zero' }, true);
-    ctx.dashUpdateFilter({ query: 'F-2' }, true);
+    ctx.dashUpdateFilter({ query: 'F-2', lokasi: 'R2' }, true);
     const memoAfter = vm.runInContext(`_dash.memoVersion`, ctx);
     assert.strictEqual(memoAfter, memoBefore);
+    assert.strictEqual(zTop.innerHTML, zTopBeforeFilter);
+    assert.ok(zRes.innerHTML.includes('Lokasi: R2'));
+    assert.ok(zRes.innerHTML.includes('class="dash-lvl1-row dash-table-clickrow') && zRes.innerHTML.includes('data-act="dash-click" data-kind="toggleItem"'));
 
     // 4. dashToggleMobileFilter toggles classes directly without rewriting zRes
     zRes.innerHTML = 'ZRES_SENTINEL';
@@ -2826,9 +2838,12 @@ async function main() {
     assert.strictEqual(mobFilterBtn.classList.contains('on'), true);
     assert.strictEqual(zRes.innerHTML, 'ZRES_SENTINEL');
 
-    // 5. Switching to audit tab in latest mode when S-FAST-1 is cached does NOT fetch S-FAST-OLD
+    // 5. Toggling Grafik Tren in latest mode when S-FAST-1 is cached does NOT fetch S-FAST-OLD and shows multi-session hint
     fetchCalls = 0;
-    ctx.dashHandleClick({ dataset: { val: 'audit' } }, 'opTab');
+    ctx.dashHandleClick({ dataset: {} }, 'toggleTrend');
+    assert.strictEqual(vm.runInContext(`_dash.showTrend`, ctx), true);
+    assert.ok(zRes.innerHTML.includes('dash-chart-card'));
+    assert.ok(zRes.innerHTML.includes('dash-trend-hint'));
     assert.strictEqual(fetchCalls, 0);
   });
 
