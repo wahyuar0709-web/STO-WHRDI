@@ -45,7 +45,10 @@ const _mutState = {
   filterStatus: 'ACTIVE',
   filterQuery: '',
   showAllLogs: false,
-  lastLoadedAt: 0
+  lastLoadedAt: 0,
+  rejectedList: [],
+  truncated: false,
+  totalAvailable: 0
 };
 
 let _stockCardCtx = null;
@@ -151,6 +154,11 @@ async function loadMutasiData(opts) {
     _mutState.activePeriod = (mutRes && mutRes.activePeriod) || (perRes && perRes.activePeriod) || null;
     _mutState.periods = (perRes && Array.isArray(perRes.periods)) ? perRes.periods : [];
     _mutState.offline = !!(mutRes && mutRes.offline);
+    _mutState.truncated = !!(mutRes && mutRes.truncated);
+    _mutState.totalAvailable = Number((mutRes && mutRes.totalAvailable !== undefined) ? mutRes.totalAvailable : _mutState.mutations.length);
+    _mutState.rejectedList = (typeof StoLedgerDB !== 'undefined' && typeof StoLedgerDB.getRejectedMutations === 'function')
+      ? await StoLedgerDB.getRejectedMutations(sheetName)
+      : [];
     _mutState.lastLoadedAt = Date.now();
     if (!_mutState.fromLokasi && masterRows.length) {
       const defLoc = getMutLastLoc(sheetName) || String(masterRows[0]['Lokasi'] || '').trim();
@@ -399,7 +407,7 @@ function buildBalancePreviewHtml() {
       <div class="mut-bal-line">
         <span>Stok proyeksi di <b>${esc(checkBin)}</b>: <b class="tnum">${fmtNumId(curProj)}</b> ${esc(_mutState.unit)}${qty > 0 ? ` → <b class="tnum">${fmtNumId(afterProj)}</b> ${esc(_mutState.unit)}` : ''}${moveToHtml}</span>
       </div>
-      ${warnNeg ? `<div class="mut-bal-warn">${SVG.warn} Jumlah melebihi stok proyeksi di rak ini (menjadi <b>${fmtNumId(afterProj)}</b>). Catatan tetap boleh disimpan dan akan ditandai anomali di Dasbor.</div>` : ''}
+      ${warnNeg ? `<div class="mut-bal-warn">${SVG.warn} Jumlah melebihi stok proyeksi di rak ini (menjadi <b>${fmtNumId(afterProj)}</b>). Pilih <b>Alasan</b> di detail tambahan sebelum menyimpan.</div>` : ''}
     </div>`;
 }
 
@@ -450,6 +458,17 @@ async function submitMutasiForm() {
     }
     if (normProjKey(fromLokasi) === normProjKey(toLokasi)) {
       showToast('Rak Asal dan Rak Tujuan tidak boleh sama', 'error');
+      return;
+    }
+  }
+  if (typ === 'OUT' || typ === 'REJECT') {
+    const bin = getBinBalancePreview(code, _mutState.batch.trim(), fromLokasi);
+    const curProj = bin ? bin.projectedQty : 0;
+    if ((curProj - qty) < 0 && !_mutState.reason.trim()) {
+      _mutState.showExtra = true;
+      renderMutasiPage();
+      document.getElementById('mut-reason')?.focus();
+      showToast('Stok proyeksi di rak menjadi minus — pilih Alasan terlebih dahulu', 'error');
       return;
     }
   }
@@ -524,6 +543,13 @@ async function submitMutasiForm() {
   }
 }
 
+async function dismissMutRejected(mutId) {
+  if (!mutId || typeof StoLedgerDB === 'undefined' || typeof StoLedgerDB.dismissRejectedMutation !== 'function') return;
+  await StoLedgerDB.dismissRejectedMutation(mutId);
+  _mutState.rejectedList = (_mutState.rejectedList || []).filter(m => m && m.mutId !== mutId);
+  renderMutasiPage();
+}
+
 async function syncMutasiQueueNow() {
   const acc = appState.currentAccount;
   if (!acc || !acc.sheetName || _mutState.syncing) return;
@@ -533,6 +559,8 @@ async function syncMutasiQueueNow() {
     const fl = await flushPendingMutations(acc.sheetName);
     if (fl.offline) {
       showToast('Masih offline — mutasi tetap aman tersimpan di perangkat', 'info');
+    } else if (fl.rejectedCount > 0) {
+      showToast(`${fl.rejectedCount} mutasi ditolak server — periksa kotak peringatan di bawah`, 'error');
     } else if (fl.synced > 0) {
       showToast(`${fl.synced} mutasi tersinkron ke Google Sheets`, 'success');
     } else {
@@ -701,6 +729,10 @@ function renderMutasiActivitySection() {
       </div>`;
   }).join('') : `<div class="empty-state" style="padding:24px 16px"><p>Belum ada catatan mutasi yang cocok dengan filter ini.</p></div>`;
 
+  const truncHtml = _mutState.truncated
+    ? `<div class="settings-status" style="margin:0 16px 10px;background:var(--warn-lt);color:var(--warn)">${SVG.warn}<span>Menampilkan ${_mutState.mutations.length} dari ${_mutState.totalAvailable} mutasi terbaru di periode ini. Pertimbangkan Tutup Periode jika arsip sudah panjang.</span></div>`
+    : '';
+
   el.innerHTML = `
     <div class="list-card">
       <div class="mut-list-head">
@@ -724,6 +756,7 @@ function renderMutasiActivitySection() {
           <input type="text" class="field-input" aria-label="Cari riwayat mutasi" placeholder="Cari kode, nama, rak, ref..." value="${esc(_mutState.filterQuery)}" data-input="mut-filter-query" style="min-width:170px;min-height:38px">
         </div>
       </div>
+      ${truncHtml}
       <div>${rowsHtml}</div>
       ${list.length > shown.length ? `<div style="padding:12px 16px;text-align:center;border-top:1px solid var(--divider)"><button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="mut-show-all">Tampilkan Semua (${list.length})</button></div>` : ''}
     </div>`;
@@ -802,8 +835,23 @@ function renderMutasiPage() {
       <input id="mut-from-lok" type="text" class="field-input" list="mut-loc-list" value="${esc(_mutState.fromLokasi)}" placeholder="Contoh: Rak-A1" data-input="mut-from-lok">
     </div>`;
 
+  const rejectedItems = Array.isArray(_mutState.rejectedList) ? _mutState.rejectedList : [];
+  const rejectedHtml = rejectedItems.length ? `
+    <div class="error-box" style="margin-bottom:14px">
+      <h4>${SVG.warn} ${rejectedItems.length} Mutasi Ditolak Server (Karantina)</h4>
+      <div style="font-size:12px;color:var(--tx2);margin-bottom:8px">Mutasi di bawah tidak dapat disinkronkan ke server dan telah dipindahkan dari antrean agar mutasi lain tetap berjalan.</div>
+      ${rejectedItems.map(rm => `
+        <div style="padding:8px 0;border-top:1px solid var(--divider);display:flex;align-items:center;justify-content:space-between;gap:10px">
+          <div style="min-width:0;font-size:12.5px">
+            <b>${esc(rm.code)}</b> (${esc(rm.type)} ${fmtNumId(rm.qty)}) · <span style="color:var(--err)">${esc(rm.rejectedReason || 'Ditolak')}</span>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto;flex-shrink:0" data-act="mut-dismiss-rejected" data-mut-id="${esc(rm.mutId)}">Tutup</button>
+        </div>`).join('')}
+    </div>` : '';
+
   root.innerHTML = `
     <div id="mut-hero-banner"></div>
+    ${rejectedHtml}
     <datalist id="mut-loc-list">${datalistOpts}</datalist>
 
     <div class="list-card mut-form-card">

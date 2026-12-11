@@ -1881,6 +1881,9 @@ async function confirmAndUploadExcel() {
   };
 
   let rotatedPeriod = null;
+  const uploadId = (mode === 'replace' && totalChunks > 1)
+    ? ('upl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8))
+    : '';
   for (let ci = 0; ci < totalChunks; ci++) {
     const slice = rowsAll.slice(ci * CHUNK_SIZE, (ci + 1) * CHUNK_SIZE);
     const chunkMode = ci === 0 ? mode : 'upsert';
@@ -1891,11 +1894,25 @@ async function confirmAndUploadExcel() {
     btn.innerHTML = `${SVG.loader}<span>${stepLabel}</span>`;
     renderProg(pct, stepLabel, false);
 
-    const data = await callApi('upsertMaster', {
+    const payloadParams = {
       sheetName: appState.currentAccount.sheetName,
       rows: slice,
       mode: chunkMode
-    }, { timeout: 60000 });
+    };
+    if (uploadId) {
+      payloadParams.uploadId = uploadId;
+      payloadParams.chunkIndex = ci;
+      payloadParams.totalChunks = totalChunks;
+      payloadParams.finalizeReplace = (mode === 'replace' && ci === totalChunks - 1);
+    }
+
+    let data = null;
+    for (let attempt = 0; attempt < 3; attempt++) {
+      data = await callApi('upsertMaster', payloadParams, { timeout: 60000 });
+      if ((data && data.ok) || (data && data.authExpired)) break;
+      if (!(data && (data.busy || data.offline)) || attempt === 2) break;
+      await new Promise(r => setTimeout(r, 900 * (attempt + 1)));
+    }
 
     if (!data || !data.ok) {
       if (data && data.authExpired) {
@@ -1905,8 +1922,11 @@ async function confirmAndUploadExcel() {
       const errMsg = (data && data.offline)
         ? `${data.error || 'Koneksi terputus'}.`
         : ((data && data.error) || 'Upload gagal');
+      const stagedNote = uploadId
+        ? 'Master lama di server masih utuh.'
+        : `${sentRows} baris pertama sudah tersimpan.`;
       failedMsg = committedChunks > 0
-        ? `Gagal di bagian ${ci + 1}/${totalChunks} (${sentRows} baris pertama sudah tersimpan): ${errMsg}`
+        ? `Gagal di bagian ${ci + 1}/${totalChunks} (${stagedNote}): ${errMsg}`
         : `${errMsg}${data && data.offline ? ' Data belum terkirim, file masih siap — coba lagi.' : ''}`;
       break;
     }
@@ -2092,16 +2112,18 @@ async function exportPdf(rowsArg, exportMeta) {
   const ira = (!maskBlind && filled > 0) ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : null;
   const companyLabel = (exportMeta && exportMeta.company) || appState.config.company || APP_NAME;
 
+  const pdfClean = (typeof sanitizePdfText === 'function') ? sanitizePdfText : (s => String(s === undefined || s === null ? '' : s));
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(15, 30, 51);
-  doc.text(`${companyLabel} — Laporan Stock Take Opname (STO)`, marginX, 13);
+  doc.text(pdfClean(`${companyLabel} - Laporan Stock Take Opname (STO)`), marginX, 13);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(71, 85, 105);
-  doc.text(`Gudang: ${whLabelName} (${whLabelSheet})  ·  Operator: ${metaOps}  ·  Tanggal: ${metaDateStr}`, marginX, 19);
-  doc.text(`Cakupan: ${scopeStr}  ·  Toleransi: ${exportTol}%  ·  Periode: ${periodStr}  ·  Cut-off: ${cutOffStr}`, marginX, 23.8);
+  doc.text(pdfClean(`Gudang: ${whLabelName} (${whLabelSheet})  ·  Operator: ${metaOps}  ·  Tanggal: ${metaDateStr}`), marginX, 19);
+  doc.text(pdfClean(`Cakupan: ${scopeStr}  ·  Toleransi: ${exportTol}%  ·  Periode: ${periodStr}  ·  Cut-off: ${cutOffStr}`), marginX, 23.8);
 
   const summaryLine = maskBlind
     ? `Total Item: ${total}  ·  Terisi: ${filled}  ·  Mode Blind Count aktif (angka sistem & selisih disembunyikan)`
@@ -2111,7 +2133,7 @@ async function exportPdf(rowsArg, exportMeta) {
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(8);
   doc.setTextColor(15, 30, 51);
-  doc.text(summaryLine, marginX + 2.5, 31.1);
+  doc.text(pdfClean(summaryLine), marginX + 2.5, 31.1);
 
   const cols = [
     { label: 'No', w: 9, align: 'right' },
@@ -2129,7 +2151,7 @@ async function exportPdf(rowsArg, exportMeta) {
   ];
 
   const fit = (txt, maxW) => {
-    let s = String(txt === undefined || txt === null ? '' : txt).replace(/[\r\n]+/g, ' ');
+    let s = pdfClean(txt).replace(/[\r\n]+/g, ' ');
     if (doc.getTextWidth(s) <= maxW) return s;
     while (s.length > 1 && doc.getTextWidth(s + '..') > maxW) s = s.slice(0, -1);
     return s + '..';
@@ -2201,7 +2223,7 @@ async function exportPdf(rowsArg, exportMeta) {
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(100, 116, 139);
-    doc.text(`${companyLabel} · STO ${whLabelSheet} · Dicetak ${new Date().toLocaleString('id-ID')}`, marginX, pageH - 5.5);
+    doc.text(pdfClean(`${companyLabel} · STO ${whLabelSheet} · Dicetak ${new Date().toLocaleString('id-ID')}`), marginX, pageH - 5.5);
     doc.text(`Halaman ${p} / ${totalPages}`, pageW - marginX, pageH - 5.5, { align: 'right' });
   }
 

@@ -1948,14 +1948,16 @@ async function dashExportPdf() {
   const marginX = 12;
   const usableW = pageW - marginX * 2;
 
+  const pdfClean = (typeof sanitizePdfText === 'function') ? sanitizePdfText : (s => String(s === undefined || s === null ? '' : s));
+
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(13);
   doc.setTextColor(15, 30, 51);
-  doc.text(`${appState.config.company || APP_NAME} — Dashboard Analitik STO`, marginX, 14);
+  doc.text(pdfClean(`${appState.config.company || APP_NAME} - Dashboard Analitik STO`), marginX, 14);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(8.5);
   doc.setTextColor(80, 95, 115);
-  doc.text(`Gudang: ${accName} (${_dash.warehouseKey})  ·  Total Baris: ${rows.length}  ·  Dicetak: ${new Date().toLocaleString('id-ID')}`, marginX, 20);
+  doc.text(pdfClean(`Gudang: ${accName} (${_dash.warehouseKey})  ·  Total Baris: ${rows.length}  ·  Dicetak: ${new Date().toLocaleString('id-ID')}`), marginX, 20);
 
   const cols = [
     { label: 'No', w: 9, align: 'right' },
@@ -1970,7 +1972,7 @@ async function dashExportPdf() {
     { label: 'Status / Tag / Batch', w: 57, align: 'left' }
   ];
   const fit = (txt, maxW) => {
-    let s = String(txt === undefined || txt === null ? '' : txt);
+    let s = pdfClean(txt).replace(/[\r\n]+/g, ' ');
     if (doc.getTextWidth(s) <= maxW) return s;
     while (s.length > 1 && doc.getTextWidth(s + '..') > maxW) s = s.slice(0, -1);
     return s + '..';

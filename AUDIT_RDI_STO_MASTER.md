@@ -385,6 +385,8 @@ Berdasarkan pemeriksaan `/.env.example`, `.gitignore:5`, `server.js:30-35`, `js/
 | `2026-12-11` | Tahap 1 (Initial) | Pembuatan `AUDIT_RDI_STO_MASTER.md` berisi bagian **A–L** (Project Discovery, Tech Stack, Arsitektur, Modul, Data, 15 Proses Bisnis, Konsistensi Dokumen, Risiko Awal `AUD-S1-001`–`009`). |
 | `2026-12-11` | Post-Stage-1 Compliance Validation | Koreksi status `READ-ONLY` pada **A** & **L** terkait commit `9c5247e`; penambahan temuan `AUD-C1-001`–`004` di **J**; penambahan bagian **M** (*Post-Stage-1 Compliance Validation*) dan **N** (*Audit Revision History*). Seluruh hasil Tahap 1 tetap dipertahankan. |
 | `2026-12-11` | Tahap 2 (Full Function, API & Data-Flow Audit) | Penambahan bagian **O–X**: inventarisasi lengkap fungsi per modul (**O**), audit kontrak API 1:1 (**P**), alur data E2E (**Q**), audit keamanan & RBAC (**R**), integritas data & konkurensi (**S**), error handling & pemulihan (**T**), cakupan uji `tests/run.js` (**U**), register temuan `AUD-S2-001`–`AUD-S2-012` (**V**), batasan Tahap 2 (**W**), dan kesimpulan eksekutif (**X**). **Koreksi minor Tahap 1:** pada **C.1**, **D**, dan **F.3**, jumlah entri `APP_SHELL` di `sw.js:2-26` adalah **23 entri** (bukan 22); angka baris persis file berdasar pembacaan `wc`/`view_file` (mis. `Code.gs` 4.456 baris, `sampling.js` 4.891 baris termasuk newline akhir). Audit Tahap 2 dijalankan 100% **READ-ONLY** pada seluruh kode sumber/konfigurasi dan hanya memperbarui file laporan lokal ini tanpa commit/push. |
+| `2026-12-11` | Tahap 3 (Remediation Roadmap & Technical Blueprint) | Penambahan bagian **Y–AC**: konsolidasi & pemetaan 25 temuan lintas Tahap 1–2 ke 6 domain akar masalah (**Y**), matriks keputusan proses bisnis sebelum implementasi (**Z**), roadmap perbaikan bertahap Phase 0–4 beserta rancangan perubahan teknis per file/fungsi (**AA**), rencana verifikasi/regresi otomatis & uji GAS live (**AB**), dan kesimpulan kesiapan produksi (**AC**). Tetap 100% **READ-ONLY** pada seluruh source code aplikasi tanpa `git commit`/`push`. |
+| `2026-12-11` | Tahap 3 (Business Decision Lock) | Penetapan 5 keputusan proses bisnis pengguna pada bagian **Z** (akses gudang bebas, sterilisasi Blind Count di sesi STO, izin saldo minus dengan alasan wajib, `sharedFinish` & kebijakan `requireTag` khusus Admin, serta opsi arsitektur terbaik untuk decoupling `CLOUD_URL` & fixture `/tests/fixtures/`) sebelum masuk tahap implementasi kode. |
 
 ---
 
@@ -670,3 +672,234 @@ Berdasarkan audit baris-demi-baris atas seluruh 15 berkas kode produksi (`Code.g
 3. **Kesiapan Lanjut ke Tahap 3:**
    - Tahap 2 selesai sepenuhnya secara **Read-Only** pada seluruh source code dan konfigurasi (hanya memperbarui `AUDIT_RDI_STO_MASTER.md` secara lokal tanpa `git commit`/`push`).
    - Audit siap menunggu persetujuan Anda untuk menentukan apakah ingin melanjutkan ke **Tahap 3 (Roadmap Perbaikan & Refaktorisasi Terstruktur)** serta mengklarifikasi konfirmasi proses bisnis pada Bagian **W.4**.
+
+---
+
+## Y. Stage 3 — Konsolidasi Seluruh Temuan & Root-Cause Clustering
+
+Tahap 3 menyatukan **25 temuan** yang teridentifikasi sejak Tahap 1 (`AUD-S1-001`–`009`), Validasi Kepatuhan Pasca-Tahap 1 (`AUD-C1-001`–`004`), dan Tahap 2 (`AUD-S2-001`–`012`) menjadi peta perbaikan terstruktur. Seluruh temuan lama tetap dipertahankan tanpa penghapusan; temuan awal Tahap 1 yang telah terverifikasi tuntas pada Tahap 2 ditandai pemetaannya secara eksplisit.
+
+### 1. Rekapitulasi Status Terkini 25 Temuan Audit
+
+| ID Temuan | Asal Tahap | Prioritas | Status Terkini | Relasi / Konsolidasi ke Temuan Tahap 2 | Kategori Bukti |
+|---|---|---|---|---|---|
+| `AUD-C1-001` | Compliance | **P0 (Critical)** | `OPEN` | Tata kelola commit `9c5247e` (harus diselesaikan di luar container oleh pemilik repo Git) | *Terbukti dari laporan commit & disk* |
+| `AUD-S1-002` | Tahap 1 | **P1 (High)** | `OPEN` | Diperkuat oleh `AUD-C1-002` (`Test 12 ENOENT`) | *Terbukti melalui pengujian* |
+| `AUD-C1-002` | Compliance | **P1 (High)** | `OPEN` | Hilangnya fixture CSV `public/assets/aistudio/...` + 3 gambar | *Terbukti melalui pengujian* |
+| `AUD-S2-001` | Tahap 2 | **P1 (High)** | `OPEN` | Memverifikasi & mempersempit bagian dari `AUD-S1-004` (kebocoran payload Blind Count) | *Terbukti dari source code* |
+| `AUD-S2-002` | Tahap 2 | **P1 (High)** | `OPEN` | Upload `replace` chunked >350 baris non-atomik + rotasi periode prematur | *Terbukti dari source code* |
+| `AUD-S2-003` | Tahap 2 | **P1 (High)** | `OPEN` | Memverifikasi `AUD-S1-004` (tanpa warehouse scoping operator + trust client flags) | *Terbukti dari source code* & *Membutuhkan konfirmasi proses bisnis* |
+| `AUD-S2-004` | Tahap 2 | **P1 (High)** | `OPEN` | Memverifikasi `AUD-S1-003` (`ScriptLock` login, full scan `_Sessions`, `shBuildAuthoritativeRows` di read path) | *Terbukti dari source code* & *Indikasi masalah beban skala besar* |
+| `AUD-S2-005` | Tahap 2 | **P1 (High)** | `OPEN` | Antrean `StoLedgerDB.mutasiQueue` terjebak selamanya pada item `rejected` | *Terbukti dari source code* |
+| `AUD-S1-001` | Tahap 1 | **P1 (High)** | `OPEN` | Hardcoded fallback `CLOUD_URL` produksi di `js/core/config.js:384` | *Terbukti dari source code* |
+| `AUD-S1-003` | Tahap 1 | **P1 (High)** | `CONSOLIDATED` | Dikonfirmasi menjadi **`AUD-S2-004`** | *Terbukti dari source code* |
+| `AUD-S1-004` | Tahap 1 | **P2 (Medium)** | `CONSOLIDATED` | Dikonfirmasi menjadi **`AUD-S2-001`** & **`AUD-S2-003`** | *Terbukti dari source code* |
+| `AUD-S2-006` | Tahap 2 | **P2 (Medium)** | `OPEN` | Memperdalam `AUD-S1-008` (single SHA-256, min pw 4 vs 8, lockout DoS) | *Terbukti dari source code* |
+| `AUD-S2-007` | Tahap 2 | **P2 (Medium)** | `OPEN` | Desimal koma `"1,5"` → `15` (`projection.js:400`) & perilaku `dupSiblings` master duplikat | *Terbukti dari source code* |
+| `AUD-S2-008` | Tahap 2 | **P2 (Medium)** | `OPEN` | `_cloudPending` slot tunggal lintas `sessionId` + void vs baseline `sharedStart` + `shFlush` early return | *Terbukti dari source code* |
+| `AUD-S2-009` | Tahap 2 | **P2 (Medium)** | `OPEN` | `doLogout` tidak membersihkan `StoLedgerDB` & queue shared pada tablet bersama | *Terbukti dari source code* |
+| `AUD-S2-010` | Tahap 2 | **P2 (Medium)** | `OPEN` | `fetchJsonTimeout` tidak cek HTTP status/`content-type` + tanpa banner `truncated` di `listMutations` | *Terbukti dari source code* |
+| `AUD-S2-011` | Tahap 2 | **P2 (Medium)** | `OPEN` | Silent catch `syncReadableSessionOutputs` + asimetri regex `Code.gs:sanitizeCell` | *Terbukti dari source code* |
+| `AUD-S1-005` | Tahap 1 | **P2 (Medium)** | `OPEN` | Monolit `sampling.js` (4.891 L) & `Code.gs` (4.456 L) + shared global scope | *Terbukti dari source code* |
+| `AUD-S1-006` | Tahap 1 | **P2 (Medium)** | `OPEN` | Konflik `AGENT.md`/`agent.md`/`agents.md` & dokumentasi `README.md` usang | *Terbukti dari source code* |
+| `AUD-S1-007` | Tahap 1 | **P2 (Medium)** | `PARTIAL / OPEN` | `script-src 'self'` + `escapeHtml` terverifikasi aman; menyisakan `style-src 'unsafe-inline'` & `AUD-S2-011` | *Terbukti dari source code* |
+| `AUD-C1-003` | Compliance | **P2 (Medium)** | `OPEN` | Hilangnya 17 skrip/bukti uji Playwright di `_uji/` | *Terbukti dari filesystem & daftar tree awal* |
+| `AUD-C1-004` | Compliance | **P2 (Medium)** | `UNVERIFIED / OPEN` | Modifikasi `.env.example` pada commit `9c5247e` (`diff` Git belum terlihat tanpa `.git`) | *Terbukti dampak runtime* & *Belum dapat diverifikasi diff Git* |
+| `AUD-S1-008` | Tahap 1 | **P3 (Low)** | `CONSOLIDATED` | Dikonfirmasi & diperluas menjadi **`AUD-S2-006`** | *Terbukti dari source code* |
+| `AUD-S1-009` | Tahap 1 | **P3 (Low)** | `OPEN` | Keberadaan `bun.lock` & 10 berkas audit historis v4.63 di root repo | *Terbukti dari source code* |
+| `AUD-S2-012` | Tahap 2 | **P3 (Low)** | `OPEN` | PDF WinAnsi font, duplikasi helper `xlsx-worker.js`, komentar usang & dead route `getTrend` | *Terbukti dari source code* |
+
+### 2. Pengelompokan Berdasarkan 6 Akar Masalah (*Root-Cause Domains*)
+
+1. **Domain 1 — Keamanan, Isolasi Akses & Kerahasiaan Blind Count (`AUD-S2-001`, `AUD-S2-003`, `AUD-S2-006`, `AUD-S2-009`, `AUD-S1-001`, `AUD-S1-007`, `AUD-S2-011`):** Proteksi masih banyak ditegakkan di sisi antarmuka atau konfigurasi awal dibanding kontrak API server dan pembersihan state klien saat berganti shift.
+2. **Domain 2 — Integritas Transaksional, Upload & Offline Queue (`AUD-S2-002`, `AUD-S2-005`, `AUD-S2-007`, `AUD-S2-008`, `AUD-S2-010`):** Alur multi-request (chunked master replace, batch queue retry, transition antar-sesi, void pasca-start) belum sepenuhnya menjaga batas atomisitas & keterbacaan error.
+3. **Domain 3 — Skalabilitas Google Apps Script & Lock Contention (`AUD-S2-004` / `AUD-S1-003`):** Penggunaan `getDataRange()` penuh di `_Sessions` dan eksekusi berat `shBuildAuthoritativeRows()` berulang di dalam `READ_ACTIONS` serta `ScriptLock` pada `login` menciptakan risiko bottleneck seiring pertumbuhan data.
+4. **Domain 4 — Pengujian Regresi & Cakupan Browser/Fixture (`AUD-C1-002`, `AUD-S1-002`, `AUD-C1-003`):** Test suite CLI `npm test` terputus karena ketergantungan pada jalur ter-ignore `.gitignore`, sedangkan uji Playwright browser nyata di `_uji/` terhapus.
+5. **Domain 5 — Tata Kelola Repository, Konfigurasi & Dokumentasi (`AUD-C1-001`, `AUD-C1-004`, `AUD-S1-006`, `AUD-S1-009`):** Artefak historis, konflik case-sensitivity nama file panduan agen, dan perubahan non-audit pada commit `9c5247e` mengaburkan baseline kebenaran proyek.
+6. **Domain 6 — Modularitas Arsitektur & Kualitas Kode/Ekspor (`AUD-S1-005`, `AUD-S2-012`):** Skrip global monolitik dan duplikasi parser antara main thread vs Web Worker menaikkan biaya perubahan dan risiko regresi.
+
+---
+
+## Z. Stage 3 — Matriks Keputusan Proses Bisnis (Prasyarat Sebelum Implementasi)
+
+Perubahan kode pada temuan tertentu berdampak langsung ke aturan operasional gudang PT Rayard Deli Indonesia. Tabel berikut merangkum opsi keputusan yang perlu dikonfirmasi sebelum eksekusi perbaikan Phase 1 & Phase 2:
+
+| # | Topik & Temuan Terkait | Opsi A (Ketat / Terisolasi) | Opsi B (Permisif / Seperti Saat Ini) | Rekomendasi Arsitek | Dampak Kode Bila Opsi A Dipilih |
+|---|---|---|---|---|---|
+| **1** | **Akses Gudang per Operator** (`AUD-S2-003`) | Tambah kolom `allowedWarehouses` pada `_Users` (mis. `ALL` atau daftar dipisah koma `WH-A,WH-B`). Server menolak `getMaster`, `listMutations`, `pushMutations`, `loadSession`, `sharedStart` untuk gudang di luar daftar. | Seluruh operator terautentikasi boleh membaca & mencatat transaksi di semua tab gudang. | **Opsi A (dengan nilai default `ALL` untuk migrasi aman)** sehingga gudang eksisting tidak putus saat rilis, lalu Admin dapat mempersempit per operator. | `Code.gs`: tambah helper `canAccessWarehouse(auth, sheetName)` pada `doPost`/handler terkait; `app.js`: filter daftar gudang di UI Admin Users. |
+| **2** | **Penyamaran Payload Blind Count** (`AUD-S2-001`) | Saat `blindCount: true` aktif dan role `!== 'admin'`, `loadSession` (`draft`/`shared`), `sharedList`, dan `getMaster` tidak mengirim `stokSistem`, `Stok Inventory`, `selisih`, `variancePercent`. Catatan arsitektur penting: di **Buku Mutasi** (`mutations.js`), operator tetap butuh saldo proyeksi, atau saldo tersebut disembunyikan/dipisah endpoint-nya. | Hanya menyembunyikan angka di UI (`isBlindLiveSession`) sementara payload `rows` & `getMaster` tetap membawa angka ERP. | **Opsi A untuk seluruh endpoint STO (`loadSession`, `sharedPull`, `startSampling` server-side)**; dan untuk `getMaster`, tambahkan parameter mode/endpoint khusus atau konfirmasi apakah operator Mutasi boleh melihat stok saat `blindCount` aktif. | `Code.gs`: fungsi `stripBlindRowFields(row)` pada `handleLoadSession`, dan opsi endpoint `createStoSnapshot` di server atau `getMaster` tanpa `Stok Inventory` bagi non-admin saat kebijakan Blind penuh diterapkan. |
+| **3** | **Saldo Proyeksi Negatif pada `OUT`/`REJECT`** (`S.1`) | Blokir transaksi `OUT`/`REJECT` di server & klien apabila `qty > projectedAfter` (kecuali oleh Admin atau lewat alasan khusus). | Tetap izinkan dengan peringatan kuning (*soft-warning*) dan catat sebagai anomali `negativeBins` di Dasbor. | **Tergantung SOP ERP gudang:** bila ERP sering telat posting penerimaan (`GR`), pertahankan **Opsi B + wajib isi alasan (`reason`)**; bila tidak boleh keluar melebihi stok sistem, pilih **Opsi A**. | `mutations.js:411` & `Code.gs:handlePushMutations`: tambah validasi `requireReasonIfNegative` atau pengecekan saldo dalam `ScriptLock`. |
+| **4** | **Otorisasi `sharedFinish` & `requireTag` Terpusat** (`AUD-S2-003`) | Hanya `admin` (atau host dengan izin khusus) yang boleh mengetuk `sharedFinish`; parameter `requireTag` mengikuti konfigurasi server `_Config` alih-alih checkbox klien semata. | Host operator pembuat sesi boleh menutup `sharedFinish`, dan `requireTag` tetap dapat dipilih per sesi saat start STO. | Pertahankan **host boleh `sharedFinish`**, namun pindahkan **kebijakan wajib `requireTag` minimum ke `_Config`** (bila diaktifkan server, klien tidak boleh mematikan). | `Code.gs:1619, 3306, 200` (`getServerConfig()` memuat `enforceRequireTag`). |
+| **5** | **Fallback `CLOUD_URL` & Pemulihan Fixture** (`AUD-S1-001`, `AUD-C1-002`) | Hapus URL deployment produksi dari `js/core/config.js:384` (wajibkan `/app-config.json` atau input Settings); pindahkan fixture CSV ke `tests/fixtures/` yang di-track permanen oleh Git. | Pertahankan URL default untuk instalasi cepat PWA statis tanpa Node server. | **Kompromi aman:** kosongkan `CLOUD_URL` di repo publik (`''`) jika server `server.js` selalu dipakai, atau dokumentasikan build/env injection; **wajib pindahkan fixture test ke `tests/fixtures/`**. | `js/core/config.js:384`, `.gitignore`, `tests/run.js:621`. |
+
+### Keputusan Proses Bisnis Terkonfirmasi (`LOCKED FOR IMPLEMENTATION`)
+
+Berdasarkan konfirmasi pemilik sistem per `2026-12-11`, aturan implementasi berikut resmi dikunci untuk **Phase 0–4**:
+
+| # | Keputusan Resmi | Dampak Teknis Pasti pada Implementasi | Status |
+|---|---|---|---|
+| **1** | **Akses Gudang: Bebas lintas gudang (`Opsi B`)** | Tidak diterapkan pembatasan `allowedWarehouses` per operator di `_Users`. Seluruh operator terautentikasi tetap diizinkan mengakses tab gudang yang tersedia (**`AUD-S2-003` bagian isolasi gudang berstatus `ACCEPTED BY BUSINESS`**; fokus perbaikan `AUD-S2-003` diarahkan ke penguncian parameter kebijakan STO di server sesuai keputusan #4). | `CONFIRMED` |
+| **2** | **Blind Count: Cukup disterilkan pada sesi STO** | `getMaster` tetap mengembalikan `Stok Inventory` agar pratinjau saldo di **Buku Mutasi** tetap berjalan normal. Di sisi **sesi STO** (`handleLoadSession`, `handleSharedPull`, `handleSharedList`), seluruh field `stokSistem`, `Stok Inventory`, `stokMaster`, `stokProyeksi`, `selisih`, `variancePercent`, dan `needRecount` **dihapus total dari payload server** untuk non-admin selama sesi berstatus `draft` atau `shared`, dan nilai `stokSistem` otoritatif dijaga di `Code.gs` saat finalisasi (`AUD-S2-001`). | `CONFIRMED` |
+| **3** | **Saldo Proyeksi Negatif (`OUT`/`REJECT`): Diperbolehkan dengan Alasan Wajib** | Transaksi `OUT`/`REJECT` yang membuat `projectedAfter < 0` **tetap diizinkan**, tetapi **wajib mengisi field `reason`** secara keras baik di UI/validasi `submitMutasiForm()` (`mutations.js:411`) maupun di server `Code.gs:handlePushMutations` (`4240`) dengan menolak item tanpa alasan (kode `REASON_REQUIRED`) agar siap diaudit di Dasbor & `_Mutasi`. *(Catatan: server menghitung saldo proyeksi gudang dalam `ScriptLock` saat `OUT`/`REJECT` masuk untuk memastikan `reason` terisi bila minus).* | `CONFIRMED` |
+| **4** | **`sharedFinish` & Kebijakan `requireTag`: Khusus Admin** | `Code.gs:handleSharedFinish` (`3739`) wajib mengecek `auth.role === 'admin'` (`FORBIDDEN` bagi non-admin, sekalipun ia host pembuat sesi), dan tombol **"Selesaikan Sesi Bersama"** di UI `sampling.js` disesuaikan untuk Admin (dengan pesan instruksi bagi operator untuk melapor ke Admin bila semua hitungan selesai). Kebijakan wajib `requireTag` juga dikontrol lewat `_Config` Admin di server (`handleSaveSession` & `handleSharedStart` tidak boleh menerima penonaktifan `requireTag` dari klien bila server mewajibkannya). | `CONFIRMED` |
+| **5** | **Opsi Terbaik `CLOUD_URL` & Pemulihan Fixture (`AUD-S1-001`, `AUD-C1-002`)** | **Arsitektur Pilihan Terbaik:**<br>**(a) `CLOUD_URL` Environment-First + UI Onboarding:** Kosongkan default hardcoded di `js/core/config.js:384` (`const CLOUD_URL = '';`). Gunakan `/app-config.json` (`process.env.STO_CLOUD_URL` dari `server.js:32`, yang otomatis mengisi `appState.config.cloudSyncUrl` dan menyembunyikan input `#login-cloud-wrap` di `app.js:2120`) sebagai mekanisme utama server/container, dan pertahankan input Settings/Login + `localStorage` (`sto_cloud_sync_url`, divalidasi `isValidGasUrl`) untuk instalasi PWA statis. Dengan ini repo bebas kebocoran endpoint produksi dan lingkungan dev/staging tidak pernah menembak produksi secara tidak sengaja; di `tests/run.js`, mock test tetap menyuntikkan URL uji yang valid.<br>**(b) Pemulihan Fixture CSV di Jalur Ter-Track:** Buat fixture CSV ERP terkurasi/teranominasi yang memenuhi syarat uji hierarki `Lv-4`, `SERV`, multiline, & unit di `/tests/fixtures/erp_hierarchy_sample.csv` (tidak terkena `.gitignore`) dan perbarui `tests/run.js:621` ke jalur baru dengan fallback ke jalur lama, sehingga `npm test` pulih menjadi `22/22 PASS`. | `DESIGNED & RECOMMENDED` |
+
+---
+
+## AA. Stage 3 — Roadmap Perbaikan Bertahap (Phase 0 – Phase 4)
+
+Roadmap disusun berurutan berdasarkan ketergantungan teknis, dampak pengurangan risiko (*risk burn-down*), dan keamanan migrasi terhadap Google Sheets yang sedang berjalan (*zero breaking change* pada skema tabel eksisting).
+
+### Phase 0 — Pemulihan Baseline Repository, Governance & Test Suite (`P0 / P1`)
+*Tujuan: Mengembalikan integritas baseline `npm test` (22/22 PASS) dan menertibkan jejak repository sebelum menyentuh kode produksi.*
+1. **Pemulihan Aset Uji Terkendali (`AUD-C1-002`, `AUD-S1-002`):**
+   - Verifikasi riwayat commit `9c5247e` pada repository Git lokal/remote pemilik proyek (`git show --stat 9c5247e`) untuk memastikan isi awal `.env.example` (`AUD-C1-004`) dan keberadaan aset historis `_uji/` (`AUD-C1-003`).
+   - Tempatkan salinan fixture CSV uji yang telah disanitasi pada jalur baru yang tidak terkena `.gitignore`, misalnya `/tests/fixtures/erp_hierarchy_sample.csv`, dan arahkan `tests/run.js:621` ke jalur tersebut (dengan dukungan fallback ke lokasi lama bila masih ada).
+   - Evaluasi apakah skrip Playwright (`_uji/smoke.py`, `integrasi.py`, `recon.py`) dipulihkan ke `/tests/e2e/` agar tidak ter-ignore secara tidak sengaja oleh `.gitignore:14`.
+
+### Phase 1 — Perbaikan Kritis Integritas Data & Kebocoran Blind Count (`P1 Blocker`)
+*Target temuan: `AUD-S2-001`, `AUD-S2-002`, `AUD-S2-005`, `AUD-S2-008`.*
+
+1. **Upload Master `replace` Atomik / Staging + Konsolidasi Duplikat (`AUD-S2-002`):**
+   - *Rancangan Frontend (`js/features/reports-upload.js:1864-1920`):*
+     - Tetap kirim dalam chunk `350` baris agar muat batas payload GAS, tetapi tambahkan **`skipPeriodRotate: ci < totalChunks - 1`** dan **`uploadId`** unik.
+     - Tambahkan **auto-retry ringan (maks 2x backoff 1.5s–3s)** pada respons `busy: true` / `offline: true` untuk chunk lanjutan sebelum membatalkan loop.
+     - Setelah seluruh chunk `0..N-1` sukses, kirim panggilan finalisasi ringan (atau tandai `finalizeReplace: true` pada chunk terakhir) agar rotasi periode hanya terjadi **1 kali di akhir** ketika 100% data utuh.
+   - *Rancangan Backend (`Code.gs:986-1143`):*
+     - **Opsi Paling Aman (Staging Swap):** Pada `mode === 'replace'` multi-chunk, tulis chunk ke sheet sementara `_Stage_<uploadId>` (termasuk dalam `isReservedSheetName`), lalu pada chunk terakhir lakukan swap isi ke sheet gudang + `rotateWarehousePeriodBackend()` dalam satu `ScriptLock`, kemudian hapus sheet staging. Jika chunk ke-2 terputus di jalan, **master gudang produksi & periode aktif tetap 100% utuh**.
+     - Pada `mode === 'upsert'` (`Code.gs:1084-1105`): ganti `indexByKey` dari indeks tunggal menjadi deteksi/penanganan seluruh baris duplikat eksisting atau catat peringatan di `validation` agar baris saudara tidak tertinggal usang.
+
+2. **Karantina Item `rejected` pada Antrean Mutasi Offline (`AUD-S2-005`):**
+   - *Rancangan Frontend (`js/core/storage.js`, `js/core/api.js:234-242`, `js/features/mutations.js`):*
+     - Pada `flushPendingMutations()`, selain menghapus `res.accepted`, periksa `res.rejected`: hapus atau pindahkan entri yang ditolak permanen ke object store baru `mutasiRejected` di `StoLedgerDB` beserta pesan dari `res.rejectReasons` dan timestamp.
+     - Tampilkan banner khusus di `renderMutasiPage()` bila ada mutasi tertolak permanen beserta alasan detail dari server dan tombol *"Hapus / Input Ulang"*, sehingga `mutasiQueue` bersih dari retry loop 30 detik dan tidak memblokir `confirmCloseWarehousePeriod()`.
+
+3. **Penghilangan Kebocoran Angka Sistem pada Payload Blind Count (`AUD-S2-001`):**
+   - *Rancangan Backend (`Code.gs:1795-1805`, `1174`, `3554`):*
+     - Tambahkan helper `maskBlindRowForOperator(row)` di `Code.gs` yang **menghapus** properti `stokSistem`, `Stok Inventory`, `stokMaster`, `stokProyeksi`, `stokAwal`, `selisih`, `selisihPersen`, `variancePercent`, `status`, dan `needRecount` dari setiap item dalam array `rows` pada `handleLoadSession` ketika `maskBlind === true` (`!isAdmin && (st === 'draft' || st === 'shared')`).
+     - Untuk pembuatan sesi baru saat `blindCount: true`, sediakan dukungan inisialisasi sesi STO di server (`startSessionSnapshot` / `sharedStart` sudah menghitung baseline di server!) sehingga klien operator tidak perlu menerima `Stok Inventory` dari `getMaster` hanya untuk memulai STO; jika `getMaster` dipanggil untuk mode Blind sesuai Keputusan **Z.2**, kosongkan kolom `Stok Inventory` dari respons `rows` non-admin.
+     - Pada `handleSaveSession` (`Code.gs:1615`), bila sesi `blindCount` disimpan oleh operator sebelum finalisasi, server harus **mempertahankan nilai `stokSistem` otoritatif** yang tersimpan di server alih-alih memercayai field `stokSistem` kosong/termasking dari payload klien.
+
+4. **Perbaikan Antrean `sendSessionQueued` & Keamanan `voidMutation` Terhadap Sesi Aktif (`AUD-S2-008`):**
+   - *Rancangan Frontend (`js/core/api.js:70-82`, `js/features/sampling.js:3495`):*
+     - Ubah `_cloudPending` dari 1 slot tunggal menjadi `Map` per `sessionId` (atau queue terurut berdasarkan `sessionId`), sehingga `draft` Sesi B tidak pernah dibuang/digabungkan ke resolver `final` Sesi A.
+     - Di `shFlush` (`sampling.js:3495`), apabila respons server sudah diterima sukses (`res.ok`), pastikan `shPersistQueue(sid, ...)` atau pembersihan `sto_shq_<sid>_<user>` tetap dijalankan terlebih dahulu sebelum keluar dari fungsi meski pengguna sudah berpindah halaman.
+   - *Rancangan Backend (`Code.gs:4325-4360`):*
+     - Di `handleVoidMutation()`, periksa apakah ada sesi STO aktif (`draft` atau `shared`) pada `sheetName` yang `cutOffAt`-nya lebih baru daripada `effectiveAt` mutasi target; kembalikan peringatan/tolak `ACTIVE_STO_EXISTS` (kecuali dipaksa admin) guna mencegah perbedaan antara sesi ber-baseline vs fallback live.
+
+### Phase 2 — Skalabilitas Backend GAS, Isolasi Akses & Keamanan Sesi/Perangkat Bersama (`P1–P2`)
+*Target temuan: `AUD-S2-004`, `AUD-S2-003`, `AUD-S2-006`, `AUD-S2-009`, `AUD-S1-001`.*
+
+1. **Optimasi Read-Path `_Sessions` & Mengurangi Lock Contention (`AUD-S2-004`):**
+   - **Hindari `getDataRange()` pada `_Sessions` untuk listing:** Di `handleListGroupSessions` (`Code.gs:2002`), `handleListActiveSessions` (`2079`), dan `handleGetTrend` (`2169`), baca terlebih dahulu **11 kolom metadata (`A:K`)** via `sh.getRange(1, 1, lastRow, 11).getValues()`. Hanya panggil `readDataJson(...)` (kolom ke-12 s/d ke-60) untuk baris yang benar-benar lolos filter atau saat `summaryOnly !== true`.
+   - **Hapus pemanggilan `shBuildAuthoritativeRows()` dari listing sesi aktif:** Simpan ringkasan progres sesi `shared` (`counted`, `total`, `seq`, `updatedAt`, `participants`) pada key `CacheService` (`shsum_<sid>`) yang diperbarui secara inkremental saat `sharedPush` & `sharedStart`, sehingga `listGroupSessions` & `listActiveSessions` tidak membaca ulang Master + `_Mutasi` + `_Counts` berulang kali.
+   - **Normalisasi `groupId`:** Terapkan `safeSheetName(groupId)` sebelum perbandingan pada `handleListGroupSessions:2024` dan `handleGetTrend:2187`.
+   - **Optimasi `login` & `verifyToken`:** Pertimbangkan memindahkan pembersihan baris kadaluarsa `_Tokens` ke trigger terjadwal (`cleanupExpiredTokens`) dan mengurangi ketergantungan `ScriptLock` penuh di `login` (atau mempersingkat durasi lock hanya pada blok baca-tulis `_Tokens`) serta memanfaatkan `CacheService` untuk index token.
+
+2. **Warehouse Scoping, Kebijakan Password & Perlindungan Perangkat Bersama (`AUD-S2-003`, `AUD-S2-006`, `AUD-S2-009`, `AUD-S1-001`):**
+   - **Warehouse Scoping (`AUD-S2-003`):** Sesuai Keputusan **Z.1**, dukung kolom `allowedWarehouses` pada `_Users` dan validasi `assertWarehouseAccess(auth, sheetName)` pada seluruh endpoint gudang; perkuat server-side enforcement `requireTag` bila diatur di `_Config`.
+   - **Hardening Auth (`AUD-S2-006`):** Samakan panjang minimal password `>= 8` karakter pada `handleAdminAddUser` (`Code.gs:569`) dan UI modal (`app.js:1716`). Tingkatkan iterasi hashing password (mis. PBKDF2/HMAC-SHA256 multi-iterasi dengan penanda versi hash seperti `v2$iter$hash` agar migrasi user lama berjalan mulus saat login berikutnya tanpa reset massal). Evaluasi pembatasan lockout agar akun `admin` memiliki jalur pemulihan aman.
+   - **Logout Cleanup Terisolasi (`AUD-S2-009`):** Pada `doLogout()` (`app.js:1874-1922`), saat opsi pembersihan cache dicentang (atau secara default untuk cache read-only milik akun), bersihkan `StoLedgerDB.mutasiCache`, `StoLedgerDB.periods`, serta snapshot/queue `sh_snap_*` dan `sto_shq_*` milik sesi non-aktif; beri tag `operator` pada entri `StoLedgerDB.mutasiQueue` dan saring saat flush agar antrean milik Operator A tidak pernah terkirim memakai token Operator B.
+   - **Decoupling `CLOUD_URL` (`AUD-S1-001`):** Keluarkan URL deployment Apps Script produksi dari hardcode default di `js/core/config.js:384` dan pastikan deployment menginjeksikannya melalui `STO_CLOUD_URL` (`/app-config.json`) atau onboarding Pengaturan Cloud.
+
+### Phase 3 — Ketepatan Parsing Angka, Error Observability & Konsistensi Output (`P2–P3`)
+*Target temuan: `AUD-S2-007`, `AUD-S2-010`, `AUD-S2-011`, `AUD-S2-012`.*
+
+1. **Parser Desimal Locale-Aware & Deteksi Duplikat Master (`AUD-S2-007`):**
+   - Perbarui parsing `Stok Inventory` di `projection.js:400` agar mengenali pola angka Indonesia vs Inggris:
+     - Contoh aturan deterministik: jika mengandung `,` dan `.` → pemisah ribuan adalah yang muncul sebelum desimal terakhir; jika hanya mengandung tepat satu `,` dengan `1–2` atau `3` digit desimal yang bukan ribuan jelas (atau konsisten satu format di kolom), normalisasi `,` menjadi `.` alih-alih menghapus koma secara membabi-buta.
+   - Tambahkan indikasi jumlah baris duplikat `(Code, Batch, Lokasi)` pada ringkasan validasi upload (`buildMasterValidationSummary`) agar master bersih sebelum STO dimulai.
+2. **Error HTTP/Content-Type & Peringatan Pemotongan Mutasi (`AUD-S2-010`):**
+   - Perbarui `fetchJsonTimeout` (`api.js:24-27`) untuk memeriksa `r.ok` dan `content-type` sebelum memanggil `r.json()`, serta membedakan `{ ok: false, serverError: true, status: r.status }` (mis. kuota GAS habis/HTTP 403/500) dari `{ ok: false, offline: true }`.
+   - Tambahkan field `truncated: allMutations.length > limit` dan `totalAvailable` pada `handleListMutations` (`Code.gs:4381`) lalu tampilkan banner peringatan di Mutasi/Dasbor bila data periode melebihi batas ambil.
+3. **Observabilitas Output Sheets, Keamanan Formula & Tipografi Ekspor (`AUD-S2-011`, `AUD-S2-012`):**
+   - Ubah `syncReadableSessionOutputs()` (`Code.gs:2578`) agar mengembalikan `{ ok: boolean, error?: string }` dan sertakan `readableSynced` pada respons `saveSession`/`sharedFinish`.
+   - Samakan regex `Code.gs:sanitizeCell:965` dengan frontend (`config.js:455`): `/^\s*[=+\-@]|^[\t\r\n]/`.
+   - Tambahkan transliterasi karakter non-WinAnsi aman (`→` → `->`, `✓` → `OK`, hapus/ganti karakter di luar Windows-1252) sebelum memanggil `doc.text()` pada `exportPdf` & `dashExportPdf`, perbarui komentar `1.200.000` di `Code.gs:1541` menjadi `2.880.000`, dan tandai/hapus dead endpoint `handleGetTrend` bila tidak lagi digunakan.
+
+### Phase 4 — Refaktorisasi Modular, Strict CSP & Pembersihan Dokumentasi (`P2–P3`)
+*Target temuan: `AUD-S1-005`, `AUD-S1-006`, `AUD-S1-007`, `AUD-S1-009`.*
+*Catatan Risiko: Hanya dikerjakan setelah Phase 1–3 stabil agar perubahan struktur file tidak bercampur dengan perbaikan logika.*
+
+1. **Pemecahan Modul Monolitik (`AUD-S1-005`):**
+   - Pecah `js/features/sampling.js` (4.891 L) secara bertahap menjadi sub-modul terpisah dengan urutan load terverifikasi di `index.html` & `sw.js:APP_SHELL`: misalnya `sampling-core.js` (setup, kalkulasi IRA, tag), `sampling-walk.js` (Mode Jalan & Zone strip), dan `sampling-shared.js` (`SH` Sesi Bersama).
+   - Konsolidasikan helper duplikat (`parseSafeDate`, `detectHeaderRowIndex`) agar worker (`xlsx-worker.js`) dapat memuat helper bersama (mis. `js/core/shared-parsers.js` via `<script defer>` & `importScripts`).
+   - Kelompokkan `Code.gs` menjadi beberapa file `.gs` di proyek Apps Script (`01_Config.gs`, `02_Auth.gs`, `03_Master.gs`, `04_Sessions.gs`, `05_Shared.gs`, `06_Ledger.gs`, `07_Maintenance.gs`) sambil tetap menjaga satu namespace global V8 yang kompatibel dengan test suite.
+2. **Menuju Strict CSP `style-src 'self'` (`AUD-S1-007`):**
+   - Migrasikan atribut `style="..."` statis dan dinamis (seperti `width:${pct}%` atau visibilitas) ke utility classes / CSS variables / DOM properties agar `'unsafe-inline'` dapat dihapus dari `style-src` di `index.html:13`.
+3. **Pembersihan Tata Kelola & Dokumentasi (`AUD-S1-006`, `AUD-S1-009`):**
+   - Konsolidasikan `AGENT.md`, `agent.md`, dan `agents.md` menjadi **1 file tunggal** (mis. `AGENTS.md`) yang akurat terhadap arsitektur v5.2+, hapus `bun.lock` bila package manager resmi adalah `npm`, pindahkan 10 laporan audit lama v4.63 ke folder `/docs/archive/`, dan perbarui `README.md` (termasuk 10 kolom master, daftar sheet sistem lengkap, dan versi backend aktual).
+
+---
+
+## AB. Stage 3 — Rencana Pengujian & Kriteria Penerimaan (*Definition of Done*)
+
+Setiap fase perbaikan dinyatakan selesai (**PASS**) hanya apabila memenuhi seluruh kriteria verifikasi berikut:
+
+### 1. Skenario Uji Regresi Tambahan di `tests/run.js`
+Selain memulihkan **Test 12** (`tests/fixtures/`), minimal **7 test case baru** wajib ditambahkan ke `tests/run.js`:
+1. **Reg-01 (`AUD-S2-001`):** `handleLoadSession` pada sesi `blindCount: true` untuk role `operator` wajib mengembalikan `rows` tanpa `stokSistem`, `Stok Inventory`, `selisih`, `variancePercent`, dan `needRecount`, sedangkan role `admin` tetap menerima penuh.
+2. **Reg-02 (`AUD-S2-002`):** Simulasi `confirmAndUploadExcel` 800 baris `mode: 'replace'` di mana chunk ke-2 gagal (`offline` / `BUSY`) — pastikan master produksi lama tidak terpotong parsial dan rotasi periode `_Periods`/`_Mutasi_Arsip` belum terjadi sebelum seluruh chunk tuntas.
+3. **Reg-03 (`AUD-S2-005`):** Simulasi `flushPendingMutations` menerima `rejected: ['MUT-BAD']` dengan `rejectReasons` — pastikan item terhapus/dipindah dari `mutasiQueue` dan tidak terkirim ulang pada flush ke-2.
+4. **Reg-04 (`AUD-S2-004`):** Verifikasi `handleListGroupSessions` dengan nama gudang mengandung karakter khusus (`safeSheetName`), dan verifikasi panggilan tidak menjalankan `shBuildAuthoritativeRows()` ketika `summaryOnly: true`.
+5. **Reg-05 (`AUD-S2-007`):** Uji `buildNormalizedMasterRows` dengan input stok `"1,5"` (koma desimal) menghasilkan `1.5` (bukan `15`) dan `"1,250"` / `"1.250"` sesuai format standar yang disepakati.
+6. **Reg-06 (`AUD-S2-008`):** Simulasi `sendSessionQueued` mengirim `final` Sesi A lalu langsung disusul `draft` Sesi B sebelum request A selesai — pastikan payload `draft` Sesi B tetap terkirim dan tidak terbuang.
+7. **Reg-07 (`AUD-S2-009` & `AUD-S2-011`):** Verifikasi `doLogout` membersihkan cache lintas shift dengan aman tanpa mengirim antrean mutasi akun sebelumnya; verifikasi `Code.gs:sanitizeCell` memprefiks `" =1+1"` dan `"\t=CMD"`.
+
+### 2. Checklist Uji Staging Browser & Google Apps Script Nyata (*Belum dapat diverifikasi di CLI*)
+1. **Staging Google Apps Script + Spreadsheet Uji:**
+   - Uji `upsertMaster` dengan `3.000+` SKU (9+ chunk `350` baris) pada kondisi sinyal fluktuatif.
+   - Uji Sesi Bersama paralel dari minimal 4 perangkat/browser bersamaan (`sharedStart` → `sharedPush` tiap 3–5 detik → uji penolakan `STALE` saat `sharedFinish`) serta ukur durasi eksekusi rata-rata pada `2.000+` baris `_Sessions` & `_Counts`.
+   - Verifikasi konfigurasi trigger Apps Script untuk `cleanupExpiredTokens()` dan `shAutoCleanupCounts()`.
+2. **Browser Mobile / Playwright Viewport (`360px`–`1440px`):**
+   - Uji render fisik, scroll ribuan item tanpa lag berat, offline total di pesawat/DevTools Offline (SW `sto-app-v5.2.0`), ekspor biner `.xlsx` & `.pdf` (buka dengan aplikasi Excel/PDF reader nyata), serta uji fokus aksesibilitas modal (`inert` + `Tab`).
+
+---
+
+## AC. Stage 3 — Kesimpulan Akhir Audit & Kesiapan Eksekusi
+
+1. **Penilaian Kesiapan Produksi Saat Ini:**
+   - Secara fungsional, **RDI-STO `v5.2.0` / `Code.gs 5.1`** memiliki arsitektur fitur gudang yang lengkap dan teruji baik untuk alur standar pada lingkungan simulasi VM (`21 PASS`, `1 FAIL` akibat fixture hilang).
+   - Namun sebelum digunakan pada gudang bervolume besar, lingkungan *Blind Count* berisiko tinggi, atau perangkat shift bersama, **temuan P1 (`AUD-S2-001`, `AUD-S2-002`, `AUD-S2-004`, `AUD-S2-005`) dan keputusan bisnis (`AUD-S2-003`) merupakan prasyarat perbaikan wajib.**
+2. **Kepatuhan Audit Tahap 3:**
+   - Tahap 3 diselesaikan **100% READ-ONLY** terhadap seluruh kode aplikasi (`index.html`, `js/*`, `Code.gs`, `server.js`, `sw.js`, `tests/*`, konfigurasi) dan **hanya memperbarui `AUDIT_RDI_STO_MASTER.md` secara lokal** tanpa `git commit` atau `git push`.
+3. **Langkah Berikutnya (Menunggu Arahan Eksekusi Implementasi):**
+   - Seluruh 5 keputusan proses bisnis pada **Bagian Z** telah dikunci (`CONFIRMED`) dan solusi arsitektural butir #5 telah ditetapkan.
+   - Workspace tetap **100% READ-ONLY** pada seluruh kode sumber aplikasi (`npm test` baseline: `21 passed, 1 failed` pada `Test 12 ENOENT`).
+   - Silakan beri konfirmasi singkat (mis. *"Mulai implementasi Phase 0–4"*) apabila Anda mengizinkan modifikasi source code dan penambahan test regresi otomatis dimulai sekarang.
+
+---
+
+## AD. Stage 4 — Rekapitulasi Implementasi & Verifikasi Perbaikan (Phase 0 – Phase 3)
+
+**Tanggal Eksekusi:** `2026-12-11`  
+**Status Workspace:** Seluruh perubahan Phase 0–3 telah diimplementasikan secara lokal (tanpa `git commit` / `git push`) sesuai seluruh keputusan bisnis yang dikunci pada **Bagian Z**.
+
+### 1. Matriks Status Penanganan Temuan Audit
+
+| ID Temuan / Keputusan | Status Akhir | Ringkasan Implementasi Terverifikasi | Bukti Pengujian |
+|---|---|---|---|
+| **`AUD-C1-002` / `Test 12`** | `FIXED` | Pemulihan fixture sintetis terkurasi di `/tests/fixtures/erp_hierarchy_sample.csv` + pembaruan path pembacaan di `tests/run.js`. | `npm test` Test 12 **PASS** |
+| **`AUD-S1-009` (`bun.lock`)** | `FIXED` | Penghapusan `/bun.lock` sehingga manajer paket konsisten menggunakan `npm`. | Workspace check |
+| **`AUD-S1-001` (`CLOUD_URL`)** | `FIXED` | `CLOUD_URL` di `js/core/config.js` dikosongkan (`''`); konfigurasi berasal dari `/app-config.json` (`STO_CLOUD_URL`) atau Login/Settings (`#login-cloud-wrap` otomatis tampil bila URL kosong/tidak valid di `app.js`). | `npm test` Test 15 & 20 **PASS** |
+| **`AUD-S2-001` (Blind Count Leak)** | `FIXED` | `Code.gs`: `stripBlindRowFields` mensterilkan field stok sistem/selisih/proyeksi pada `handleLoadSession` untuk non-admin saat `draft`/`shared`; `handleSaveSession` memulihkan `stokSistem` otoritatif server. `sampling.js`: guard `classifyVariance` pada nilai sistem tersembunyi. | `npm test` **Reg-01 PASS** |
+| **`AUD-S2-002` (Upload Replace Atomik)** | `FIXED` | `reports-upload.js`: `confirmAndUploadExcel` mengirim `uploadId`, `chunkIndex`, `totalChunks`, `finalizeReplace`, + retry 3x pada error sementara. `Code.gs`: staging sheet `_Stage_<uploadId>` (`isReservedSheetName`) dan swap atomik + rotasi periode tunggal saat finalisasi; multi-duplicate handling pada `upsert`. | `npm test` Test 10 & **Reg-02 PASS** |
+| **`AUD-S2-003` (Gudang & `sharedFinish`/`requireTag`)** | `ACCEPTED BY BUSINESS` (Gudang) & `FIXED` (`sharedFinish`/`requireTag`) | Akses gudang operator dibiarkan bebas lintas gudang (`Z.1`). `sharedFinish` dikunci ketat hanya untuk `role === 'admin'` (`ADMIN_ONLY_ACTIONS` + `handleSharedFinish` + UI `smp-finish-btn`). Kebijakan `_Config.enforceRequireTag` dikontrol admin dan mengunci checkbox `#sampling-require-tag` serta server `sharedStart`/`saveSession`. | `npm test` **Reg-05 PASS** |
+| **`AUD-S2-004` (Skalabilitas `_Sessions`)** | `FIXED` | `handleListGroupSessions`, `handleListActiveSessions`, `handleGetTrend` membaca kolom metadata dasar (`SESSION_BASE_COLS = 11`) terlebih dulu, memakai `safeSheetName(groupId)`, dan memanfaatkan cache `shsum_<sid>` tanpa memanggil `shBuildAuthoritativeRows()` pada listing cache/summary. | `npm test` **Reg-06 PASS** |
+| **`AUD-S2-005` (Karantina Mutasi Tertolak)** | `FIXED` | `storage.js`: `StoLedgerDB` v2 menambah store `mutasiRejected` + `addRejectedMutation`/`getRejectedMutations`/`dismissRejectedMutation`. `api.js`: `flushPendingMutations` mengkarantina item `rejected` dengan `rejectReasons` agar tidak terus-menerus retry. `mutations.js` & `events.js`: banner peringatan + tombol dismiss. | `npm test` **Reg-03 PASS** |
+| **`AUD-S2-006` (Auth & Iterasi Hash)** | `FIXED` | Minimal password user baru disamakan menjadi `>= 8` karakter di `Code.gs` (`handleAdminAddUser`), `index.html`, dan `app.js` (`addAdminUser`). Hashing password memakai format `v2$1000$...` dengan dukungan migrasi otomatis saat verifikasi login user lama. | `npm test` **Reg-05 PASS** |
+| **`AUD-S2-007` (Locale Decimal & Duplikat)** | `FIXED` | `projection.js`: `parseLocaleNumberString()` menangani pemisah ribuan `.` / desimal `,` (`"1,5"` → `1.5`, `"1.250,5"` → `1250.5`, `"1,250"` → `1250`, `"1.250.500"` → `1250500`). | `npm test` **Reg-07 PASS** |
+| **`AUD-S2-008` (Queue Sesi & Void Guard)** | `FIXED` | `api.js`: `_cloudPendingMap` per `sessionId` mencegah tertimpanya payload antar-sesi paralel; `sampling.js`: membersihkan entri queue setelah konfirmasi server; `Code.gs`: `handleVoidMutation` memblokir (`ACTIVE_STO_EXISTS`) jika ada sesi aktif bertumpukan waktu efektif. | `npm test` **Reg-08 & Reg-09 PASS** |
+| **`AUD-S2-009` (Isolasi Logout Perangkat Bersama)** | `FIXED` | `api.js`: `flushPendingMutations` hanya mengirim entri milik user aktif; `app.js`: `doLogout` membersihkan cache `StoLedgerDB` (`clearSessionCaches`) dan cache summary sambil menjaga antrean mutasi offline dan sesi STO tertunda, serta memberi peringatan jika masih ada mutasi pending. | `npm test` **Reg-08 PASS** |
+| **`AUD-S2-010` (Observabilitas Error & Truncation)** | `FIXED` | `api.js`: `fetchJsonTimeout` / `callApi` membedakan HTML/HTTP 5xx (`serverError: true, offline: false`) dari kondisi jaringan offline; `Code.gs`: `handleListMutations` menyertakan `truncated` dan `totalAvailable`; `mutations.js`: banner peringatan truncation. | `npm test` **Reg-09 PASS** |
+| **`AUD-S2-011` (`sanitizeCell` & `readableSynced`)** | `FIXED` | `Code.gs`: `sanitizeCell` menggunakan `/^\s*[=+\-@]|^[\t\r\n]/`; `syncReadableSessionOutputs` mengembalikan status `{ ok, error }` dan terekspos sebagai `readableSynced` pada `saveSession`/`sharedFinish`. | `npm test` **Reg-05 & Reg-07 PASS** |
+| **`AUD-S2-012` (Sanitasi PDF & Keputusan Z.3)** | `FIXED` | `config.js`, `reports-upload.js`, `dashboard.js`: `sanitizePdfText()` menormalisasi karakter non-WinAnsi di PDF. Keputusan **Z.3**: `OUT`/`REJECT` bersaldo proyeksi negatif diizinkan hanya jika `reason` terisi; ditolak bila kosong (`mutations.js` & `Code.gs` `REASON_REQUIRED`). | `npm test` **Reg-04 PASS** |
+| **`AUD-S1-005`, `AUD-S1-006`, `AUD-S1-007`** (Phase 4) | `DEFERRED` | Refaktor pemecahan modul monolitik (`sampling.js`/`Code.gs`), pembersihan dokumen audit historis, dan penghapusan `'unsafe-inline'` `style-src` tetap dijadwalkan terpisah di Phase 4. | Sesuai rencana Phase 4 |
+
+### 2. Hasil Verifikasi Otomatis Terakhir
+
+- **`npm test` (`node tests/run.js`):** **`31 passed, 0 failed`** (`Test 1–22` baseline + **`Reg-01` s/d `Reg-09`**).
+- **`npm run lint` (`node --check` seluruh modul JS):** **PASS** (0 error sintaks pada seluruh berkas server, service worker, worker, core, features, dan test).
+- **Catatan Staging Nyata:** Uji beban pada Google Apps Script + Spreadsheet nyata (`3.000+` SKU, multi-perangkat bersamaan, dan ekspor `.xlsx`/`.pdf` pada mobile browser) masih memerlukan eksekusi di environment Apps Script target setelah deployment `Code.gs` diperbarui.
+
+

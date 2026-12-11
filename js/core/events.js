@@ -141,6 +141,7 @@ function handleDelegatedAction(actEl, evt) {
     case 'mut-refresh': loadMutasiData({ force: true, silent: false }); return true;
     case 'mut-close-period': confirmCloseWarehousePeriod(actEl.dataset.sheet || ''); return true;
     case 'mut-void': confirmVoidMutation(actEl.dataset.mutId || ''); return true;
+    case 'mut-dismiss-rejected': dismissMutRejected(actEl.dataset.mutId || ''); return true;
     case 'mut-show-all':
       _mutState.showAllLogs = true;
       renderMutasiActivitySection();

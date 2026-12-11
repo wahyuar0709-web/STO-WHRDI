@@ -377,6 +377,12 @@
           </label>
           <span class="settings-hint">Agar petugas menghitung fisik apa adanya tanpa melihat angka catatan sistem.</span>
         </div>
+        <div class="settings-field">
+          <label class="settings-label" for="config-enforce-tag" style="display:flex;align-items:center;gap:10px;min-height:44px;margin-bottom:0">
+            <input type="checkbox" id="config-enforce-tag" style="width:22px;height:22px;flex-shrink:0"> Wajibkan No Tag STO di semua sesi
+          </label>
+          <span class="settings-hint">Jika aktif, operator tidak bisa menonaktifkan kewajiban No Tag STO saat memulai sesi baru.</span>
+        </div>
         <button type="button" class="btn btn-primary btn-sm" data-act="save-general-settings">
           <svg class="ic" viewBox="0 0 24 24"><path d="M5 4h11l3 3v13H5Z"/><path d="M8 4v5h7V4"/><path d="M8 14h8v6H8Z"/></svg>Simpan Pengaturan
         </button>
@@ -441,7 +447,7 @@
         </div>
         <div class="settings-field">
           <label class="settings-label" for="admin-new-password">Password Baru</label>
-          <input type="text" id="admin-new-password" class="settings-input" autocomplete="off" placeholder="Minimal 4 karakter" data-enter-act="add-admin-user">
+          <input type="text" id="admin-new-password" class="settings-input" autocomplete="off" placeholder="Minimal 8 karakter" data-enter-act="add-admin-user">
         </div>
         <div class="settings-field">
           <label class="settings-label" for="admin-new-role">Role</label>

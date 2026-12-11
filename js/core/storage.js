@@ -207,13 +207,14 @@ const StoMasterCache = (function () {
   return { get, put, remove, clearAll };
 })();
 
-// ====== LEDGER MUTASI HARIAN & PRESET MAPPING (IndexedDB rdi_sto_ledger v1) ======
+// ====== LEDGER MUTASI HARIAN & PRESET MAPPING (IndexedDB rdi_sto_ledger v2) ======
 const StoLedgerDB = (function () {
   const DB_NAME = 'rdi_sto_ledger';
   const STORE_QUEUE = 'mutasiQueue';
   const STORE_CACHE = 'mutasiCache';
   const STORE_PERIODS = 'periods';
   const STORE_PRESETS = 'mappingPresets';
+  const STORE_REJECTED = 'mutasiRejected';
   let dbPromise = null;
 
   // Memory fallback jika IndexedDB tidak tersedia (misal lingkungan tes Node sandbox)
@@ -221,13 +222,14 @@ const StoLedgerDB = (function () {
   const memCache = new Map();
   const memPeriods = new Map();
   const memPresets = new Map();
+  const memRejected = new Map();
 
   function open() {
     if (typeof indexedDB === 'undefined') return Promise.resolve(null);
     if (dbPromise) return dbPromise;
     dbPromise = new Promise((resolve) => {
       try {
-        const req = indexedDB.open(DB_NAME, 1);
+        const req = indexedDB.open(DB_NAME, 2);
         req.onupgradeneeded = () => {
           const db = req.result;
           if (!db.objectStoreNames.contains(STORE_QUEUE)) {
@@ -241,6 +243,9 @@ const StoLedgerDB = (function () {
           }
           if (!db.objectStoreNames.contains(STORE_PRESETS)) {
             db.createObjectStore(STORE_PRESETS, { keyPath: 'presetId' });
+          }
+          if (!db.objectStoreNames.contains(STORE_REJECTED)) {
+            db.createObjectStore(STORE_REJECTED, { keyPath: 'mutId' });
           }
         };
         req.onsuccess = () => resolve(req.result);
@@ -468,10 +473,94 @@ const StoLedgerDB = (function () {
     }
   }
 
+  async function addRejectedMutation(rec) {
+    if (!rec || !rec.mutId) return false;
+    memRejected.set(rec.mutId, rec);
+    try {
+      const db = await open();
+      if (!db || !db.objectStoreNames.contains(STORE_REJECTED)) return true;
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_REJECTED, 'readwrite');
+        tx.objectStore(STORE_REJECTED).put(rec);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { reportLocalError('idb_ledger_addrej', tx.error); resolve(false); };
+      });
+    } catch (e) {
+      reportLocalError('idb_ledger_addrej', e);
+      return false;
+    }
+  }
+
+  async function getRejectedMutations(sheetName) {
+    const s = sheetName ? String(sheetName) : '';
+    try {
+      const db = await open();
+      let list;
+      if (!db || !db.objectStoreNames.contains(STORE_REJECTED)) {
+        list = [...memRejected.values()];
+      } else {
+        list = await new Promise((resolve) => {
+          const tx = db.transaction(STORE_REJECTED, 'readonly');
+          const req = tx.objectStore(STORE_REJECTED).getAll();
+          req.onsuccess = () => resolve(req.result || []);
+          req.onerror = () => { reportLocalError('idb_ledger_getrej', req.error); resolve([]); };
+        });
+      }
+      const filtered = s ? list.filter(x => x && x.sheetName === s) : list;
+      filtered.sort((a, b) => (Date.parse(b.rejectedAt || b.createdAt) || 0) - (Date.parse(a.rejectedAt || a.createdAt) || 0));
+      return filtered;
+    } catch (e) {
+      reportLocalError('idb_ledger_getrej', e);
+      return [];
+    }
+  }
+
+  async function dismissRejectedMutation(mutId) {
+    if (!mutId) return false;
+    memRejected.delete(String(mutId));
+    try {
+      const db = await open();
+      if (!db || !db.objectStoreNames.contains(STORE_REJECTED)) return true;
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE_REJECTED, 'readwrite');
+        tx.objectStore(STORE_REJECTED).delete(String(mutId));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { reportLocalError('idb_ledger_delrej', tx.error); resolve(false); };
+      });
+    } catch (e) {
+      reportLocalError('idb_ledger_delrej', e);
+      return false;
+    }
+  }
+
+  async function clearSessionCaches() {
+    memCache.clear();
+    memPeriods.clear();
+    try {
+      const db = await open();
+      if (!db) return true;
+      await Promise.all([STORE_CACHE, STORE_PERIODS].map(storeName => new Promise((resolve) => {
+        if (!db.objectStoreNames.contains(storeName)) { resolve(true); return; }
+        const tx = db.transaction(storeName, 'readwrite');
+        tx.objectStore(storeName).clear();
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { reportLocalError('idb_ledger_clear:' + storeName, tx.error); resolve(false); };
+      })));
+      return true;
+    } catch (e) {
+      reportLocalError('idb_ledger_clearcaches', e);
+      return false;
+    }
+  }
+
   return {
     enqueueMutation,
     removeQueuedMutation,
     getPendingQueue,
+    addRejectedMutation,
+    getRejectedMutations,
+    dismissRejectedMutation,
+    clearSessionCaches,
     getCache,
     putCache,
     getPeriods,

@@ -1,7 +1,7 @@
 // ====== CLOUD API GATEWAY, AUTH EXPIRY & MASTER PAGINATION ======
 const CLOUD_TIMEOUT_MS = 15000;
 let _cloudInFlight = false;
-let _cloudPending = null; // { payload, resolvers: [] }
+const _cloudPendingMap = new Map(); // sessionId -> { payload, resolvers: [] }
 
 let _cloudState = 'unknown'; // 'unknown' | 'ok' | 'fail'
 let _cloudStateAt = 0;
@@ -22,7 +22,21 @@ function fetchJsonTimeout(url, body, ms) {
   const ctrl = new AbortController();
   const t = setTimeout(() => ctrl.abort(), ms || CLOUD_TIMEOUT_MS);
   return fetch(url, { method: 'POST', body, signal: ctrl.signal })
-    .then(r => r.json())
+    .then(async (r) => {
+      const ct = (r && r.headers && typeof r.headers.get === 'function') ? String(r.headers.get('content-type') || '') : '';
+      if (r && r.ok === false) {
+        const err = new Error('HTTP ' + r.status);
+        err.isServerError = true;
+        err.httpStatus = r.status;
+        throw err;
+      }
+      if (ct && /text\/html/i.test(ct)) {
+        const err = new Error('Respons server berupa HTML (periksa deployment Apps Script / izin akses)');
+        err.isServerError = true;
+        throw err;
+      }
+      return r.json();
+    })
     .then(d => { setCloudState('ok'); return d; }, e => { setCloudState('fail'); throw e; })
     .finally(() => clearTimeout(t));
 }
@@ -41,6 +55,9 @@ async function callApi(action, params, opts) {
     return data || { ok: false, error: 'Respons server kosong' };
   } catch (e) {
     reportLocalError('api:' + action, e);
+    if (e && e.isServerError) {
+      return { ok: false, offline: false, serverError: true, httpStatus: e.httpStatus || 0, error: e.message || 'Server mengembalikan respons tidak valid' };
+    }
     return { ok: false, offline: true, error: (e && e.name === 'AbortError') ? 'Server tidak merespons (timeout)' : 'Tidak bisa terhubung ke server' };
   }
 }
@@ -68,12 +85,15 @@ function handleAuthExpired() {
 }
 
 function sendSessionQueued(payload) {
+  const sidKey = String((payload && payload.sessionId) || '__default__');
   return new Promise(resolve => {
     if (_cloudInFlight) {
-      if (_cloudPending && _cloudPending.payload.status !== 'draft' && payload.status === 'draft') {
-        _cloudPending.resolvers.push(resolve);
+      const existing = _cloudPendingMap.get(sidKey);
+      if (existing && existing.payload.status !== 'draft' && payload.status === 'draft') {
+        existing.resolvers.push(resolve);
       } else {
-        _cloudPending = { payload, resolvers: [...(_cloudPending ? _cloudPending.resolvers : []), resolve] };
+        const prevResolvers = existing ? existing.resolvers : [];
+        _cloudPendingMap.set(sidKey, { payload, resolvers: [...prevResolvers, resolve] });
       }
       return;
     }
@@ -100,12 +120,15 @@ function _runCloudSend(payload, resolvers) {
     })
     .catch((err) => {
       reportLocalError('cloud_send', err);
-      resolvers.forEach(f => f({ ok: false, offline: true }));
+      const offlineFlag = !(err && err.isServerError);
+      resolvers.forEach(f => f({ ok: false, offline: offlineFlag, error: err && err.message ? err.message : undefined }));
     })
     .finally(() => {
       _cloudInFlight = false;
-      if (_cloudPending) {
-        const p = _cloudPending; _cloudPending = null;
+      const next = _cloudPendingMap.entries().next();
+      if (!next.done) {
+        const [nextKey, p] = next.value;
+        _cloudPendingMap.delete(nextKey);
         _runCloudSend(p.payload, p.resolvers);
       }
     });
@@ -201,11 +224,22 @@ async function fetchWarehousePeriods(sheetName) {
 }
 
 async function flushPendingMutations(sheetName) {
-  if (typeof StoLedgerDB === 'undefined') return { ok: true, synced: 0, failed: 0, pendingLeft: 0 };
-  const pending = await StoLedgerDB.getPendingQueue(sheetName || '');
-  if (!pending.length) return { ok: true, synced: 0, failed: 0, pendingLeft: 0 };
+  if (typeof StoLedgerDB === 'undefined') return { ok: true, synced: 0, failed: 0, rejectedCount: 0, pendingLeft: 0 };
+  const allPending = await StoLedgerDB.getPendingQueue(sheetName || '');
+  if (!allPending.length) return { ok: true, synced: 0, failed: 0, rejectedCount: 0, pendingLeft: 0 };
   if (!appState.config.cloudSyncUrl || !appState.auth.token) {
-    return { ok: false, offline: true, synced: 0, failed: 0, pendingLeft: pending.length };
+    return { ok: false, offline: true, synced: 0, failed: 0, rejectedCount: 0, pendingLeft: allPending.length };
+  }
+
+  const myLow = String((appState.auth && appState.auth.username) || '').toLowerCase();
+  const isAdmin = !!(appState.auth && appState.auth.role === 'admin');
+  const pending = allPending.filter(m => {
+    if (!m) return false;
+    const owner = String(m.createdBy || '').toLowerCase();
+    return !myLow || !owner || owner === myLow || isAdmin;
+  });
+  if (!pending.length) {
+    return { ok: true, synced: 0, failed: 0, rejectedCount: 0, pendingLeft: allPending.length };
   }
 
   const bySheet = new Map();
@@ -218,8 +252,10 @@ async function flushPendingMutations(sheetName) {
 
   let synced = 0;
   let failed = 0;
+  let rejectedCount = 0;
   let offline = false;
   let authExpired = false;
+  const rejectReasonsOut = {};
 
   for (const [sName, items] of bySheet.entries()) {
     for (let i = 0; i < items.length; i += 50) {
@@ -232,14 +268,25 @@ async function flushPendingMutations(sheetName) {
         continue;
       }
       const acc = new Set(Array.isArray(res.accepted) ? res.accepted : []);
-      const rej = Array.isArray(res.rejected) ? res.rejected : [];
+      const rejSet = new Set(Array.isArray(res.rejected) ? res.rejected : []);
+      const reasonsMap = (res.rejectReasons && typeof res.rejectReasons === 'object') ? res.rejectReasons : {};
       for (let j = 0; j < chunk.length; j++) {
-        if (acc.has(chunk[j].mutId)) {
-          await StoLedgerDB.removeQueuedMutation(chunk[j].mutId);
+        const m = chunk[j];
+        if (acc.has(m.mutId)) {
+          await StoLedgerDB.removeQueuedMutation(m.mutId);
           synced++;
+        } else if (rejSet.has(m.mutId)) {
+          const rsn = String(reasonsMap[m.mutId] || 'Ditolak oleh server');
+          rejectReasonsOut[m.mutId] = rsn;
+          await StoLedgerDB.addRejectedMutation(Object.assign({}, m, {
+            rejectedReason: rsn,
+            rejectedAt: new Date().toISOString()
+          }));
+          await StoLedgerDB.removeQueuedMutation(m.mutId);
+          failed++;
+          rejectedCount++;
         }
       }
-      if (rej.length) failed += rej.length;
       if (Array.isArray(res.mutations) && res.mutations.length) {
         const cached = await StoLedgerDB.getCache(sName);
         const prev = (cached && Array.isArray(cached.mutations)) ? cached.mutations : [];
@@ -255,7 +302,7 @@ async function flushPendingMutations(sheetName) {
   }
 
   const leftList = await StoLedgerDB.getPendingQueue(sheetName || '');
-  return { ok: !offline && !authExpired, offline, authExpired, synced, failed, pendingLeft: leftList.length };
+  return { ok: !offline && !authExpired, offline, authExpired, synced, failed, rejectedCount, rejectReasons: rejectReasonsOut, pendingLeft: leftList.length };
 }
 
 async function fetchWarehouseMutations(sheetName, opts = {}) {
@@ -298,6 +345,8 @@ async function fetchWarehouseMutations(sheetName, opts = {}) {
       activePeriod: res.activePeriod || null,
       mutVer: res.mutVer || '0',
       pendingCount: pending.length,
+      truncated: !!res.truncated,
+      totalAvailable: res.totalAvailable !== undefined ? res.totalAvailable : merged.length,
       flushInfo,
       fromCache: false
     };

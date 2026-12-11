@@ -10,6 +10,7 @@ const appState = {
     username: lsGet('sto_username', '') || lsGet('sto_auth_username', '') || '',
     tolerancePercent: getTol(lsGet('sto_tolerance_percent', ''), 2),
     blindCount: lsGet('sto_blind_count', '') === '1',
+    enforceRequireTag: lsGet('sto_enforce_require_tag', '') === '1',
   },
   auth: {
     token: lsGet('sto_auth_token', '') || '',
@@ -1591,14 +1592,17 @@ async function saveGeneralSettings() {
     });
   }
   const blind = !!document.getElementById('config-blind').checked;
+  const enforceTag = !!document.getElementById('config-enforce-tag')?.checked;
   lsSet('sto_company', company);
   lsSet('sto_username', username);
   lsSet('sto_tolerance_percent', String(tolerance));
   lsSet('sto_blind_count', blind ? '1' : '0');
+  lsSet('sto_enforce_require_tag', enforceTag ? '1' : '0');
   appState.config.company = company;
   appState.config.username = username;
   appState.config.tolerancePercent = tolerance;
   appState.config.blindCount = blind;
+  appState.config.enforceRequireTag = enforceTag;
   refreshHomeSummary();
   if (appState.rows && appState.rows.length) { renderSamplingList(); if (appState.sessionId) scheduleAutosave(); }
 
@@ -1608,6 +1612,7 @@ async function saveGeneralSettings() {
       const res = await callApi('adminSaveConfig', {
         tolerancePercent: tolerance,
         blindCount: blind,
+        enforceRequireTag: enforceTag,
         company: company
       }, { timeout: 15000 });
       if (res && res.ok) syncedServer = true;
@@ -1713,8 +1718,8 @@ async function addAdminUser(triggerBtn) {
     uEl?.focus();
     return;
   }
-  if (newPassword.length < 4) {
-    const msg = 'Password minimal 4 karakter';
+  if (newPassword.length < 8) {
+    const msg = 'Password minimal 8 karakter';
     if (stEl) showError('admin-add-status', msg);
     showToast(msg, 'error');
     pEl?.focus();
@@ -1870,27 +1875,52 @@ async function doLogout() {
       });
     }
   } catch (e) { reportLocalError('logout_pending', e); pending = []; }
+  let mutPend = 0;
+  try {
+    if (typeof StoLedgerDB !== 'undefined' && typeof StoLedgerDB.getPendingQueue === 'function') {
+      const mutQueueAll = await StoLedgerDB.getPendingQueue('');
+      const myMutPending = mutQueueAll.filter(m => {
+        const owner = String((m && m.createdBy) || '').toLowerCase();
+        return !myLow || !owner || owner === myLow;
+      });
+      if (myMutPending.length && navigator.onLine && appState.auth.token && typeof flushPendingMutations === 'function') {
+        await flushPendingMutations('');
+        const mutAfter = await StoLedgerDB.getPendingQueue('');
+        mutPend = mutAfter.filter(m => {
+          const owner = String((m && m.createdBy) || '').toLowerCase();
+          return !myLow || !owner || owner === myLow;
+        }).length;
+      } else {
+        mutPend = myMutPending.length;
+      }
+    }
+  } catch (e) { reportLocalError('logout_mut_pending', e); mutPend = 0; }
   const shWarn = shPend ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${shPend} hitungan Sesi Bersama belum terkirim ke server.</div>Hitungan itu hanya ada di HP ini. Tetap di sini sampai bar menunjukkan "✓ Tersinkron". Bila keluar lalu login dengan AKUN LAIN di HP ini, hitungan tersebut akan ditolak server.<br><br>` : '';
+  const mutWarn = mutPend ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${mutPend} mutasi harian belum tersinkron ke server.</div>Mutasi tetap aman di HP ini dan tidak akan dikirim oleh akun lain.<br><br>` : '';
   const wipeOptHtml = `
     <label for="logout-clear-cache" style="display:flex;align-items:flex-start;gap:10px;margin-top:12px;padding:10px 12px;border:1px solid var(--bdr);border-radius:var(--r-sm);background:var(--surface2);cursor:pointer;font-size:12.5px;color:var(--tx);min-height:44px">
       <input type="checkbox" id="logout-clear-cache" style="width:20px;height:20px;margin-top:2px;flex-shrink:0">
       <span><b>Hapus cache lokal di perangkat ini</b> (daftar gudang &amp; riwayat tersinkron). Data yang belum terkirim tetap dipertahankan.</span>
     </label>`;
-  const html = ((pending.length || shPend)
-    ? shWarn + (pending.length ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.` : '')
+  const hasAnyPending = !!(pending.length || shPend || mutPend);
+  const html = (hasAnyPending
+    ? shWarn + mutWarn + (pending.length ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${pending.length} sesi STO belum tersinkron ke server.</div>Data tetap aman di HP ini dan akan terkirim setelah Anda login lagi dengan koneksi. Jangan hapus data browser sebelum itu.` : '')
     : 'Anda akan keluar dari akun ini. Semua data sudah tersinkron.') + wipeOptHtml;
   const ok = await confirmDialog({
-    title: (pending.length || shPend) ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
-    html, okText: (pending.length || shPend) ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
+    title: hasAnyPending ? 'Keluar dengan data belum terkirim?' : 'Keluar dari akun?',
+    html, okText: hasAnyPending ? 'Tetap Keluar' : 'Keluar', cancelText: 'Batal'
   });
   const wipeLocalCache = !!document.getElementById('logout-clear-cache')?.checked;
   if (ok !== 'ok') return;
+  _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
+  _homeLiveCache = { ts: 0, items: [] };
+  if (typeof _dash !== 'undefined' && _dash && _dash.cache) _dash.cache.clear();
+  if (typeof dashInvalidateMemo === 'function') dashInvalidateMemo();
+  if (typeof StoLedgerDB !== 'undefined' && typeof StoLedgerDB.clearSessionCaches === 'function') {
+    await StoLedgerDB.clearSessionCaches().catch(e => reportLocalError('logout_clear_ledger_cache', e));
+  }
   if (wipeLocalCache) {
     ['sto_accounts', 'sto_current_account', 'sto_company', 'sto_username'].forEach(k => lsRemove(k));
-    _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
-    _homeLiveCache = { ts: 0, items: [] };
-    if (typeof _dash !== 'undefined' && _dash && _dash.cache) _dash.cache.clear();
-    if (typeof dashInvalidateMemo === 'function') dashInvalidateMemo();
     if (typeof StoMasterCache !== 'undefined' && StoMasterCache.clearAll) {
       StoMasterCache.clearAll().catch(e => reportLocalError('logout_clear_master_cache', e));
     }
@@ -1938,6 +1968,10 @@ function applyServerConfig(cfg) {
     appState.config.blindCount = !!cfg.blindCount;
     lsSet('sto_blind_count', appState.config.blindCount ? '1' : '0');
   }
+  if (cfg.enforceRequireTag !== undefined) {
+    appState.config.enforceRequireTag = !!cfg.enforceRequireTag;
+    lsSet('sto_enforce_require_tag', appState.config.enforceRequireTag ? '1' : '0');
+  }
   if (cfg.company !== undefined && (String(cfg.company).trim() !== '' || appState.auth.role !== 'admin')) {
     const cleanCompany = String(cfg.company || '').trim();
     appState.config.company = cleanCompany || DEFAULT_COMPANY;
@@ -1973,15 +2007,18 @@ function loadConfig() {
   const compEl = document.getElementById('config-company');
   const tolEl = document.getElementById('config-tolerance');
   const blEl = document.getElementById('config-blind');
+  const tagEnfEl = document.getElementById('config-enforce-tag');
   const pushBtn = document.getElementById('backup-manual-push-btn');
   const lockNote = document.getElementById('settings-admin-lock-note');
   compEl.value = appState.config.company;
   document.getElementById('config-username').value = appState.config.username;
   tolEl.value = appState.config.tolerancePercent;
   if (blEl) blEl.checked = !!appState.config.blindCount;
+  if (tagEnfEl) tagEnfEl.checked = !!appState.config.enforceRequireTag;
   compEl.disabled = !isAdmin;
   tolEl.disabled = !isAdmin;
   if (blEl) blEl.disabled = !isAdmin;
+  if (tagEnfEl) tagEnfEl.disabled = !isAdmin;
   if (pushBtn) pushBtn.disabled = !isAdmin;
   if (lockNote) {
     if (isAdmin) {
@@ -1989,7 +2026,7 @@ function loadConfig() {
       lockNote.innerHTML = '';
     } else {
       lockNote.style.display = 'block';
-      lockNote.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:0">${SVG.info}<span>Nama perusahaan, batas selisih, dan sembunyikan angka sistem diatur oleh Admin.</span></div>`;
+      lockNote.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue);margin-bottom:0">${SVG.info}<span>Nama perusahaan, batas selisih, mode hitung buta, dan kewajiban Tag STO diatur oleh Admin.</span></div>`;
     }
   }
   document.getElementById('account-username').textContent = appState.auth.username || '-';
@@ -2186,13 +2223,14 @@ function initApp() {
   if (!appState.auth.token) {
     const ov = document.getElementById('login-overlay');
     if (ov) ov.style.display = 'flex';
-    if (!appState.config.cloudSyncUrl) {
+    const hasCloudUrl = !!(appState.config.cloudSyncUrl && isValidGasUrl(appState.config.cloudSyncUrl));
+    if (!hasCloudUrl) {
       const cw = document.getElementById('login-cloud-wrap');
       if (cw) cw.style.display = 'block';
     }
     const cuEl = document.getElementById('login-cloud-url');
     if (cuEl) cuEl.value = appState.config.cloudSyncUrl;
-    focusModalOnOpen('login-overlay', appState.config.cloudSyncUrl ? '#login-username' : '#login-cloud-url');
+    focusModalOnOpen('login-overlay', hasCloudUrl ? '#login-username' : '#login-cloud-url');
     loadRuntimeCloudConfig();
   } else {
     syncBodyModalLock();

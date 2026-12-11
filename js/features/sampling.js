@@ -332,6 +332,12 @@ function enterSamplingPage() {
   document.getElementById('sampling-start-card').style.display = 'block';
   document.getElementById('sampling-active-wrap').style.display = 'none';
   document.getElementById('sampling-result-wrap').style.display = 'none';
+  const tagChkEl = document.getElementById('sampling-require-tag');
+  if (tagChkEl) {
+    const lockedTag = !!appState.config.enforceRequireTag;
+    if (lockedTag) tagChkEl.checked = true;
+    tagChkEl.disabled = lockedTag;
+  }
   syncDesktopReportWidth();
   onSamplingModeChange();
   showLocalResumeBanner();
@@ -431,7 +437,7 @@ async function startSampling(triggerBtn) {
   const zoneRaw = (document.getElementById('sampling-zone-filter')?.value || '').trim();
   const zoneTokens = zoneRaw.split(',').map(s => s.trim().toLowerCase()).filter(Boolean);
   const includeZero = document.getElementById('sampling-include-zero')?.checked !== false;
-  const requireTag = !!document.getElementById('sampling-require-tag')?.checked;
+  const requireTag = !!appState.config.enforceRequireTag || !!document.getElementById('sampling-require-tag')?.checked;
   if (mode === 'zone' && !zoneTokens.length) {
     showToast('Isi nama atau awalan Lokasi yang ingin dihitung', 'error');
     document.getElementById('sampling-zone-filter')?.focus();
@@ -724,6 +730,9 @@ async function showLocalResumeBanner() {
 
 // ====== VARIANCE, GROUPING & FILTERS ======
 function classifyVariance(fisik, sistem, tolOverride) {
+  if (sistem === undefined || sistem === null || (typeof sistem === 'number' && !isFinite(sistem))) {
+    return { selisih: 0, variancePercent: 0, status: 'match', needRecount: false };
+  }
   const tol = getSessionTol(tolOverride);
   const selisih = fisik - sistem;
   if (sistem === 0 && fisik > 0) return { selisih, variancePercent: null, status: 'unrecorded', needRecount: true };
@@ -3482,6 +3491,7 @@ async function shFlush() {
   if (navigator.onLine === false || !appState.auth.token) { shRenderBar(); return; }
   SH.pushing = true;
   const sid = SH.sid;
+  const qKeySnapshot = shQKey();
   const batch = [...SH.queue.values()].slice(0, 100);
   const payload = batch.map(e => ({ eid: e.eid, code: e.code, name: e.name, spek: e.spek, unit: e.unit, supplier: e.supplier,
     batch: e.batch, lokasi: e.lokasi, qty: e.qty, note: e.note || '', tagNo: formatTagTokens(e.tagNo || ''), isNew: !!e.isNew, del: !!e.del }));
@@ -3492,7 +3502,20 @@ async function shFlush() {
     reportLocalError('sh_flush', e);
     d = { ok: false, offline: true };
   }
-  if (!SH || SH.sid !== sid) return;
+  if (!SH || SH.sid !== sid) {
+    if (d && d.ok) {
+      const doneSet = new Set([...(d.accepted || []), ...(d.rejected || [])]);
+      if (doneSet.size) {
+        const curArr = lsGetJson(qKeySnapshot, []);
+        if (Array.isArray(curArr) && curArr.length) {
+          const left = curArr.filter(item => item && item.eid && !doneSet.has(item.eid));
+          if (left.length) lsSet(qKeySnapshot, JSON.stringify(left));
+          else lsRemove(qKeySnapshot);
+        }
+      }
+    }
+    return;
+  }
   SH.pushing = false;
   if (d && d.ok) {
     const acc = new Set(d.accepted || []), rej = new Set(d.rejected || []);
@@ -3769,10 +3792,10 @@ function shUpdateFinishBtn() {
   ['smp-export-pdf', 'smp-export-xls'].forEach(id => { const x = $id(id); if (x) x.style.display = live ? 'none' : ''; });
   const eh = $id('smp-export-hint'); if (eh) eh.style.display = live ? 'block' : 'none';
   if (!b) return;
-  const can = !SH || !SH.creator || String(SH.creator).toLowerCase() === shMe().toLowerCase() || appState.auth.role === 'admin';
+  const can = !SH || appState.auth.role === 'admin';
   b.disabled = !can;
   if (h) {
-    if (SH && !can) { h.style.display = 'block'; h.textContent = 'Hanya ' + SH.creator + ' (pembuat sesi) atau admin yang bisa menyelesaikan. Layar ini pindah otomatis ke hasil saat sesi ditutup.'; }
+    if (SH && !can) { h.style.display = 'block'; h.textContent = 'Hanya Admin yang dapat menyelesaikan Sesi Bersama. Layar ini pindah otomatis ke hasil saat sesi ditutup.'; }
     else { h.style.display = 'none'; h.textContent = ''; }
   }
 }
@@ -3975,7 +3998,7 @@ async function sharedStartOrJoin(knownSid, triggerBtn) {
         busy('Menghubungkan...');
         sid = ex.sessionId; creator = ex.creator || '';
       } else {
-        const requireTag = !!document.getElementById('sampling-require-tag')?.checked;
+        const requireTag = !!appState.config.enforceRequireTag || !!document.getElementById('sampling-require-tag')?.checked;
         const d = await callApi('sharedStart', { sheetName, requireTag });
         if (d.authExpired) return;
         if (!d.ok) throw new Error(d.error || 'Gagal memulai sesi bersama');
@@ -4111,8 +4134,8 @@ function shEnrichRows() {
 async function sharedFinish(btn) {
   if (!SH) return;
   const me = shMe(), isAdmin = appState.auth.role === 'admin';
-  if (SH.creator && String(SH.creator).toLowerCase() !== me.toLowerCase() && !isAdmin) {
-    showToast(`Hanya pembuat sesi (${SH.creator}) atau admin yang bisa menyelesaikan sesi bersama`, 'error');
+  if (!isAdmin) {
+    showToast('Hanya Admin yang dapat menyelesaikan Sesi Bersama', 'error');
     return;
   }
   const label = btn ? btn.innerHTML : '';

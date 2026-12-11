@@ -618,7 +618,9 @@ async function main() {
   });
 
   await test('Smart Excel Importer parses ERP hierarchy CSV (Lv-4 filter, SERV exclusion, multiline clean, Pc->Pcs, Dual-Mode)', () => {
-    const csvPath = path.join(ROOT, 'public/assets/aistudio/Tools___Spare_Part_Inventory_2026.11_2e6a4f9e.30');
+    const fixturePath = path.join(ROOT, 'tests/fixtures/erp_hierarchy_sample.csv');
+    const legacyPath = path.join(ROOT, 'public/assets/aistudio/Tools___Spare_Part_Inventory_2026.11_2e6a4f9e.30');
+    const csvPath = fs.existsSync(fixturePath) ? fixturePath : legacyPath;
     const csvText = fs.readFileSync(csvPath, 'utf8');
     // RFC-4180 CSV parser supporting multiline quoted cells
     const aoa = [];
@@ -974,7 +976,8 @@ async function main() {
         getSpreadsheetTimeZone: () => 'Asia/Jakarta',
         getSheets: () => [...sheets.values()],
         getSheetByName: (n) => sheets.get(n) || null,
-        insertSheet: (n) => { const s = makeSheet(n, []); sheets.set(n, s); return s; }
+        insertSheet: (n) => { const s = makeSheet(n, []); sheets.set(n, s); return s; },
+        deleteSheet: (sh) => { if (sh && typeof sh.getName === 'function') sheets.delete(sh.getName()); }
       };
     }
 
@@ -1196,6 +1199,7 @@ async function main() {
         getSheets: () => [...sheets.values()],
         getSheetByName: (n) => sheets.get(n) || null,
         insertSheet: (n) => { const s = makeSheet(n, []); sheets.set(n, s); return s; },
+        deleteSheet: (sh) => { if (sh && typeof sh.getName === 'function') sheets.delete(sh.getName()); },
         setActiveSheet: () => {},
         moveActiveSheet: () => {}
       };
@@ -1730,7 +1734,8 @@ async function main() {
         getSpreadsheetTimeZone: () => 'Asia/Jakarta',
         getSheets: () => [...sheets.values()],
         getSheetByName: (n) => sheets.get(n) || null,
-        insertSheet: (n) => { const s = mk(n, []); sheets.set(n, s); return s; }
+        insertSheet: (n) => { const s = mk(n, []); sheets.set(n, s); return s; },
+        deleteSheet: (sh) => { if (sh && typeof sh.getName === 'function') sheets.delete(sh.getName()); }
       };
     }
 
@@ -1786,6 +1791,525 @@ async function main() {
     assert.strictEqual(trendForAndi.trend.length, 1);
     assert.strictEqual(trendForAndi.trend[0].date, '2026-12-04');
     assert.strictEqual(trendForAndi.trend[0].short, 1);
+  });
+
+  // ====== REGRESSION TESTS Reg-01..Reg-09 (PHASE 1-3 FIXES) ======
+  function createGasHarness(initialSheets = {}) {
+    const sheets = new Map();
+    function makeSheet(name, rows = []) {
+      const data = rows.map(r => r.slice());
+      const obj = {
+        getName: () => name,
+        getLastRow: () => data.length,
+        getLastColumn: () => data.reduce((m, r) => Math.max(m, r.length), 0),
+        getMaxRows: () => Math.max(100, data.length),
+        getMaxColumns: () => Math.max(64, data.reduce((m, r) => Math.max(m, r.length), 0)),
+        appendRow: (row) => { data.push(row.slice()); },
+        deleteRow: (rowNum) => { if (rowNum >= 1 && rowNum <= data.length) data.splice(rowNum - 1, 1); },
+        setColumnWidth: () => {},
+        setFrozenRows: () => {},
+        setFrozenColumns: () => {},
+        insertColumnsAfter: () => {},
+        autoResizeColumn: () => {},
+        getColumnWidth: () => 120,
+        setTabColor: () => {},
+        getFilter: () => null,
+        getDataRange: () => ({ getValues: () => data.map(r => r.slice()) }),
+        getRange: (r1, c1, nr = 1, nc = 1) => {
+          const rng = {
+            getValue: () => {
+              const row = data[r1 - 1] || [];
+              return row[c1 - 1] !== undefined ? row[c1 - 1] : '';
+            },
+            getValues: () => {
+              const out = [];
+              for (let r = 0; r < nr; r++) {
+                const row = data[r1 - 1 + r] || [];
+                const sl = [];
+                for (let c = 0; c < nc; c++) sl.push(row[c1 - 1 + c] !== undefined ? row[c1 - 1 + c] : '');
+                out.push(sl);
+              }
+              return out;
+            },
+            setValues: (vals) => {
+              for (let r = 0; r < vals.length; r++) {
+                const ri = r1 - 1 + r;
+                while (data.length <= ri) data.push([]);
+                for (let c = 0; c < vals[r].length; c++) data[ri][c1 - 1 + c] = vals[r][c];
+              }
+              return rng;
+            },
+            setValue: (v) => {
+              const ri = r1 - 1;
+              while (data.length <= ri) data.push([]);
+              data[ri][c1 - 1] = v;
+              return rng;
+            },
+            clearContent: () => {
+              for (let r = 0; r < nr; r++) {
+                const ri = r1 - 1 + r;
+                if (data[ri]) for (let c = 0; c < nc; c++) data[ri][c1 - 1 + c] = '';
+              }
+              return rng;
+            },
+            clearFormat: () => rng,
+            createFilter: () => ({ remove: () => {} }),
+            setNumberFormat: () => rng,
+            setBackground: () => rng,
+            setBackgrounds: () => rng,
+            setFontColor: () => rng,
+            setFontColors: () => rng,
+            setFontWeight: () => rng,
+            setFontWeights: () => rng,
+            setHorizontalAlignment: () => rng,
+            setVerticalAlignment: () => rng,
+            setWrap: () => rng,
+            setWrapStrategy: () => rng,
+            setBorder: () => rng
+          };
+          return rng;
+        }
+      };
+      return obj;
+    }
+    Object.entries(initialSheets).forEach(([k, v]) => sheets.set(k, makeSheet(k, v)));
+    const ss = {
+      getSpreadsheetTimeZone: () => 'Asia/Jakarta',
+      getSheets: () => [...sheets.values()],
+      getSheetByName: (n) => sheets.get(n) || null,
+      insertSheet: (n) => { const s = makeSheet(n, []); sheets.set(n, s); return s; },
+      deleteSheet: (sh) => { if (sh && typeof sh.getName === 'function') sheets.delete(sh.getName()); },
+      setActiveSheet: () => {},
+      moveActiveSheet: () => {}
+    };
+    const cacheStore = new Map();
+    const propsStore = new Map();
+    let uuidSeq = 0;
+    const gasCtx = vm.createContext({
+      console, Date, Math, Number, String, Boolean, Array, Object, JSON, RegExp, Error, isFinite, isNaN,
+      Logger: { log: () => {} },
+      ContentService: {
+        MimeType: { JSON: 'JSON' },
+        createTextOutput: (txt) => ({ _txt: txt, setMimeType() { return this; }, getContent() { return this._txt; } })
+      },
+      Utilities: {
+        DigestAlgorithm: { SHA_256: 'SHA_256' },
+        getUuid: () => 'r-' + (++uuidSeq) + '-' + crypto.randomBytes(4).toString('hex'),
+        formatDate: (d) => new Date(d).toISOString().slice(0, 10),
+        computeDigest: (_alg, str) => [...crypto.createHash('sha256').update(String(str)).digest()].map(b => (b > 127 ? b - 256 : b))
+      },
+      LockService: { getScriptLock: () => ({ waitLock: () => {}, tryLock: () => true, releaseLock: () => {} }) },
+      SpreadsheetApp: { getActiveSpreadsheet: () => ss, WrapStrategy: { CLIP: 'CLIP' }, BorderStyle: { SOLID: 'SOLID' } },
+      CacheService: {
+        getScriptCache: () => ({
+          get: (k) => (cacheStore.has(k) ? cacheStore.get(k) : null),
+          getAll: (arr) => { const r = {}; (arr || []).forEach(k => { if (cacheStore.has(k)) r[k] = cacheStore.get(k); }); return r; },
+          put: (k, v) => cacheStore.set(k, String(v)),
+          putAll: (obj) => Object.keys(obj || {}).forEach(k => cacheStore.set(k, String(obj[k]))),
+          remove: (k) => cacheStore.delete(k),
+          removeAll: (arr) => (arr || []).forEach(k => cacheStore.delete(k))
+        })
+      },
+      PropertiesService: {
+        getScriptProperties: () => ({
+          getProperty: (k) => (propsStore.has(k) ? propsStore.get(k) : null),
+          setProperty: (k, v) => propsStore.set(k, String(v))
+        })
+      }
+    });
+    vm.runInContext(readRel('Code.gs'), gasCtx, { filename: 'Code.gs' });
+    return { gasCtx, ss, cacheStore };
+  }
+
+  await test('Reg-01 (AUD-S2-001): handleLoadSession strips system stock for operator blind draft & handleSaveSession restores server stokSistem', () => {
+    const blindRows = JSON.stringify([
+      { 'Material Code': 'BL-1', 'Material Name': 'Bearing', Lokasi: 'R1', stokSistem: 42, 'Stok Inventory': 42, stokMaster: 40, stokProyeksi: 42, mutNet: 2, mutSummary: '+2 IN', stokFisik: 38, selisih: -4, variancePercent: -9.5, needRecount: true, countedBy: 'andi' }
+    ]);
+    const { gasCtx } = createGasHarness({
+      _Config: [['key', 'value'], ['blindCount', 'true'], ['tolerancePercent', '2']],
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['BLIND-DR-1', 'Gudang_A', 'draft', JSON.stringify({ blindCount: true }), blindRows, 'andi', 'Gudang_A', '', 'full', 'yes', '2026-12-05T10:00:00Z']
+      ]
+    });
+
+    const opLoad = gasCtx.handleLoadSession({ sessionId: 'BLIND-DR-1' }, { username: 'andi', role: 'operator' });
+    assert.strictEqual(opLoad.ok, true);
+    const opRow = opLoad.rows[0];
+    assert.strictEqual(opRow.stokSistem, undefined);
+    assert.strictEqual(opRow['Stok Inventory'], undefined);
+    assert.strictEqual(opRow.stokMaster, undefined);
+    assert.strictEqual(opRow.stokProyeksi, undefined);
+    assert.strictEqual(opRow.selisih, undefined);
+    assert.strictEqual(opRow.variancePercent, undefined);
+    assert.strictEqual(opRow.needRecount, undefined);
+    assert.strictEqual(opRow.mutNet, undefined);
+    assert.strictEqual(opRow.stokFisik, 38);
+
+    // Operator saves updated physical count (with client-side stokSistem zeroed/stripped) -> server restores stokSistem=42
+    const opSave = gasCtx.handleSaveSession({
+      sessionId: 'BLIND-DR-1',
+      sheetName: 'Gudang_A',
+      groupId: 'Gudang_A',
+      status: 'final',
+      docConfig: { blindCount: true },
+      dataJson: JSON.stringify([{ 'Material Code': 'BL-1', 'Material Name': 'Bearing', Lokasi: 'R1', stokSistem: 0, stokFisik: 40 }])
+    }, { username: 'andi', role: 'operator' });
+    assert.strictEqual(opSave.ok, true);
+
+    const afterAdmin = gasCtx.handleLoadSession({ sessionId: 'BLIND-DR-1' }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(afterAdmin.rows[0].stokSistem, 42);
+    assert.strictEqual(afterAdmin.rows[0].stokFisik, 40);
+  });
+
+  await test('Reg-02 (AUD-S2-002): Staged atomic replace preserves live master & open period on chunk failure and swaps cleanly on finalizeReplace', async () => {
+    const { gasCtx, ss } = createGasHarness({
+      _Periods: [['periodId', 'sheetName', 'status', 'openedAt', 'openedBy', 'closedAt', 'closedBy', 'closeReason'], ['PRD-OLD', 'Gudang_A', 'OPEN', '2026-12-01T00:00:00Z', 'admin', '', '', '']],
+      _Mutasi: [['mutId', 'periodId', 'sheetName', 'type', 'code', 'name', 'spek', 'unit', 'kategori', 'batch', 'fromLokasi', 'toLokasi', 'qty', 'refNo', 'reason', 'note', 'status', 'createdAt', 'createdBy', 'effectiveAt', 'voidedAt', 'voidedBy', 'voidReason']],
+      Gudang_A: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'],
+        ['OLD-1', 'Old Item', '', '', '', '', 'R1', 99, 'Pcs', '']
+      ]
+    });
+
+    let callIdx = 0;
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'upsertMaster') {
+        callIdx++;
+        // Fail persistently on 2nd chunk (all 3 retry attempts)
+        if (body.chunkIndex === 1) {
+          return { ok: true, status: 200, json: async () => ({ ok: false, error: 'Simulated mid-chunk failure' }) };
+        }
+        const res = gasCtx.handleUpsertMaster(body, { username: 'admin', role: 'admin' });
+        return { ok: true, status: 200, json: async () => res };
+      }
+      return { ok: true, status: 200, json: async () => ({ ok: true }) };
+    };
+
+    const { ctx } = createAppSandbox({ fetch: mockFetch, uploadMode: 'replace' });
+    ctx.confirmDialog = async () => 'ok';
+    await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+        appState.currentAccount = { id: 'a1', name: 'Gudang A', sheetName: 'Gudang_A' };
+        appState.excelData = Array.from({ length: 800 }, (_, i) => ({
+          'Material Code': 'NEW-' + i, 'Material Name': 'New Item ' + i, Lokasi: 'R1', 'Stok Inventory': 5, Unit: 'Pcs'
+        }));
+      })()
+    `, ctx);
+    await ctx.confirmAndUploadExcel();
+
+    // Production master & open period MUST remain completely intact after chunk-2 abort!
+    const liveRows = ss.getSheetByName('Gudang_A').getDataRange().getValues();
+    assert.strictEqual(liveRows.length, 2);
+    assert.strictEqual(liveRows[1][0], 'OLD-1');
+    assert.strictEqual(ss.getSheetByName('_Periods').getDataRange().getValues()[1][0], 'PRD-OLD');
+    assert.strictEqual(ss.getSheetByName('_Periods').getDataRange().getValues()[1][2], 'OPEN');
+
+    // Now test full 2-chunk staged replace completion -> swaps atomically and deletes _Stage_* sheet
+    const s1 = gasCtx.handleUpsertMaster({
+      sheetName: 'Gudang_A', mode: 'replace', uploadId: 'upl-ok', chunkIndex: 0, totalChunks: 2, finalizeReplace: false,
+      rows: [{ 'Material Code': 'STG-1', 'Material Name': 'Staged 1', Lokasi: 'R1', 'Stok Inventory': 10, Unit: 'Pcs' }]
+    }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(s1.ok, true);
+    assert.strictEqual(s1.staged, true);
+    assert.ok(ss.getSheetByName('_Stage_upl-ok'));
+    assert.strictEqual(ss.getSheetByName('Gudang_A').getDataRange().getValues()[1][0], 'OLD-1');
+
+    const s2 = gasCtx.handleUpsertMaster({
+      sheetName: 'Gudang_A', mode: 'upsert', uploadId: 'upl-ok', chunkIndex: 1, totalChunks: 2, finalizeReplace: true,
+      rows: [{ 'Material Code': 'STG-2', 'Material Name': 'Staged 2', Lokasi: 'R2', 'Stok Inventory': 20, Unit: 'Pcs' }]
+    }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(s2.ok, true);
+    assert.strictEqual(ss.getSheetByName('_Stage_upl-ok'), null);
+    const swapped = ss.getSheetByName('Gudang_A').getDataRange().getValues();
+    assert.strictEqual(swapped.length, 3);
+    assert.strictEqual(swapped[1][0], 'STG-1');
+    assert.strictEqual(swapped[2][0], 'STG-2');
+    assert.ok(s2.periodRotated && s2.periodRotated.newPeriod);
+  });
+
+  await test('Reg-03 (AUD-S2-005): Rejected offline mutations quarantine into mutasiRejected & do not retry', async () => {
+    let pushCalls = 0;
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'pushMutations') {
+        pushCalls++;
+        return {
+          ok: true,
+          json: async () => ({
+            ok: true,
+            accepted: ['MUT-GOOD'],
+            rejected: ['MUT-BAD'],
+            rejectReasons: { 'MUT-BAD': 'Alasan wajib diisi' }
+          })
+        };
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    const { ctx } = createAppSandbox({ fetch: mockFetch });
+    await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+        appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+        await StoLedgerDB.enqueueMutation({ mutId: 'MUT-GOOD', sheetName: 'Gudang_A', createdBy: 'budi', type: 'IN', code: 'A1', qty: 5, toLokasi: 'R1' });
+        await StoLedgerDB.enqueueMutation({ mutId: 'MUT-BAD', sheetName: 'Gudang_A', createdBy: 'budi', type: 'OUT', code: 'A1', qty: 99, fromLokasi: 'R1' });
+      })()
+    `, ctx);
+
+    const fl1 = await ctx.flushPendingMutations('Gudang_A');
+    assert.strictEqual(fl1.synced, 1);
+    assert.strictEqual(fl1.rejectedCount, 1);
+    assert.strictEqual(fl1.pendingLeft, 0);
+
+    const rejectedList = await vm.runInContext(`StoLedgerDB.getRejectedMutations('Gudang_A')`, ctx);
+    assert.strictEqual(rejectedList.length, 1);
+    assert.strictEqual(rejectedList[0].mutId, 'MUT-BAD');
+    assert.strictEqual(rejectedList[0].rejectedReason, 'Alasan wajib diisi');
+
+    // Second flush makes zero server calls because MUT-BAD was quarantined out of mutasiQueue
+    const fl2 = await ctx.flushPendingMutations('Gudang_A');
+    assert.strictEqual(fl2.synced, 0);
+    assert.strictEqual(pushCalls, 1);
+
+    await vm.runInContext(`StoLedgerDB.dismissRejectedMutation('MUT-BAD')`, ctx);
+    const afterDismiss = await vm.runInContext(`StoLedgerDB.getRejectedMutations('Gudang_A')`, ctx);
+    assert.strictEqual(afterDismiss.length, 0);
+  });
+
+  await test('Reg-04 (Decision Z.3): Negative projected stock on OUT/REJECT requires mandatory reason on frontend & Code.gs', async () => {
+    const { gasCtx } = createGasHarness({
+      _Periods: [['periodId', 'sheetName', 'status', 'openedAt', 'openedBy', 'closedAt', 'closedBy', 'closeReason'], ['PRD-1', 'Gudang_A', 'OPEN', '2026-12-01T00:00:00Z', 'admin', '', '', '']],
+      _Mutasi: [['mutId', 'periodId', 'sheetName', 'type', 'code', 'name', 'spek', 'unit', 'kategori', 'batch', 'fromLokasi', 'toLokasi', 'qty', 'refNo', 'reason', 'note', 'status', 'createdAt', 'createdBy', 'effectiveAt', 'voidedAt', 'voidedBy', 'voidReason']],
+      Gudang_A: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'],
+        ['M-10', 'Bolt', '', '', '', 'B1', 'RAK-1', 5, 'Pcs', '']
+      ]
+    });
+
+    // Backend rejects negative OUT without reason
+    const rejNoReason = gasCtx.handlePushMutations({
+      sheetName: 'Gudang_A',
+      entries: [{ mutId: 'MUT-NEG-01', type: 'OUT', code: 'M-10', batch: 'B1', fromLokasi: 'RAK-1', qty: 8, reason: '' }]
+    }, { username: 'budi', role: 'operator' });
+    assert.strictEqual(rejNoReason.ok, true);
+    assert.deepStrictEqual(Array.from(rejNoReason.rejected), ['MUT-NEG-01']);
+
+    // Backend accepts negative OUT when reason is provided
+    const accWithReason = gasCtx.handlePushMutations({
+      sheetName: 'Gudang_A',
+      entries: [{ mutId: 'MUT-NEG-02', type: 'OUT', code: 'M-10', batch: 'B1', fromLokasi: 'RAK-1', qty: 8, reason: 'Pemakaian Produksi / Teknisi' }]
+    }, { username: 'budi', role: 'operator' });
+    assert.strictEqual(accWithReason.ok, true);
+    assert.deepStrictEqual(Array.from(accWithReason.accepted), ['MUT-NEG-02']);
+
+    // Frontend blocks negative OUT when _mutState.reason is empty, allows when set
+    const { ctx } = createAppSandbox();
+    await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+        appState.currentAccount = { id: 'a1', name: 'Gudang A', sheetName: 'Gudang_A' };
+        _mutState.sheetName = 'Gudang_A';
+        _mutState.masterRows = [{ 'Material Code': 'M-10', 'Material Name': 'Bolt', Batch: 'B1', Lokasi: 'RAK-1', 'Stok Inventory': 5, Unit: 'Pcs' }];
+        _mutState.mutations = [];
+        _mutState.activePeriod = { periodId: 'PRD-1' };
+        rebuildMutProjection();
+        _mutState.formType = 'OUT';
+        _mutState.code = 'M-10';
+        _mutState.name = 'Bolt';
+        _mutState.batch = 'B1';
+        _mutState.fromLokasi = 'RAK-1';
+        _mutState.qty = '8';
+        _mutState.reason = '';
+        await submitMutasiForm();
+      })()
+    `, ctx);
+    const qEmpty = await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_A')`, ctx);
+    assert.strictEqual(qEmpty.length, 0);
+    assert.strictEqual(vm.runInContext(`_mutState.showExtra`, ctx), true);
+
+    await vm.runInContext(`
+      (async () => {
+        _mutState.reason = 'Pemakaian Produksi / Teknisi';
+        await submitMutasiForm();
+      })()
+    `, ctx);
+    const qOk = await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_A')`, ctx);
+    assert.strictEqual(qOk.length, 1);
+  });
+
+  await test('Reg-05 (Decision Z.4 & AUD-S2-006): Admin-only sharedFinish, _Config.enforceRequireTag lock, and iterated v2 password hashing', () => {
+    const { gasCtx } = createGasHarness({
+      _Config: [['key', 'value'], ['enforceRequireTag', '1']],
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt']],
+      Gudang_A: [['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'], ['X1', 'Item X', 'R1', 5, 'Pcs']]
+    });
+
+    // 1. Password min length 8 & v2 hash format
+    const shortRes = gasCtx.handleAdminAddUser({ newUsername: 'op1', newPassword: '1234567', newRole: 'operator' }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(shortRes.ok, false);
+    const goodRes = gasCtx.handleAdminAddUser({ newUsername: 'op1', newPassword: 'Password#8', newRole: 'operator' }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(goodRes.ok, true);
+    const usersData = gasCtx.SpreadsheetApp.getActiveSpreadsheet().getSheetByName('_Users').getDataRange().getValues();
+    assert.ok(String(usersData[1][1]).startsWith('v2$1000$'));
+
+    // 2. sharedStart locks requireTag:true when _Config.enforceRequireTag is active
+    const sh = gasCtx.handleSharedStart({ sheetName: 'Gudang_A', requireTag: false }, { username: 'op1', role: 'operator' });
+    assert.strictEqual(sh.ok, true);
+    assert.strictEqual(sh.docConfig.requireTag, true);
+
+    // 3. Creator operator CANNOT call sharedFinish (Admin-only via ADMIN_ONLY_ACTIONS & handleSharedFinish)
+    assert.strictEqual(vm.runInContext("ADMIN_ONLY_ACTIONS.includes('sharedFinish')", gasCtx), true);
+    const opFinish = gasCtx.handleSharedFinish({ sessionId: sh.sessionId, seq: 0 }, { username: 'op1', role: 'operator' });
+    assert.strictEqual(opFinish.ok, false);
+    assert.strictEqual(opFinish.code, 'FORBIDDEN');
+    const admFinish = gasCtx.handleSharedFinish({ sessionId: sh.sessionId, seq: 0 }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(admFinish.ok, true);
+    assert.strictEqual(admFinish.readableSynced, true);
+
+    // 4. Frontend sharedFinish guard & #sampling-require-tag lock
+    const { ctx, ensureEl } = createAppSandbox();
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'op1', role: 'operator' };
+      appState.config.enforceRequireTag = true;
+      appState.currentAccount = { id: 'a1', name: 'Gudang A', sheetName: 'Gudang_A' };
+      SH = { sid: shid = 'SH-1', creator: 'op1', status: 'shared', master: [], entries: new Map(), queue: new Map(), parts: [] };
+      shUpdateFinishBtn();
+    `, ctx);
+    assert.strictEqual(ensureEl('smp-finish-btn').disabled, true);
+    vm.runInContext(`SH = null; enterSamplingPage();`, ctx);
+    assert.strictEqual(ensureEl('sampling-require-tag').checked, true);
+    assert.strictEqual(ensureEl('sampling-require-tag').disabled, true);
+  });
+
+  await test('Reg-06 (AUD-S2-004): listGroupSessions normalizes groupId ("Gudang:A" -> "Gudang_A") and uses shsum cache without shBuildAuthoritativeRows', () => {
+    const rowsJson = JSON.stringify([{ 'Material Code': 'G1', 'Material Name': 'Item G1', Lokasi: 'R1', stokSistem: 10, stokFisik: 10 }]);
+    const { gasCtx } = createGasHarness({
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['SH-SUM-1', 'Gudang_A', 'shared', JSON.stringify({ blindCount: false, hasBaseline: true }), rowsJson, 'op1', 'Gudang_A', '', 'shared', 'yes', '2026-12-06T10:00:00Z']
+      ],
+      _Counts: [
+        ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'isNew', 'deleted', 'operator', 'updatedAt', 'tagNo'],
+        ['e1', 'SH-SUM-1', 1, 'G1', 'Item G1', '', 'Pcs', '', '', 'R1', 10, '', 'no', 'no', 'op1', '2026-12-06T10:01:00Z', 'T-1']
+      ]
+    });
+
+    const first = gasCtx.handleListGroupSessions({ groupId: 'Gudang:A', summaryOnly: true }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(first.ok, true);
+    assert.strictEqual(first.sessions.length, 1);
+    assert.strictEqual(first.sessions[0].stats.counted, 1);
+
+    // Stub shBuildAuthoritativeRows to verify second cached call bypasses expensive rebuild
+    gasCtx.shBuildAuthoritativeRows = () => { throw new Error('Should not call shBuildAuthoritativeRows on cached summaryOnly call'); };
+    const second = gasCtx.handleListGroupSessions({ groupId: 'Gudang_A', summaryOnly: true }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(second.ok, true);
+    assert.strictEqual(second.sessions[0].stats.counted, 1);
+  });
+
+  await test('Reg-07 (AUD-S2-007 & AUD-S2-011): Locale-aware decimal parser handles "1,5"/"1.250,5" & sanitizeCell handles leading whitespace', () => {
+    const { ctx } = createAppSandbox();
+    const normalized = vm.runInContext(`
+      buildNormalizedMasterRows([
+        { 'Material Code': 'D1', 'Material Name': 'Kawat', 'Lokasi': 'R1', 'Unit': 'Kg', 'Stok Inventory': '1,5' },
+        { 'Material Code': 'D2', 'Material Name': 'Pelat', 'Lokasi': 'R1', 'Unit': 'Kg', 'Stok Inventory': '1.250,5' },
+        { 'Material Code': 'D3', 'Material Name': 'Baut', 'Lokasi': 'R1', 'Unit': 'Pcs', 'Stok Inventory': '1,250' },
+        { 'Material Code': 'D4', 'Material Name': 'Mur', 'Lokasi': 'R1', 'Unit': 'Pcs', 'Stok Inventory': '1.250.500' }
+      ], {
+        'Material Code': 'Material Code', 'Material Name': 'Material Name', 'Lokasi': 'Lokasi', 'Unit': 'Unit', 'Stok Inventory': 'Stok Inventory'
+      })
+    `, ctx);
+    assert.deepStrictEqual(Array.from(normalized.rows, r => r['Stok Inventory']), [1.5, 1250.5, 1250, 1250500]);
+
+    const { gasCtx } = createGasHarness();
+    assert.strictEqual(gasCtx.sanitizeCell(' =1+1'), "' =1+1");
+    assert.strictEqual(gasCtx.sanitizeCell('\t=CMD'), "'\t=CMD");
+    assert.strictEqual(gasCtx.sanitizeCell(' -SUM(A1)'), "' -SUM(A1)");
+    assert.strictEqual(gasCtx.sanitizeCell('Normal text'), 'Normal text');
+  });
+
+  await test('Reg-08 (AUD-S2-008 & AUD-S2-009): sendSessionQueued keeps multi-session payloads independent & doLogout clears StoLedgerDB caches while keeping pending queues', async () => {
+    const sentPayloads = [];
+    let releaseFirst;
+    const mockFetch = async (_url, init) => {
+      const body = JSON.parse(init.body);
+      if (body.action === 'saveSession' && body.sessionId) {
+        sentPayloads.push({ sessionId: body.sessionId, status: body.status });
+        if (sentPayloads.length === 1) {
+          await new Promise(r => { releaseFirst = r; });
+        }
+      }
+      return { ok: true, json: async () => ({ ok: true }) };
+    };
+    const { ctx } = createAppSandbox({ fetch: mockFetch });
+    vm.runInContext(`
+      appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+    `, ctx);
+
+    const pA = ctx.sendSessionQueued({ action: 'saveSession', sessionId: 'S-A', status: 'final', dataJson: '[]' });
+    const pB = ctx.sendSessionQueued({ action: 'saveSession', sessionId: 'S-B', status: 'draft', dataJson: '[]' });
+    while (!releaseFirst) await new Promise(r => setTimeout(r, 5));
+    releaseFirst();
+    await Promise.all([pA, pB]);
+    assert.deepStrictEqual(sentPayloads, [
+      { sessionId: 'S-A', status: 'final' },
+      { sessionId: 'S-B', status: 'draft' }
+    ]);
+
+    // Logout clears cached mutations/periods across shifts while preserving operator's offline pending queue
+    await vm.runInContext(`
+      (async () => {
+        await StoLedgerDB.putCache('Gudang_A', { periodId: 'P1', mutVer: '1', mutations: [{ mutId: 'C1' }] });
+        await StoLedgerDB.putPeriods('Gudang_A', { activePeriod: { periodId: 'P1' }, periods: [{ periodId: 'P1' }] });
+        await StoLedgerDB.enqueueMutation({ mutId: 'Q-KEEP', sheetName: 'Gudang_A', createdBy: 'budi', type: 'IN', code: 'A1', qty: 3, toLokasi: 'R1' });
+        navigator.onLine = false;
+      })()
+    `, ctx);
+    ctx.confirmDialog = async () => 'ok';
+    await ctx.doLogout();
+    const cacheAfter = await vm.runInContext(`StoLedgerDB.getCache('Gudang_A')`, ctx);
+    const periodsAfter = await vm.runInContext(`StoLedgerDB.getPeriods('Gudang_A')`, ctx);
+    const queueAfter = await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_A')`, ctx);
+    assert.strictEqual(cacheAfter, null);
+    assert.strictEqual(periodsAfter, null);
+    assert.strictEqual(queueAfter.length, 1);
+    assert.strictEqual(queueAfter[0].mutId, 'Q-KEEP');
+  });
+
+  await test('Reg-09 (AUD-S2-010 & Void Guard): HTTP 500/HTML server error sets offline:false serverError:true & handleVoidMutation blocks active STO conflict', async () => {
+    const htmlFetch = async () => ({
+      ok: true,
+      status: 200,
+      headers: { get: () => 'text/html; charset=utf-8' },
+      json: async () => ({})
+    });
+    const { ctx } = createAppSandbox({ fetch: htmlFetch });
+    vm.runInContext(`
+      appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+    `, ctx);
+    const htmlErrRes = await ctx.callApi('getMaster', { sheetName: 'Gudang_A' });
+    assert.strictEqual(htmlErrRes.ok, false);
+    assert.strictEqual(htmlErrRes.offline, false);
+    assert.strictEqual(htmlErrRes.serverError, true);
+
+    const { gasCtx } = createGasHarness({
+      _Periods: [['periodId', 'sheetName', 'status', 'openedAt', 'openedBy', 'closedAt', 'closedBy', 'closeReason'], ['PRD-1', 'Gudang_A', 'OPEN', '2026-12-01T00:00:00Z', 'admin', '', '', '']],
+      _Mutasi: [
+        ['mutId', 'periodId', 'sheetName', 'type', 'code', 'name', 'spek', 'unit', 'kategori', 'batch', 'fromLokasi', 'toLokasi', 'qty', 'refNo', 'reason', 'note', 'status', 'createdAt', 'createdBy', 'effectiveAt', 'voidedAt', 'voidedBy', 'voidReason'],
+        ['MUT-LIVE-1', 'PRD-1', 'Gudang_A', 'IN', 'X1', 'Item', '', 'Pcs', '', '', '', 'R1', 5, '', '', '', 'ACTIVE', '2026-12-01T08:00:00Z', 'budi', '2026-12-01T08:00:00Z', '', '', '']
+      ],
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['SH-OPEN-1', 'Gudang_A', 'shared', JSON.stringify({ periodId: 'PRD-1' }), '[]', 'budi', 'Gudang_A', '', 'shared', 'yes', '2026-12-01T09:00:00Z']
+      ]
+    });
+    const voidBlocked = gasCtx.handleVoidMutation({ mutId: 'MUT-LIVE-1', voidReason: 'batal' }, { username: 'budi', role: 'operator' });
+    assert.strictEqual(voidBlocked.ok, false);
+    assert.strictEqual(voidBlocked.code, 'ACTIVE_STO_EXISTS');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

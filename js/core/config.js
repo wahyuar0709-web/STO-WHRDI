@@ -380,8 +380,8 @@ function initUploadDropzone() {
   });
 }
 
-// URL Google Apps Script default
-const CLOUD_URL = 'https://script.google.com/macros/s/AKfycbxPuFBhzUa_JZFK5yYNPwC2tgHCczYC_nd0oJA0VfUzGMRQUJNCXTQMwUUTwK12Urt-/exec';
+// URL Google Apps Script default (diisi melalui /app-config.json STO_CLOUD_URL atau Pengaturan Cloud)
+const CLOUD_URL = '';
 
 // ====== TOAST & INLINE STATUS ======
 let toastTimer = null;
@@ -455,11 +455,26 @@ function sanitizeExcelCell(val) {
   if (/^\s*[=+\-@]|^[\t\r\n]/.test(val)) return "'" + val;
   return val;
 }
+function sanitizePdfText(val) {
+  return String(val === undefined || val === null ? '' : val)
+    .replace(/\u2192/g, '->')
+    .replace(/\u2190/g, '<-')
+    .replace(/\u2194/g, '<->')
+    .replace(/[\u2013\u2014]/g, '-')
+    .replace(/\u2022/g, '-')
+    .replace(/[\u2018\u2019]/g, "'")
+    .replace(/[\u201C\u201D]/g, '"')
+    .replace(/\u2026/g, '...')
+    .replace(/\u2713|\u2714/g, 'OK')
+    .replace(/\u2715|\u2716|\u2717/g, 'X')
+    .replace(/[^\x09\x0A\x0D\x20-\xFF]/g, '');
+}
 function isSessionRequireTag() {
   const dc = (typeof appState !== 'undefined' && appState.sessionId && appState.sessionDocConfig) ? appState.sessionDocConfig : null;
   if (dc && dc.requireTag !== undefined && dc.requireTag !== null) return !!dc.requireTag;
   const shDc = (typeof SH !== 'undefined' && SH && SH.docConfig) ? SH.docConfig : null;
   if (shDc && shDc.requireTag !== undefined && shDc.requireTag !== null) return !!shDc.requireTag;
+  if (typeof appState !== 'undefined' && appState.config && appState.config.enforceRequireTag) return true;
   return !!document.getElementById('sampling-require-tag')?.checked;
 }
 

@@ -323,6 +323,30 @@ function analyzeImportRows(rawObjects, mapping) {
   };
 }
 
+function parseLocaleNumberString(raw) {
+  if (typeof raw === 'number') return raw;
+  const s = String(raw === undefined || raw === null ? '' : raw).trim().replace(/\s+/g, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) {
+      return Number(s.replace(/\./g, '').replace(',', '.'));
+    }
+    return Number(s.replace(/,/g, ''));
+  }
+  if (lastComma !== -1) {
+    if (/^-?\d{1,3}(,\d{3})+$/.test(s)) {
+      return Number(s.replace(/,/g, ''));
+    }
+    return Number(s.replace(',', '.'));
+  }
+  if (/^-?\d{1,3}(\.\d{3}){2,}$/.test(s)) {
+    return Number(s.replace(/\./g, ''));
+  }
+  return Number(s);
+}
+
 function buildNormalizedMasterRows(rawObjects, mapping, options = {}) {
   const list = Array.isArray(rawObjects) ? rawObjects : [];
   const opts = options || {};
@@ -397,7 +421,7 @@ function buildNormalizedMasterRows(rawObjects, mapping, options = {}) {
       if (qtyVal === '' || qtyVal === null || qtyVal === undefined) {
         qtyVal = (opts.fillEmptyQtyZero ? 0 : '');
       } else {
-        const cleanedNum = typeof qtyVal === 'number' ? qtyVal : Number(String(qtyVal).replace(/,/g, '').trim());
+        const cleanedNum = typeof qtyVal === 'number' ? qtyVal : parseLocaleNumberString(qtyVal);
         qtyVal = isFinite(cleanedNum) ? cleanedNum : '';
       }
     }
