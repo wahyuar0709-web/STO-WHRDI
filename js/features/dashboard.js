@@ -626,8 +626,6 @@ function dashSessionMatchesDate(sess) {
     const startKey = dashDateKey(start.toISOString());
     if (dk < startKey) return false;
   }
-  _dashZoneHtml.delete(zRes);
-  _dashZoneHtml.delete(zRes);
   return true;
 }
 
