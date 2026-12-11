@@ -78,6 +78,9 @@
 const SESSIONS_SHEET = '_Sessions';
 const SUMMARY_SHEET = '_Ringkasan_STO';
 const RESULTS_SHEET = '_Hasil_STO';
+const PERIODS_SHEET = '_Periods';
+const MUTATIONS_SHEET = '_Mutasi';
+const ARCHIVE_SHEET = '_Mutasi_Arsip';
 const CONFIG_SHEET = '_Config';
 const USERS_SHEET = '_Users';
 const TOKENS_SHEET = '_Tokens';
@@ -94,22 +97,31 @@ const USER_HEADERS = ['username', 'passwordHash', 'salt', 'role', 'active', 'cre
 const TOKEN_HEADERS = ['token', 'username', 'role', 'createdAt'];
 const CONFIG_HEADERS = ['key', 'value', 'updatedAt', 'updatedBy'];
 const AUDIT_HEADERS = ['timestamp', 'actor', 'role', 'action', 'target', 'summary'];
+const PERIOD_HEADERS = ['periodId', 'sheetName', 'status', 'openedAt', 'openedBy', 'closedAt', 'closedBy', 'closeReason'];
+const MUTATION_HEADERS = [
+  'mutId', 'periodId', 'sheetName', 'type', 'code', 'name', 'spek', 'unit', 'kategori',
+  'batch', 'fromLokasi', 'toLokasi', 'qty', 'refNo', 'reason', 'note',
+  'status', 'createdAt', 'createdBy', 'effectiveAt', 'voidedAt', 'voidedBy', 'voidReason'
+];
+const MUT_MAX_PUSH = 100;
 
 // Aksi yang HANYA membaca: tidak butuh kunci global (tidak antre di belakang autosave operator lain).
 const READ_ACTIONS = [
-  'getMaster', 'load', 'loadSession', 'listGroupSessions', 'listActiveSessions', 'getTrend',
+  'getMaster', 'getMasterMeta', 'load', 'loadSession', 'listGroupSessions', 'listActiveSessions', 'getTrend',
   'getTemplate', 'validateStructure', 'listAccounts', 'adminListUsers',
-  'adminGetAuditLog', 'getConfig', 'sharedList', 'sharedPull'
+  'adminGetAuditLog', 'getConfig', 'sharedList', 'sharedPull',
+  'listPeriods', 'listMutations', 'getMutationSummary'
 ];
 
 // Aksi yang wajib role 'admin' selain prefix 'admin*'
-const ADMIN_ONLY_ACTIONS = ['upsertMaster', 'createAccount'];
+const ADMIN_ONLY_ACTIONS = ['upsertMaster', 'createAccount', 'closePeriod'];
 
-// Template header standar yang WAJIB
+// Template header standar yang WAJIB (Kategori bersifat opsional saat validasi)
 const MASTER_HEADERS = [
   'Material Code',
   'Material Name',
   'Spesifikasi',
+  'Kategori',
   'Tanggal Kedatangan',
   'Batch',
   'Lokasi',
@@ -223,6 +235,9 @@ function doPost(e) {
       case 'getMaster':
         result = handleGetMaster(body);
         break;
+      case 'getMasterMeta':
+        result = handleGetMasterMeta(body);
+        break;
       case 'save':
       case 'saveSession':
         result = handleSaveSession(body, auth);
@@ -263,6 +278,24 @@ function doPost(e) {
         break;
       case 'adminGetAuditLog':
         result = handleAdminGetAuditLog(body);
+        break;
+      case 'listPeriods':
+        result = handleListPeriods(body);
+        break;
+      case 'closePeriod':
+        result = handleClosePeriod(body, auth);
+        break;
+      case 'listMutations':
+        result = handleListMutations(body);
+        break;
+      case 'getMutationSummary':
+        result = handleGetMutationSummary(body);
+        break;
+      case 'pushMutations':
+        result = handlePushMutations(body, auth);
+        break;
+      case 'voidMutation':
+        result = handleVoidMutation(body, auth);
         break;
       default:
         // Sesi Bersama (bagian SESI BERSAMA di bawah); null = bukan aksi shared -> Unknown action.
@@ -737,6 +770,7 @@ function formatMasterSheetColumns(sh, headers, dataRowsCount) {
     'Material Code': true,
     'Material Name': true,
     'Spesifikasi': true,
+    'Kategori': true,
     'Tanggal Kedatangan': true,
     'Batch': true,
     'Lokasi': true,
@@ -797,7 +831,7 @@ function sheetToObjects(sh) {
 }
 
 // ---- VERSION ----
-const BACKEND_VERSION = '4.3';
+const BACKEND_VERSION = '5.1';
 
 // ---- TEMPLATE & VALIDATION ----
 function handleGetTemplate(body) {
@@ -810,6 +844,8 @@ function handleGetTemplate(body) {
       'Material Code': 'MAT-001',
       'Material Name': 'Kayu Jati Grade A',
       'Spesifikasi': '100x200x4 cm',
+      'Kategori': 'Bahan Baku',
+      'Tanggal Kedatangan': '2026-01-15',
       'Batch': 'BTH-2026-01',
       'Lokasi': 'Gudang A - Rak 1',
       'Stok Inventory': 50,
@@ -870,11 +906,26 @@ function handleValidateStructure(body) {
 // ---- KELOLA GUDANG (ACCOUNTS) ----
 const RESERVED_SHEETS = [
   SESSIONS_SHEET, SUMMARY_SHEET, RESULTS_SHEET,
-  CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, AUDIT_SHEET, '_Counts'
+  CONFIG_SHEET, USERS_SHEET, TOKENS_SHEET, AUDIT_SHEET, '_Counts',
+  PERIODS_SHEET, MUTATIONS_SHEET, ARCHIVE_SHEET
 ];
+const RESERVED_SHEET_ERROR = 'Nama sheet sistem tidak boleh diakses atau dimodifikasi langsung.';
+
+function isReservedSheetName(name) {
+  const s = String(name || '').trim();
+  if (!s) return false;
+  if (s.charAt(0) === '_') return true;
+  const low = s.toLowerCase();
+  return RESERVED_SHEETS.some(function (r) {
+    return String(r || '').trim().toLowerCase() === low;
+  });
+}
 
 function handleCreateAccount(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const ss = getSS();
   const already = !!ss.getSheetByName(sheetName);
 
@@ -898,7 +949,7 @@ function handleListAccounts(body) {
   const sheets = ss.getSheets();
   const accounts = sheets
     .map(sh => sh.getName())
-    .filter(name => RESERVED_SHEETS.indexOf(name) === -1)
+    .filter(name => !isReservedSheetName(name))
     .map(name => {
       const sh = ss.getSheetByName(name);
       return {
@@ -934,6 +985,9 @@ function masterCompositeKey(code, batch, lokasi) {
 // ---- MASTER DATA ----
 function handleUpsertMaster(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const rows = body.rows || [];
 
   if (!rows.length) return { ok: true, upserted: 0, updated: 0, inserted: 0 };
@@ -949,8 +1003,14 @@ function handleUpsertMaster(body, auth) {
   }
 
   const sh = getOrCreateSheet(sheetName, MASTER_HEADERS);
-  const existing = sh.getDataRange().getValues();
-  const headers = existing.length ? existing[0] : MASTER_HEADERS;
+  let existing = sh.getDataRange().getValues();
+  let headers = existing.length ? existing[0].slice() : MASTER_HEADERS.slice();
+  const hasKategoriInUpload = rows.some(r => r && r['Kategori'] !== undefined && String(r['Kategori']).trim() !== '');
+  if (hasKategoriInUpload && headers.indexOf('Kategori') === -1) {
+    headers.push('Kategori');
+    styleHeaderRow(sh, headers);
+    existing = sh.getDataRange().getValues();
+  }
   const codeIdx = headers.indexOf('Material Code');
   const batchIdx = headers.indexOf('Batch');
   const lokIdx = headers.indexOf('Lokasi');
@@ -959,7 +1019,7 @@ function handleUpsertMaster(body, auth) {
   }
 
   const mode = (body.mode === 'replace') ? 'replace' : 'upsert';
-  const trimCols = { 'Material Code': true, 'Batch': true, 'Lokasi': true, 'Unit': true };
+  const trimCols = { 'Material Code': true, 'Batch': true, 'Lokasi': true, 'Unit': true, 'Kategori': true };
   const mapRow = (r) => headers.map(h => {
     const raw = r[h] !== undefined ? r[h] : '';
     const cleaned = (trimCols[h] && typeof raw === 'string') ? raw.trim() : raw;
@@ -1000,7 +1060,12 @@ function handleUpsertMaster(body, auth) {
         sh.deleteRows(startDelete, canDelete);
       }
     }
-    appendAuditLog(auth, 'upsertMaster:replace', sheetName, 'removed=' + removedCount + ', inserted=' + deduped.length);
+    bumpMasterMetaSig(sheetName);
+    let periodRotated = null;
+    if (!body.skipPeriodRotate) {
+      periodRotated = rotateWarehousePeriodBackend(sheetName, auth, 'MASTER_REPLACE');
+    }
+    appendAuditLog(auth, 'upsertMaster:replace', sheetName, 'removed=' + removedCount + ', inserted=' + deduped.length + (periodRotated && periodRotated.newPeriod ? ', period=' + periodRotated.newPeriod.periodId : ''));
     return {
       ok: true,
       mode: 'replace',
@@ -1009,6 +1074,7 @@ function handleUpsertMaster(body, auth) {
       inserted: deduped.length,
       removed: removedCount,
       sheetName: sheetName,
+      periodRotated: periodRotated,
       timestamp: now
     };
   }
@@ -1054,6 +1120,7 @@ function handleUpsertMaster(body, auth) {
     sh.getRange(sh.getLastRow() + 1, 1, toAppend.length, headers.length).setValues(toAppend);
   }
 
+  bumpMasterMetaSig(sheetName);
   appendAuditLog(auth, 'upsertMaster', sheetName, 'rows=' + rows.length + ', updated=' + updatedCount + ', inserted=' + toAppend.length);
 
   return {
@@ -1068,10 +1135,49 @@ function handleUpsertMaster(body, auth) {
   };
 }
 
+function bumpMasterMetaSig(sheetName) {
+  try {
+    PropertiesService.getScriptProperties().setProperty('mver_' + sheetName, String(Date.now()));
+  } catch (e) {}
+}
+
+function handleGetMasterMeta(body) {
+  const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const sh = getSS().getSheetByName(sheetName);
+  if (!sh || sh.getLastRow() < 2) {
+    return { ok: true, sheetName: sheetName, total: 0, signature: 'empty' };
+  }
+  const lastRow = sh.getLastRow();
+  const lastCol = Math.max(1, sh.getLastColumn());
+  const total = lastRow - 1;
+  let ver = '0';
+  try {
+    ver = PropertiesService.getScriptProperties().getProperty('mver_' + sheetName) || '0';
+  } catch (e) {}
+  let sample = '';
+  try {
+    const sampleRows = [2];
+    if (total > 2) sampleRows.push(2 + Math.floor(total / 2));
+    if (total > 1) sampleRows.push(lastRow);
+    const cols = Math.min(lastCol, 9);
+    sample = sampleRows.map(function (r) {
+      return sh.getRange(r, 1, 1, cols).getValues()[0].join('|');
+    }).join(';');
+  } catch (e) {}
+  const sig = ver + ':' + total + ':' + lastCol + ':' + sample.length;
+  return { ok: true, sheetName: sheetName, total: total, signature: sig };
+}
+
 function handleGetMaster(body) {
   const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const sh = getSS().getSheetByName(sheetName);
-  if (!sh) return { ok: true, rows: [] };
+  if (!sh) return { ok: true, rows: [], total: 0, hasMore: false, nextOffset: 0 };
   const allRows = sheetToObjects(sh);
 
   // Pagination opsional: kalau body.limit tidak dikirim, perilaku lama tetap
@@ -1079,9 +1185,19 @@ function handleGetMaster(body) {
   if (body.limit) {
     const offset = Math.max(0, Number(body.offset) || 0);
     const limit = Math.max(1, Number(body.limit));
-    return { ok: true, rows: allRows.slice(offset, offset + limit), total: allRows.length, offset, limit };
+    const slice = allRows.slice(offset, offset + limit);
+    const nextOffset = offset + slice.length;
+    return {
+      ok: true,
+      rows: slice,
+      total: allRows.length,
+      offset: offset,
+      limit: limit,
+      hasMore: nextOffset < allRows.length,
+      nextOffset: nextOffset
+    };
   }
-  return { ok: true, rows: allRows, total: allRows.length };
+  return { ok: true, rows: allRows, total: allRows.length, hasMore: false, nextOffset: allRows.length };
 }
 
 // ---- LOGOUT (cabut token di server) ----
@@ -1404,10 +1520,13 @@ function unpackSessionRows(rawJson) {
 }
 
 function handleSaveSession(body, auth) {
+  const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const sessHeaders = ensureSessionHeaders(sh);
   const sessionId = body.sessionId || Utilities.getUuid();
-  const sheetName = safeSheetName(body.sheetName);
   const status = (body.status === 'final') ? 'final' : 'draft';
   const cfg = getServerConfig();
   const rawDocCfg = (body.docConfig && typeof body.docConfig === 'object') ? body.docConfig : {};
@@ -1496,9 +1615,16 @@ function handleSaveSession(body, auth) {
     requireTag: sessionRequireTag,
     cutOffAt: cutOffAt
   };
+  if (rawDocCfg.periodId) docConfigObj.periodId = String(rawDocCfg.periodId).slice(0, 60);
   if (rawDocCfg.samplingPercent !== undefined) docConfigObj.samplingPercent = Number(rawDocCfg.samplingPercent) || 0;
   if (rawDocCfg.totalMasterCount !== undefined) docConfigObj.totalMasterCount = Number(rawDocCfg.totalMasterCount) || 0;
   if (status === 'final') docConfigObj.finishedAt = now;
+  let unpackedFinalRows = null;
+  if (status === 'final') {
+    unpackedFinalRows = unpackSessionRows(dataJson);
+    docConfigObj.cachedStats = computeSessionStats(unpackedFinalRows, sessionTol);
+    docConfigObj.cachedParticipants = extractSessionParticipants(unpackedFinalRows, operator).participants;
+  }
   const docConfig = JSON.stringify(docConfigObj);
 
   const chunks = splitDataJson(dataJson);
@@ -1523,8 +1649,7 @@ function handleSaveSession(body, auth) {
   }
 
   if (status === 'final') {
-    const unpackedRows = unpackSessionRows(dataJson);
-    syncReadableSessionOutputs(sessionId, sheetName, 'final', docConfigObj, unpackedRows, now, {
+    syncReadableSessionOutputs(sessionId, sheetName, 'final', docConfigObj, unpackedFinalRows, now, {
       samplingType: samplingType,
       operator: operator
     });
@@ -1650,7 +1775,7 @@ function handleLoadSession(body, auth) {
             const parsedBase = unpackSessionRows(readDataJson(data[i], idxDataJson, headers) || '[]');
             if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
           }
-          rows = shBuildAuthoritativeRows(sheetName, sessionId, sessionTol, baseRows);
+          rows = shBuildAuthoritativeRows(sheetName, sessionId, sessionTol, baseRows, docConfig);
         } catch (e) { rows = []; }
       } else {
         rows = unpackSessionRows(readDataJson(data[i], idxDataJson, headers) || '[]');
@@ -1867,6 +1992,9 @@ function toIsoSafe(v) {
 function handleListGroupSessions(body, auth) {
   const groupId = body.groupId;
   if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
+  if (isReservedSheetName(groupId) || isReservedSheetName(safeSheetName(groupId))) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh) return { ok: true, sessions: [] };
@@ -1886,9 +2014,10 @@ function handleListGroupSessions(body, auth) {
 
   const serverCfg = getServerConfig();
   const serverTol = serverCfg.tolerancePercent;
-  const activeOnly = !!body.activeOnly;
   const isAdmin = !!(auth && auth.role === 'admin');
   const myLow = String((auth && auth.username) || '').toLowerCase();
+  const activeOnly = !!body.activeOnly;
+  const summaryOnly = !!body.summaryOnly;
   const sessions = [];
   for (let i = 1; i < data.length; i++) {
     const row = data[i];
@@ -1901,22 +2030,29 @@ function handleListGroupSessions(body, auth) {
     let docCfg = {};
     try { docCfg = JSON.parse(row[dcCol] || '{}'); } catch (e) {}
     const sessionTol = resolveTolerance(docCfg.tolerancePercent, serverTol);
-    let rows = [];
-    if (st === 'shared') {
-      try {
-        let baseRows = null;
-        if (docCfg && docCfg.hasBaseline) {
-          const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
-          if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
-        }
-        rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
-      } catch (e) { rows = []; }
+    let statsObj = null;
+    let partInfo = null;
+    if (summaryOnly && st === 'final' && docCfg && docCfg.cachedStats && Array.isArray(docCfg.cachedParticipants)) {
+      statsObj = docCfg.cachedStats;
+      partInfo = { participants: docCfg.cachedParticipants, lastCountAt: '' };
     } else {
-      rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+      let rows = [];
+      if (st === 'shared') {
+        try {
+          let baseRows = null;
+          if (docCfg && docCfg.hasBaseline) {
+            const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+            if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
+          }
+          rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows, docCfg);
+        } catch (e) { rows = []; }
+      } else {
+        rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
+      }
+      partInfo = extractSessionParticipants(rows, op);
+      statsObj = computeSessionStats(rows, sessionTol);
     }
-    const partInfo = extractSessionParticipants(rows, op);
     const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
-    const rawStats = computeSessionStats(rows, sessionTol);
     const maskBlind = !isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docCfg, serverCfg);
     sessions.push({
       sessionId: row[sidCol],
@@ -1928,7 +2064,7 @@ function handleListGroupSessions(body, auth) {
       updatedAt: resolvedUpdatedAt,
       cloudSynced: row[csCol] === 'yes',
       docConfig: docCfg,
-      stats: maskBlind ? maskBlindStats(rawStats) : rawStats
+      stats: maskBlind ? maskBlindStats(statsObj) : statsObj
     });
   }
 
@@ -1979,7 +2115,7 @@ function handleListActiveSessions(body, auth) {
           const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
-        rows = shBuildAuthoritativeRows(sheetName, row[sidCol], sessionTol, baseRows);
+        rows = shBuildAuthoritativeRows(sheetName, row[sidCol], sessionTol, baseRows, docCfg);
       } catch (e) { rows = []; }
     } else {
       rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
@@ -2023,6 +2159,9 @@ function handleListActiveSessions(body, auth) {
 function handleGetTrend(body, auth) {
   const groupId = body.groupId;
   if (!groupId) return { ok: false, error: 'groupId wajib diisi' };
+  if (isReservedSheetName(groupId) || isReservedSheetName(safeSheetName(groupId))) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
 
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh) return { ok: true, trend: [] };
@@ -2062,7 +2201,7 @@ function handleGetTrend(body, auth) {
           const parsedBase = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
           if (Array.isArray(parsedBase) && parsedBase.length) baseRows = parsedBase;
         }
-        rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows);
+        rows = shBuildAuthoritativeRows(row[shCol], row[sidCol], sessionTol, baseRows, docCfg);
       } catch (e) { rows = []; }
     } else {
       rows = unpackSessionRows(readDataJson(row, djCol, headers) || '[]');
@@ -2140,12 +2279,12 @@ function ensureSheetFilter(sh) {
 function organizeSpreadsheetLayout(ss) {
   ss = ss || getSS();
   try {
-    const reportOrder = [SUMMARY_SHEET, RESULTS_SHEET];
-    const sysOrder = [SESSIONS_SHEET, COUNTS_SHEET, CONFIG_SHEET, USERS_SHEET, AUDIT_SHEET, TOKENS_SHEET];
+    const reportOrder = [SUMMARY_SHEET, RESULTS_SHEET, MUTATIONS_SHEET];
+    const sysOrder = [SESSIONS_SHEET, COUNTS_SHEET, PERIODS_SHEET, ARCHIVE_SHEET, CONFIG_SHEET, USERS_SHEET, AUDIT_SHEET, TOKENS_SHEET];
     const all = ss.getSheets();
     const masters = all
       .map(s => s.getName())
-      .filter(n => RESERVED_SHEETS.indexOf(n) === -1)
+      .filter(n => !isReservedSheetName(n))
       .sort((a, b) => a.localeCompare(b));
 
     let pos = 1;
@@ -2462,7 +2601,7 @@ function ADMIN_rapikanSpreadsheet() {
   const existingMasters = {};
   ss.getSheets().forEach(s => {
     const nm = s.getName();
-    if (RESERVED_SHEETS.indexOf(nm) === -1) existingMasters[nm] = true;
+    if (!isReservedSheetName(nm)) existingMasters[nm] = true;
   });
 
   // 3) Rapikan _Sessions: hapus sesi 'aborted', draft yatim tanpa sheet master, & draft kosong (> 3 hari tanpa 1 pun item terhitung)
@@ -2523,6 +2662,9 @@ function ADMIN_rapikanSpreadsheet() {
     { name: TOKENS_SHEET, headers: TOKEN_HEADERS, compact: [1] },
     { name: CONFIG_SHEET, headers: CONFIG_HEADERS, compact: [] },
     { name: AUDIT_SHEET, headers: AUDIT_HEADERS, compact: [] },
+    { name: PERIODS_SHEET, headers: PERIOD_HEADERS, compact: [] },
+    { name: MUTATIONS_SHEET, headers: MUTATION_HEADERS, compact: [] },
+    { name: ARCHIVE_SHEET, headers: MUTATION_HEADERS, compact: [] },
     { name: SESSIONS_SHEET, headers: SESSION_HEADERS, compact: [4, 5, 12, 13, 14, 15] },
     { name: COUNTS_SHEET, headers: COUNT_HEADERS, compact: [] },
     { name: SUMMARY_SHEET, headers: SUMMARY_HEADERS, compact: [] },
@@ -2565,7 +2707,7 @@ function ADMIN_rapikanSpreadsheet() {
   // 6) Rapikan semua sheet gudang (master data) & normalisasi kolom Tanggal Kedatangan Date -> teks 'yyyy-MM-dd'
   ss.getSheets().forEach(sh => {
     const name = sh.getName();
-    if (RESERVED_SHEETS.indexOf(name) !== -1) return;
+    if (isReservedSheetName(name)) return;
     const cols = Math.max(MASTER_HEADERS.length, sh.getLastColumn());
     const curHdr = sh.getRange(1, 1, 1, cols).getValues()[0];
     const hdr = curHdr.some(Boolean) ? curHdr : MASTER_HEADERS;
@@ -2674,7 +2816,7 @@ function ADMIN_auditDataMaster() {
   const report = [];
   ss.getSheets().forEach(sh => {
     const name = sh.getName();
-    if (RESERVED_SHEETS.indexOf(name) !== -1) return;
+    if (isReservedSheetName(name)) return;
     const data = sh.getDataRange().getValues();
     const nRows = Math.max(0, data.length - 1);
     const hdr = data[0] || [];
@@ -2888,9 +3030,232 @@ function shRow(eid, sessionId, seq, e, operator, nowIso) {
     sanitizeCell(tagStr)];
 }
 
+function formatMutSummaryBackend(bin) {
+  if (!bin) return '';
+  const parts = [];
+  if (bin.inQty > 0) parts.push('+' + bin.inQty + ' masuk');
+  if (bin.outQty > 0) parts.push('-' + bin.outQty + ' keluar');
+  if (bin.rejectQty > 0) parts.push('-' + bin.rejectQty + ' rusak');
+  if (bin.moveInQty > 0) parts.push('+' + bin.moveInQty + ' pindah masuk');
+  if (bin.moveOutQty > 0) parts.push('-' + bin.moveOutQty + ' pindah keluar');
+  return parts.join(' · ');
+}
+
+function applyPeriodMutationsToMasterBackend(sheetName, rawMaster, periodId, cutOffIso) {
+  const sName = safeSheetName(sheetName);
+  const master = Array.isArray(rawMaster) ? rawMaster : [];
+  const pid = String(periodId || '').trim();
+  let cutOffMs = Infinity;
+  if (cutOffIso) {
+    const iso = toIsoSafe(cutOffIso) || String(cutOffIso);
+    const ms = Date.parse(iso);
+    if (isFinite(ms)) cutOffMs = ms;
+  }
+
+  const binMap = {};
+  const binKeys = [];
+  const itemMetaByCode = {};
+  const masterCodes = {};
+
+  const ensureBin = function (code, batch, lokasi, seed) {
+    const k = masterCompositeKey(code, batch, lokasi);
+    if (!k) return null;
+    if (!Object.prototype.hasOwnProperty.call(binMap, k)) {
+      binMap[k] = {
+        key: k,
+        code: String(code || '').trim(),
+        batch: String(batch || '').trim(),
+        lokasi: String(lokasi || '').trim(),
+        name: String((seed && (seed['Material Name'] || seed.name)) || '').trim(),
+        spek: String((seed && (seed['Spesifikasi'] || seed.spek)) || '').trim(),
+        kategori: String((seed && (seed['Kategori'] || seed.kategori)) || '').trim(),
+        unit: String((seed && (seed['Unit'] || seed.unit)) || '').trim(),
+        supplier: String((seed && (seed['Supplier'] || seed.supplier)) || '').trim(),
+        masterQty: 0,
+        inQty: 0,
+        outQty: 0,
+        rejectQty: 0,
+        moveInQty: 0,
+        moveOutQty: 0,
+        netDelta: 0,
+        projectedQty: 0,
+        mutCount: 0,
+        postCutOffCount: 0
+      };
+      binKeys.push(k);
+    }
+    return binMap[k];
+  };
+
+  master.forEach(function (r) {
+    if (!r) return;
+    const code = String(r['Material Code'] || '').trim();
+    if (!code) return;
+    const codeLow = normKeyText(code);
+    masterCodes[codeLow] = true;
+    const batch = String(r['Batch'] || '').trim();
+    const lokasi = String(r['Lokasi'] || '').trim();
+    const qty = Number(r.stokMaster !== undefined ? r.stokMaster : r['Stok Inventory']) || 0;
+    if (!Object.prototype.hasOwnProperty.call(itemMetaByCode, codeLow)) {
+      itemMetaByCode[codeLow] = {
+        name: String(r['Material Name'] || '').trim(),
+        spek: String(r['Spesifikasi'] || '').trim(),
+        kategori: String(r['Kategori'] || '').trim(),
+        unit: String(r['Unit'] || '').trim(),
+        supplier: String(r['Supplier'] || '').trim()
+      };
+    }
+    const b = ensureBin(code, batch, lokasi, r);
+    if (b) b.masterQty += qty;
+  });
+
+  const mutSh = getSS().getSheetByName(MUTATIONS_SHEET);
+  if (mutSh && mutSh.getLastRow() >= 2) {
+    const data = mutSh.getDataRange().getValues();
+    const hdr = data[0] || MUTATION_HEADERS;
+    const touchBin = function (bin, deltaType, q, isPostCutOff) {
+      if (!bin) return;
+      if (isPostCutOff) {
+        bin.postCutOffCount++;
+        return;
+      }
+      if (deltaType === 'IN') bin.inQty += q;
+      else if (deltaType === 'OUT') bin.outQty += q;
+      else if (deltaType === 'REJECT') bin.rejectQty += q;
+      else if (deltaType === 'MOVE_IN') bin.moveInQty += q;
+      else if (deltaType === 'MOVE_OUT') bin.moveOutQty += q;
+      bin.mutCount++;
+    };
+
+    for (let i = 1; i < data.length; i++) {
+      const m = mutationRowToObj(hdr, data[i]);
+      if (!m.mutId || m.status !== 'ACTIVE') continue;
+      if (sName && m.sheetName && m.sheetName !== sName) continue;
+      if (pid && m.periodId && m.periodId !== pid) continue;
+      const typ = String(m.type || '').toUpperCase();
+      const qty = Number(m.qty) || 0;
+      const code = String(m.code || '').trim();
+      if (!(qty > 0) || !code) continue;
+      const batch = String(m.batch || '').trim();
+      const fb = itemMetaByCode[normKeyText(code)] || {};
+      const seed = {
+        name: m.name || fb.name || '',
+        spek: m.spek || fb.spek || '',
+        kategori: m.kategori || fb.kategori || '',
+        unit: m.unit || fb.unit || '',
+        supplier: fb.supplier || ''
+      };
+      const effIso = m.effectiveAt || m.createdAt || '';
+      const effMs = effIso ? Date.parse(effIso) : 0;
+      const isPostCutOff = isFinite(cutOffMs) && effMs > 0 && effMs > cutOffMs;
+
+      if (typ === 'IN') {
+        touchBin(ensureBin(code, batch, m.toLokasi || m.fromLokasi, seed), 'IN', qty, isPostCutOff);
+      } else if (typ === 'OUT' || typ === 'REJECT') {
+        touchBin(ensureBin(code, batch, m.fromLokasi || m.toLokasi, seed), typ, qty, isPostCutOff);
+      } else if (typ === 'MOVE') {
+        touchBin(ensureBin(code, batch, m.fromLokasi, seed), 'MOVE_OUT', qty, isPostCutOff);
+        touchBin(ensureBin(code, batch, m.toLokasi, seed), 'MOVE_IN', qty, isPostCutOff);
+      }
+    }
+  }
+
+  binKeys.forEach(function (k) {
+    const b = binMap[k];
+    b.netDelta = b.inQty + b.moveInQty - b.outQty - b.rejectQty - b.moveOutQty;
+    b.projectedQty = b.masterQty + b.netDelta;
+  });
+
+  const enriched = [];
+  const seenBinKeys = {};
+  master.forEach(function (r) {
+    if (!r) return;
+    const code = String(r['Material Code'] || '').trim();
+    const batch = String(r['Batch'] || '').trim();
+    const lokasi = String(r['Lokasi'] || '').trim();
+    const bk = masterCompositeKey(code, batch, lokasi);
+    const bin = bk && Object.prototype.hasOwnProperty.call(binMap, bk) ? binMap[bk] : null;
+    const masterQty = Number(r['Stok Inventory']) || 0;
+    let mutNet = 0;
+    let projectedQty = masterQty;
+    if (bin && !Object.prototype.hasOwnProperty.call(seenBinKeys, bk)) {
+      seenBinKeys[bk] = true;
+      mutNet = bin.netDelta;
+      projectedQty = masterQty + mutNet;
+    }
+    const rowOut = {
+      'Material Code': r['Material Code'] !== undefined ? r['Material Code'] : '',
+      'Material Name': r['Material Name'] !== undefined ? r['Material Name'] : '',
+      'Spesifikasi': r['Spesifikasi'] !== undefined ? r['Spesifikasi'] : '',
+      'Kategori': r['Kategori'] !== undefined ? r['Kategori'] : '',
+      'Unit': r['Unit'] !== undefined ? r['Unit'] : '',
+      'Supplier': r['Supplier'] !== undefined ? r['Supplier'] : '',
+      'Batch': r['Batch'] !== undefined ? r['Batch'] : '',
+      'Lokasi': r['Lokasi'] !== undefined ? r['Lokasi'] : '',
+      'Tanggal Kedatangan': r['Tanggal Kedatangan'] !== undefined ? r['Tanggal Kedatangan'] : '',
+      'Stok Inventory': masterQty,
+      stokMaster: masterQty,
+      stokProyeksi: projectedQty,
+      stokSistem: projectedQty,
+      mutNet: mutNet
+    };
+    if (bin) {
+      if (bin.inQty) rowOut.mutIn = bin.inQty;
+      if (bin.outQty) rowOut.mutOut = bin.outQty;
+      if (bin.rejectQty) rowOut.mutReject = bin.rejectQty;
+      if (bin.moveInQty) rowOut.mutMoveIn = bin.moveInQty;
+      if (bin.moveOutQty) rowOut.mutMoveOut = bin.moveOutQty;
+      if (bin.mutCount) rowOut.mutCount = bin.mutCount;
+      if (bin.postCutOffCount) rowOut.postCutOffCount = bin.postCutOffCount;
+      const sumTx = formatMutSummaryBackend(bin);
+      if (sumTx) rowOut.mutSummary = sumTx;
+    }
+    enriched.push(rowOut);
+  });
+
+  binKeys.forEach(function (bk) {
+    if (Object.prototype.hasOwnProperty.call(seenBinKeys, bk)) return;
+    const b = binMap[bk];
+    if (!(b.mutCount > 0 || b.projectedQty > 0)) return;
+    seenBinKeys[bk] = true;
+    const extraRow = {
+      'Material Code': b.code,
+      'Material Name': b.name || b.code,
+      'Spesifikasi': b.spek || '',
+      'Kategori': b.kategori || '',
+      'Unit': b.unit || '',
+      'Supplier': b.supplier || '',
+      'Batch': b.batch || '',
+      'Lokasi': b.lokasi || '',
+      'Tanggal Kedatangan': '',
+      'Stok Inventory': 0,
+      stokMaster: 0,
+      stokProyeksi: b.projectedQty,
+      stokSistem: b.projectedQty,
+      mutIn: b.inQty,
+      mutOut: b.outQty,
+      mutReject: b.rejectQty,
+      mutMoveIn: b.moveInQty,
+      mutMoveOut: b.moveOutQty,
+      mutNet: b.netDelta,
+      mutCount: b.mutCount,
+      postCutOffCount: b.postCutOffCount,
+      mutSummary: formatMutSummaryBackend(b),
+      fromLedger: true
+    };
+    if (!masterCodes[normKeyText(b.code)]) extraRow.isNewItem = true;
+    enriched.push(extraRow);
+  });
+
+  return enriched;
+}
+
 // Satu sesi bersama aktif per gudang; bila sudah ada, operator lain otomatis bergabung ke sesi itu.
 function handleSharedStart(body, auth) {
   const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const sh = getOrCreateSheet(SESSIONS_SHEET, SESSION_HEADERS);
   const sessHeaders = ensureSessionHeaders(sh);
   const idxSid = findHeaderCol(sessHeaders, 'sessionId', 0);
@@ -2912,19 +3277,15 @@ function handleSharedStart(body, auth) {
   const sessionId = Utilities.getUuid();
   const now = new Date().toISOString();
   const cfg = getServerConfig();
+  const activePer = ensureActivePeriodBackend(sheetName, auth.username);
   const mSh = getSS().getSheetByName(sheetName);
   const rawMaster = mSh ? sheetToObjects(mSh) : [];
-  const compactMaster = rawMaster.map(r => ({
-    'Material Code': r['Material Code'] !== undefined ? r['Material Code'] : '',
-    'Material Name': r['Material Name'] !== undefined ? r['Material Name'] : '',
-    'Spesifikasi': r['Spesifikasi'] !== undefined ? r['Spesifikasi'] : '',
-    'Unit': r['Unit'] !== undefined ? r['Unit'] : '',
-    'Supplier': r['Supplier'] !== undefined ? r['Supplier'] : '',
-    'Batch': r['Batch'] !== undefined ? r['Batch'] : '',
-    'Lokasi': r['Lokasi'] !== undefined ? r['Lokasi'] : '',
-    'Tanggal Kedatangan': r['Tanggal Kedatangan'] !== undefined ? r['Tanggal Kedatangan'] : '',
-    'Stok Inventory': Number(r['Stok Inventory']) || 0
-  }));
+  const compactMaster = applyPeriodMutationsToMasterBackend(
+    sheetName,
+    rawMaster,
+    activePer ? activePer.periodId : '',
+    now
+  );
   let baselineJson = '[]';
   let hasBaseline = false;
   if (compactMaster.length) {
@@ -2943,6 +3304,7 @@ function handleSharedStart(body, auth) {
     tolerancePercent: cfg.tolerancePercent,
     blindCount: cfg.blindCount,
     requireTag: !!body.requireTag,
+    periodId: activePer ? activePer.periodId : '',
     cutOffAt: now,
     hasBaseline: hasBaseline,
     totalMasterCount: compactMaster.length
@@ -2993,6 +3355,9 @@ function handleSharedAbort(body, auth) {
 }
 function handleSharedList(body) {
   const sheetName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sheetName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
   const sh = getSS().getSheetByName(SESSIONS_SHEET);
   if (!sh || sh.getLastRow() < 2) return { ok: true, sessions: [] };
   const headers = sh.getRange(1, 1, 1, Math.max(SESSION_BASE_COLS, sh.getLastColumn())).getValues()[0];
@@ -3185,19 +3550,22 @@ function handleSharedPush(body, auth) {
   return { ok: true, seq: seq, accepted: accepted, rejected: rejected, rejectReasons: rejectReasons };
 }
 
-// Rekonstruksi hasil akhir Sesi Bersama secara otoritatif di server dari baseline Master (atau Master live) + _Counts.
-function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baselineMaster) {
+// Rekonstruksi hasil akhir Sesi Bersama secara otoritatif di server dari baseline Master (atau Master live + proyeksi mutasi) + _Counts.
+function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baselineMaster, docConfig) {
   let master = Array.isArray(baselineMaster) && baselineMaster.length ? baselineMaster : null;
   if (!master) {
     const mSh = getSS().getSheetByName(sheetName);
-    master = mSh ? sheetToObjects(mSh) : [];
+    const rawMaster = mSh ? sheetToObjects(mSh) : [];
+    const pid = docConfig && docConfig.periodId ? String(docConfig.periodId) : '';
+    const cutOffAt = docConfig && docConfig.cutOffAt ? String(docConfig.cutOffAt) : '';
+    master = applyPeriodMutationsToMasterBackend(sheetName, rawMaster, pid, cutOffAt);
   }
   const keyOf = (c, b, l) => normKeyText(c) + '\u0001' + normKeyText(b) + '\u0001' + normKeyText(l);
 
   const rows = master.map(r => {
     const out = {};
     Object.keys(r).forEach(k => { out[k] = r[k]; });
-    out.stokSistem = Number(r['Stok Inventory'] !== undefined ? r['Stok Inventory'] : r.stokSistem) || 0;
+    out.stokSistem = Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
     out.stokFisik = '';
     out.calcNote = '';
     return out;
@@ -3399,7 +3767,7 @@ function handleSharedFinish(body, auth) {
   const srvCfg = getServerConfig();
   const tol = resolveTolerance(docCfg.tolerancePercent, srvCfg.tolerancePercent);
 
-  let finalRows = shBuildAuthoritativeRows(meta.sheetName, sessionId, tol, baselineRows);
+  let finalRows = shBuildAuthoritativeRows(meta.sheetName, sessionId, tol, baselineRows, docCfg);
   // Lampirkan anotasi alasan selisih & konfirmasi hitung ulang bila dikirim klien (tidak mengubah angka qty otoritatif).
   if (Array.isArray(finalRows) && body.rowAnnotations && typeof body.rowAnnotations === 'object') {
     const ann = body.rowAnnotations;
@@ -3436,6 +3804,8 @@ function handleSharedFinish(body, auth) {
   docCfg.finishedAt = now;
   docCfg.finishedBy = auth.username;
   if (!docCfg.cutOffAt) docCfg.cutOffAt = now;
+  docCfg.cachedStats = computeSessionStats(finalRows, tol);
+  docCfg.cachedParticipants = extractSessionParticipants(finalRows, meta.creator || auth.username).participants;
 
   sh.getRange(meta.row, idxSt + 1).setValue('final');
   sh.getRange(meta.row, idxDc + 1).setValue(JSON.stringify(docCfg));
@@ -3548,4 +3918,538 @@ function SHARED_bersihkanCounts() {
   let removed = 0;
   for (let i = ids.length - 1; i >= 0; i--) { if (old[ids[i][0]]) { safeDeleteRow(cs, i + 2); removed++; } }
   Logger.log('SHARED_bersihkanCounts: ' + removed + ' catatan dihapus.');
+}
+
+// ============================================================
+//  LEDGER MUTASI HARIAN (_Mutasi, _Periods, _Mutasi_Arsip)
+// ============================================================
+const MUT_CACHE_TTL = 21600;
+
+function bumpMutCacheVer(sheetName) {
+  const s = safeSheetName(sheetName);
+  const ver = String(Date.now());
+  try {
+    PropertiesService.getScriptProperties().setProperty('mutver_' + s, ver);
+    CacheService.getScriptCache().put('mutver_' + s, ver, MUT_CACHE_TTL);
+  } catch (e) {}
+  return ver;
+}
+
+function getMutCacheVer(sheetName) {
+  const s = safeSheetName(sheetName);
+  try {
+    const c = CacheService.getScriptCache().get('mutver_' + s);
+    if (c) return String(c);
+    const p = PropertiesService.getScriptProperties().getProperty('mutver_' + s);
+    if (p) {
+      CacheService.getScriptCache().put('mutver_' + s, p, MUT_CACHE_TTL);
+      return String(p);
+    }
+  } catch (e) {}
+  return '0';
+}
+
+function formatPeriodSeqId(existingList) {
+  const tz = getSpreadsheetTz();
+  const ym = Utilities.formatDate(new Date(), tz, 'yyyyMM');
+  const prefix = 'PRD-' + ym + '-';
+  let maxSeq = 0;
+  const used = {};
+  (existingList || []).forEach(p => {
+    const pid = String(p.periodId || '');
+    used[pid] = true;
+    if (pid.indexOf(prefix) === 0) {
+      const n = Number(pid.slice(prefix.length));
+      if (isFinite(n) && n > maxSeq) maxSeq = n;
+    }
+  });
+  let seq = maxSeq + 1;
+  let candidate = prefix + String(seq).padStart(2, '0');
+  while (used[candidate]) {
+    seq++;
+    candidate = prefix + String(seq).padStart(2, '0');
+  }
+  return candidate;
+}
+
+function readPeriodsList(sheetNameFilter) {
+  const sh = getSS().getSheetByName(PERIODS_SHEET);
+  if (!sh || sh.getLastRow() < 2) return [];
+  const data = sh.getDataRange().getValues();
+  const hdr = data[0] || PERIOD_HEADERS;
+  const iPid = findHeaderCol(hdr, 'periodId', 0);
+  const iSh = findHeaderCol(hdr, 'sheetName', 1);
+  const iSt = findHeaderCol(hdr, 'status', 2);
+  const iOa = findHeaderCol(hdr, 'openedAt', 3);
+  const iOb = findHeaderCol(hdr, 'openedBy', 4);
+  const iCa = findHeaderCol(hdr, 'closedAt', 5);
+  const iCb = findHeaderCol(hdr, 'closedBy', 6);
+  const iCr = findHeaderCol(hdr, 'closeReason', 7);
+  const out = [];
+  for (let r = 1; r < data.length; r++) {
+    const row = data[r];
+    const pid = String(row[iPid] || '').trim();
+    const sName = String(row[iSh] || '').trim();
+    if (!pid) continue;
+    if (sheetNameFilter && sName !== sheetNameFilter) continue;
+    out.push({
+      rowNum: r + 1,
+      periodId: pid,
+      sheetName: sName,
+      status: String(row[iSt] || 'OPEN').toUpperCase(),
+      openedAt: toIsoSafe(row[iOa]),
+      openedBy: String(row[iOb] || ''),
+      closedAt: toIsoSafe(row[iCa]),
+      closedBy: String(row[iCb] || ''),
+      closeReason: String(row[iCr] || '')
+    });
+  }
+  return out;
+}
+
+function ensureActivePeriodBackend(sheetName, actorUsername) {
+  const sName = safeSheetName(sheetName);
+  const sh = getOrCreateSheet(PERIODS_SHEET, PERIOD_HEADERS);
+  const allForSheet = readPeriodsList(sName);
+  const active = allForSheet.find(p => p.status === 'OPEN');
+  if (active) return active;
+
+  const allPeriods = readPeriodsList('');
+  const newPid = formatPeriodSeqId(allPeriods);
+  const now = new Date().toISOString();
+  const by = String(actorUsername || 'system');
+  sh.appendRow([newPid, sName, 'OPEN', now, by, '', '', '']);
+  try {
+    const lr = sh.getLastRow();
+    sh.getRange(lr, 1, 1, PERIOD_HEADERS.length).setNumberFormat('@');
+  } catch (e) {}
+  return {
+    rowNum: sh.getLastRow(),
+    periodId: newPid,
+    sheetName: sName,
+    status: 'OPEN',
+    openedAt: now,
+    openedBy: by,
+    closedAt: '',
+    closedBy: '',
+    closeReason: ''
+  };
+}
+
+function archivePeriodMutationsBackend(sheetName, periodId) {
+  const sName = safeSheetName(sheetName);
+  const mutSh = getSS().getSheetByName(MUTATIONS_SHEET);
+  if (!mutSh || mutSh.getLastRow() < 2) return 0;
+
+  const data = mutSh.getDataRange().getValues();
+  const hdr = data[0] || MUTATION_HEADERS;
+  const iPid = findHeaderCol(hdr, 'periodId', 1);
+  const iSh = findHeaderCol(hdr, 'sheetName', 2);
+  const toArchive = [];
+  const rowNumsDesc = [];
+
+  for (let r = data.length - 1; r >= 1; r--) {
+    const row = data[r];
+    if (String(row[iSh] || '') !== sName) continue;
+    if (periodId && String(row[iPid] || '') !== periodId) continue;
+    toArchive.push(row.slice(0, MUTATION_HEADERS.length));
+    rowNumsDesc.push(r + 1);
+  }
+  if (!toArchive.length) return 0;
+
+  toArchive.reverse();
+  const archSh = getOrCreateSheet(ARCHIVE_SHEET, MUTATION_HEADERS);
+  const startRow = Math.max(2, archSh.getLastRow() + 1);
+  archSh.getRange(startRow, 1, toArchive.length, MUTATION_HEADERS.length).setValues(toArchive);
+  rowNumsDesc.forEach(rn => safeDeleteRow(mutSh, rn));
+  bumpMutCacheVer(sName);
+  return toArchive.length;
+}
+
+function rotateWarehousePeriodBackend(sheetName, auth, reason) {
+  const sName = safeSheetName(sheetName);
+  const sh = getOrCreateSheet(PERIODS_SHEET, PERIOD_HEADERS);
+  const forSheet = readPeriodsList(sName);
+  const openOnes = forSheet.filter(p => p.status === 'OPEN');
+  const now = new Date().toISOString();
+  const actor = (auth && auth.username) || 'system';
+  const closeRsn = sanitizeCell(String(reason || 'TUTUP_PERIODE').trim().slice(0, 120));
+  let closedId = '';
+  let archivedCount = 0;
+
+  openOnes.forEach(op => {
+    closedId = op.periodId;
+    sh.getRange(op.rowNum, 3).setValue('CLOSED');
+    sh.getRange(op.rowNum, 6).setValue(now);
+    sh.getRange(op.rowNum, 7).setValue(actor);
+    sh.getRange(op.rowNum, 8).setValue(closeRsn);
+    archivedCount += archivePeriodMutationsBackend(sName, op.periodId);
+  });
+
+  const allPeriods = readPeriodsList('');
+  const newPid = formatPeriodSeqId(allPeriods);
+  sh.appendRow([newPid, sName, 'OPEN', now, actor, '', '', '']);
+  try {
+    sh.getRange(sh.getLastRow(), 1, 1, PERIOD_HEADERS.length).setNumberFormat('@');
+  } catch (e) {}
+  bumpMutCacheVer(sName);
+  return {
+    closedPeriodId: closedId,
+    archivedCount: archivedCount,
+    newPeriod: {
+      periodId: newPid,
+      sheetName: sName,
+      status: 'OPEN',
+      openedAt: now,
+      openedBy: actor
+    }
+  };
+}
+
+function handleListPeriods(body) {
+  const sName = body.sheetName ? safeSheetName(body.sheetName) : '';
+  if (sName && isReservedSheetName(sName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const list = readPeriodsList(sName);
+  list.sort((a, b) => (Date.parse(b.openedAt) || 0) - (Date.parse(a.openedAt) || 0));
+  const active = list.find(p => p.status === 'OPEN') || null;
+  return { ok: true, periods: list, activePeriod: active };
+}
+
+function handleClosePeriod(body, auth) {
+  if (!body.sheetName) return { ok: false, error: 'sheetName wajib diisi' };
+  const sName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const reason = String(body.reason || 'TUTUP_PERIODE').trim().slice(0, 120);
+  const rot = rotateWarehousePeriodBackend(sName, auth, reason);
+  appendAuditLog(auth, 'closePeriod', sName, 'closed=' + (rot.closedPeriodId || '-') + ', archived=' + rot.archivedCount + ', new=' + rot.newPeriod.periodId);
+  return {
+    ok: true,
+    closedPeriodId: rot.closedPeriodId,
+    archivedCount: rot.archivedCount,
+    newPeriod: rot.newPeriod
+  };
+}
+
+function clampEffectiveAtBackend(rawIso, nowDate) {
+  const nowMs = nowDate.getTime();
+  const parsedIso = toIsoSafe(rawIso);
+  if (!parsedIso) return nowDate.toISOString();
+  const ms = Date.parse(parsedIso);
+  if (!isFinite(ms)) return nowDate.toISOString();
+  // Cegah clock skew HP > 10 menit ke depan atau backdate > 365 hari
+  if (ms > nowMs + 10 * 60000) return nowDate.toISOString();
+  if (ms < nowMs - 365 * 86400000) return nowDate.toISOString();
+  return new Date(ms).toISOString();
+}
+
+function mutationRowToObj(hdr, row) {
+  const idx = (name, fb) => findHeaderCol(hdr, name, fb);
+  return {
+    mutId: String(row[idx('mutId', 0)] || ''),
+    periodId: String(row[idx('periodId', 1)] || ''),
+    sheetName: String(row[idx('sheetName', 2)] || ''),
+    type: String(row[idx('type', 3)] || '').toUpperCase(),
+    code: String(row[idx('code', 4)] || ''),
+    name: String(row[idx('name', 5)] || ''),
+    spek: String(row[idx('spek', 6)] || ''),
+    unit: String(row[idx('unit', 7)] || ''),
+    kategori: String(row[idx('kategori', 8)] || ''),
+    batch: String(row[idx('batch', 9)] || ''),
+    fromLokasi: String(row[idx('fromLokasi', 10)] || ''),
+    toLokasi: String(row[idx('toLokasi', 11)] || ''),
+    qty: Number(row[idx('qty', 12)]) || 0,
+    refNo: String(row[idx('refNo', 13)] || ''),
+    reason: String(row[idx('reason', 14)] || ''),
+    note: String(row[idx('note', 15)] || ''),
+    status: String(row[idx('status', 16)] || 'ACTIVE').toUpperCase(),
+    createdAt: toIsoSafe(row[idx('createdAt', 17)]),
+    createdBy: String(row[idx('createdBy', 18)] || ''),
+    effectiveAt: toIsoSafe(row[idx('effectiveAt', 19)]),
+    voidedAt: toIsoSafe(row[idx('voidedAt', 20)]),
+    voidedBy: String(row[idx('voidedBy', 21)] || ''),
+    voidReason: String(row[idx('voidReason', 22)] || '')
+  };
+}
+
+function handlePushMutations(body, auth) {
+  if (!body.sheetName) return { ok: false, error: 'sheetName wajib diisi' };
+  const sName = safeSheetName(body.sheetName);
+  if (isReservedSheetName(sName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const rawList = Array.isArray(body.entries) ? body.entries.slice(0, MUT_MAX_PUSH) : [];
+  const activePer = ensureActivePeriodBackend(sName, auth.username);
+  if (!rawList.length) {
+    return { ok: true, periodId: activePer.periodId, accepted: [], rejected: [], rejectReasons: {}, mutVer: getMutCacheVer(sName) };
+  }
+
+  const mutSh = getOrCreateSheet(MUTATIONS_SHEET, MUTATION_HEADERS);
+  const existingIds = {};
+  if (mutSh.getLastRow() > 1) {
+    const idVals = mutSh.getRange(2, 1, mutSh.getLastRow() - 1, 1).getValues();
+    for (let i = 0; i < idVals.length; i++) {
+      const id = String(idVals[i][0] || '').trim();
+      if (id) existingIds[id] = true;
+    }
+  }
+
+  const nowDate = new Date();
+  const nowIso = nowDate.toISOString();
+  const allowedTypes = { IN: true, OUT: true, MOVE: true, REJECT: true };
+  const accepted = [];
+  const rejected = [];
+  const rejectReasons = {};
+  const appends = [];
+  const createdObjects = [];
+  const seenBatch = {};
+
+  rawList.forEach(function (e) {
+    const mutId = String((e && e.mutId) || '').trim();
+    if (!/^[A-Za-z0-9_-]{8,64}$/.test(mutId)) {
+      rejected.push(mutId || 'invalid');
+      rejectReasons[mutId || 'invalid'] = 'ID mutasi tidak valid';
+      return;
+    }
+    if (existingIds[mutId] || seenBatch[mutId]) {
+      accepted.push(mutId); // idempotent duplicate
+      return;
+    }
+    seenBatch[mutId] = true;
+
+    const typ = String((e && e.type) || '').trim().toUpperCase();
+    const code = String((e && e.code) || '').trim().slice(0, 100);
+    const qty = Number(e && e.qty);
+    let fromLok = String((e && e.fromLokasi) || '').trim().slice(0, 100);
+    let toLok = String((e && e.toLokasi) || '').trim().slice(0, 100);
+
+    if (!allowedTypes[typ]) {
+      rejected.push(mutId);
+      rejectReasons[mutId] = 'Jenis mutasi harus IN, OUT, MOVE, atau REJECT';
+      return;
+    }
+    if (!code) {
+      rejected.push(mutId);
+      rejectReasons[mutId] = 'Material Code wajib diisi';
+      return;
+    }
+    if (!isFinite(qty) || qty <= 0) {
+      rejected.push(mutId);
+      rejectReasons[mutId] = 'Qty mutasi harus lebih besar dari 0';
+      return;
+    }
+    if (typ === 'IN') {
+      if (!toLok && fromLok) { toLok = fromLok; fromLok = ''; }
+      if (!toLok) { rejected.push(mutId); rejectReasons[mutId] = 'Lokasi tujuan wajib diisi untuk Barang Masuk'; return; }
+      fromLok = '';
+    } else if (typ === 'OUT' || typ === 'REJECT') {
+      if (!fromLok && toLok) { fromLok = toLok; toLok = ''; }
+      if (!fromLok) { rejected.push(mutId); rejectReasons[mutId] = 'Lokasi asal wajib diisi'; return; }
+      toLok = '';
+    } else if (typ === 'MOVE') {
+      if (!fromLok || !toLok) { rejected.push(mutId); rejectReasons[mutId] = 'Lokasi asal dan tujuan wajib diisi untuk Pindah Rak'; return; }
+      if (normKeyText(fromLok) === normKeyText(toLok)) { rejected.push(mutId); rejectReasons[mutId] = 'Lokasi asal dan tujuan tidak boleh sama'; return; }
+    }
+
+    const periodId = String(activePer.periodId);
+    const effIso = clampEffectiveAtBackend(e.effectiveAt || e.createdAt, nowDate);
+    const name = String(e.name || '').trim().slice(0, 200);
+    const spek = String(e.spek || '').trim().slice(0, 200);
+    const unit = String(e.unit || '').trim().slice(0, 30);
+    const kategori = String(e.kategori || '').trim().slice(0, 80);
+    const batch = String(e.batch || '').trim().slice(0, 100);
+    const refNo = String(e.refNo || '').trim().slice(0, 80);
+    const reason = String(e.reason || '').trim().slice(0, 120);
+    const note = String(e.note || '').trim().slice(0, 250);
+    const actor = String((auth && auth.username) || e.createdBy || '');
+
+    appends.push([
+      mutId,
+      periodId,
+      sanitizeCell(sName),
+      typ,
+      sanitizeCell(code),
+      sanitizeCell(name),
+      sanitizeCell(spek),
+      sanitizeCell(unit),
+      sanitizeCell(kategori),
+      sanitizeCell(batch),
+      sanitizeCell(fromLok),
+      sanitizeCell(toLok),
+      qty,
+      sanitizeCell(refNo),
+      sanitizeCell(reason),
+      sanitizeCell(note),
+      'ACTIVE',
+      nowIso,
+      actor,
+      effIso,
+      '',
+      '',
+      ''
+    ]);
+    createdObjects.push({
+      mutId: mutId, periodId: periodId, sheetName: sName, type: typ, code: code,
+      name: name, spek: spek, unit: unit, kategori: kategori, batch: batch,
+      fromLokasi: fromLok, toLokasi: toLok, qty: qty, refNo: refNo, reason: reason, note: note,
+      status: 'ACTIVE', createdAt: nowIso, createdBy: actor, effectiveAt: effIso,
+      voidedAt: '', voidedBy: '', voidReason: ''
+    });
+    accepted.push(mutId);
+  });
+
+  if (appends.length) {
+    const startRow = Math.max(2, mutSh.getLastRow() + 1);
+    mutSh.getRange(startRow, 1, appends.length, 12).setNumberFormat('@');
+    mutSh.getRange(startRow, 13, appends.length, 1).setNumberFormat('#,##0.##');
+    mutSh.getRange(startRow, 14, appends.length, 10).setNumberFormat('@');
+    mutSh.getRange(startRow, 1, appends.length, MUTATION_HEADERS.length).setValues(appends);
+    bumpMutCacheVer(sName);
+    appendAuditLog(auth, 'pushMutations', sName, 'count=' + appends.length + ', period=' + activePer.periodId);
+  }
+
+  return {
+    ok: true,
+    periodId: activePer.periodId,
+    accepted: accepted,
+    rejected: rejected,
+    rejectReasons: rejectReasons,
+    mutations: createdObjects,
+    mutVer: getMutCacheVer(sName)
+  };
+}
+
+function handleVoidMutation(body, auth) {
+  const mutId = String(body.mutId || '').trim();
+  if (!mutId) return { ok: false, error: 'mutId wajib diisi' };
+  const reason = String(body.voidReason || body.reason || 'Dibatalkan operator').trim().slice(0, 160);
+  const mutSh = getSS().getSheetByName(MUTATIONS_SHEET);
+  if (!mutSh || mutSh.getLastRow() < 2) return { ok: false, code: 'NOT_FOUND', error: 'Mutasi tidak ditemukan' };
+
+  const data = mutSh.getDataRange().getValues();
+  const hdr = data[0] || MUTATION_HEADERS;
+  const iId = findHeaderCol(hdr, 'mutId', 0);
+  const iSh = findHeaderCol(hdr, 'sheetName', 2);
+  const iSt = findHeaderCol(hdr, 'status', 16);
+  const iCb = findHeaderCol(hdr, 'createdBy', 18);
+  const iVa = findHeaderCol(hdr, 'voidedAt', 20);
+  const iVb = findHeaderCol(hdr, 'voidedBy', 21);
+  const iVr = findHeaderCol(hdr, 'voidReason', 22);
+
+  for (let r = 1; r < data.length; r++) {
+    if (String(data[r][iId] || '').trim() === mutId) {
+      const curSt = String(data[r][iSt] || 'ACTIVE').toUpperCase();
+      const creator = String(data[r][iCb] || '').trim();
+      const sName = String(data[r][iSh] || '').trim();
+      if (auth.role !== 'admin' && creator.toLowerCase() !== String(auth.username || '').toLowerCase()) {
+        return { ok: false, code: 'FORBIDDEN', error: 'Hanya pembuat mutasi atau Admin yang dapat membatalkan.' };
+      }
+      if (curSt === 'VOID') {
+        return { ok: true, already: true, mutId: mutId, voidedAt: toIsoSafe(data[r][iVa]), voidedBy: String(data[r][iVb] || '') };
+      }
+      const now = new Date().toISOString();
+      const rowNum = r + 1;
+      mutSh.getRange(rowNum, iSt + 1).setValue('VOID');
+      mutSh.getRange(rowNum, iVa + 1).setValue(now);
+      mutSh.getRange(rowNum, iVb + 1).setValue(auth.username);
+      mutSh.getRange(rowNum, iVr + 1).setValue(sanitizeCell(reason));
+      bumpMutCacheVer(sName);
+      appendAuditLog(auth, 'voidMutation', sName || mutId, 'mutId=' + mutId + ', reason=' + reason);
+      return { ok: true, mutId: mutId, voidedAt: now, voidedBy: auth.username, voidReason: reason, mutVer: getMutCacheVer(sName) };
+    }
+  }
+  return { ok: false, code: 'NOT_FOUND', error: 'Mutasi tidak ditemukan' };
+}
+
+function handleListMutations(body) {
+  const sName = body.sheetName ? safeSheetName(body.sheetName) : '';
+  if (sName && isReservedSheetName(sName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const periods = sName ? readPeriodsList(sName) : [];
+  const activePer = periods.find(p => p.status === 'OPEN') || null;
+  let targetPeriodId = body.periodId ? String(body.periodId).trim() : '';
+  if (!targetPeriodId && body.activeOnly && activePer) {
+    targetPeriodId = activePer.periodId;
+  }
+  const typeFilter = body.type ? String(body.type).trim().toUpperCase() : '';
+  const statusFilter = body.status ? String(body.status).trim().toUpperCase() : 'ALL';
+  const includeArchive = !!body.includeArchive;
+  const maxLimit = Math.min(5000, Math.max(1, Number(body.limit) || 2000));
+
+  const collectFromSheet = (shObj) => {
+    const out = [];
+    if (!shObj || shObj.getLastRow() < 2) return out;
+    const data = shObj.getDataRange().getValues();
+    const hdr = data[0] || MUTATION_HEADERS;
+    for (let r = 1; r < data.length; r++) {
+      const m = mutationRowToObj(hdr, data[r]);
+      if (!m.mutId) continue;
+      if (sName && m.sheetName !== sName) continue;
+      if (targetPeriodId && m.periodId !== targetPeriodId) continue;
+      if (typeFilter && m.type !== typeFilter) continue;
+      if (statusFilter !== 'ALL' && m.status !== statusFilter) continue;
+      out.push(m);
+    }
+    return out;
+  };
+
+  let items = collectFromSheet(getSS().getSheetByName(MUTATIONS_SHEET));
+  if (includeArchive) {
+    items = items.concat(collectFromSheet(getSS().getSheetByName(ARCHIVE_SHEET)));
+  }
+  items.sort((a, b) => (Date.parse(b.effectiveAt || b.createdAt) || 0) - (Date.parse(a.effectiveAt || a.createdAt) || 0));
+  const total = items.length;
+  if (items.length > maxLimit) items = items.slice(0, maxLimit);
+
+  return {
+    ok: true,
+    mutations: items,
+    total: total,
+    activePeriod: activePer,
+    mutVer: sName ? getMutCacheVer(sName) : '0'
+  };
+}
+
+function handleGetMutationSummary(body) {
+  const sName = body.sheetName ? safeSheetName(body.sheetName) : '';
+  if (sName && isReservedSheetName(sName)) {
+    return { ok: false, code: 'FORBIDDEN', error: RESERVED_SHEET_ERROR };
+  }
+  const periods = sName ? readPeriodsList(sName) : [];
+  const activePer = periods.find(p => p.status === 'OPEN') || null;
+  const tz = getSpreadsheetTz();
+  const todayStr = Utilities.formatDate(new Date(), tz, 'yyyy-MM-dd');
+  const res = handleListMutations({ sheetName: sName, periodId: activePer ? activePer.periodId : '', status: 'ACTIVE', limit: 5000 });
+  const list = res.mutations || [];
+  let inQty = 0, outQty = 0, moveQty = 0, rejectQty = 0, todayCount = 0;
+  list.forEach(m => {
+    if (m.type === 'IN') inQty += m.qty;
+    else if (m.type === 'OUT') outQty += m.qty;
+    else if (m.type === 'MOVE') moveQty += m.qty;
+    else if (m.type === 'REJECT') rejectQty += m.qty;
+    const iso = m.effectiveAt || m.createdAt;
+    if (iso) {
+      try {
+        if (Utilities.formatDate(new Date(iso), tz, 'yyyy-MM-dd') === todayStr) todayCount++;
+      } catch (e) {}
+    }
+  });
+  return {
+    ok: true,
+    sheetName: sName,
+    activePeriod: activePer,
+    mutVer: res.mutVer,
+    summary: {
+      totalActive: list.length,
+      todayCount: todayCount,
+      inQty: inQty,
+      outQty: outQty,
+      moveQty: moveQty,
+      rejectQty: rejectQty
+    }
+  };
 }

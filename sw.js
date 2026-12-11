@@ -1,7 +1,19 @@
-const CACHE_NAME = 'rdi-sto-v4.77';
+const CACHE_NAME = 'sto-app-v5.2.0';
 const APP_SHELL = [
   './',
   './index.html',
+  './offline.html',
+  './styles/app.css',
+  './js/core/config.js',
+  './js/core/storage.js',
+  './js/core/api.js',
+  './js/core/projection.js',
+  './js/core/events.js',
+  './js/features/sampling.js',
+  './js/features/mutations.js',
+  './js/features/reports-upload.js',
+  './js/features/dashboard.js',
+  './js/features/app.js',
   './manifest.json',
   './icon.svg',
   './pwa-192x192.png',
@@ -44,7 +56,7 @@ self.addEventListener('fetch', (event) => {
   if (url.origin !== self.location.origin) return;
   if (url.pathname === '/app-config.json') return;
 
-  // Navigation requests (HTML shell): Network-First with cache fallback for offline support
+  // Navigation requests (HTML shell): Network-First with cache & offline fallback
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
     event.respondWith(
       fetch(req)
@@ -58,12 +70,16 @@ self.addEventListener('fetch', (event) => {
           }
           return res;
         })
-        .catch(() => caches.match('./index.html').then((hit) => hit || caches.match('./')))
+        .catch(() =>
+          caches.match('./index.html')
+            .then((hit) => hit || caches.match('./'))
+            .then((hit) => hit || caches.match('./offline.html'))
+        )
     );
     return;
   }
 
-  // Same-origin static assets (JS libs, manifest, icons): Cache-First + background refresh
+  // Same-origin static assets (CSS, JS modules, libs, manifest, icons): Cache-First + background refresh
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetchPromise = fetch(req)

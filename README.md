@@ -2,7 +2,7 @@
 
 **RDI-STO** adalah aplikasi di HP untuk **menghitung stok fisik gudang** (*stock opname* atau STO) dan membandingkannya dengan stok di sistem. Hasilnya langsung berupa daftar selisih, nilai akurasi (**IRA**), dan laporan PDF/Excel. Dibuat untuk PT Rayard Deli Indonesia.
 
-- **Versi aplikasi:** 4.51 · **Versi backend (`Code.gs`):** v4.2
+- **Versi aplikasi:** 4.51 · **Versi backend (`Code.gs`):** v3.7
 - **Bahasa:** Indonesia · **Jenis:** PWA (bisa dipasang di layar utama HP, tetap jalan saat sinyal putus)
 - **Cocok untuk:** gudang yang barangnya punya **kode, batch, dan lokasi rak**
 
@@ -200,7 +200,7 @@ Contoh: 20 barang dihitung, 19 sesuai atau dalam toleransi → IRA **95%**. Bara
 - Saat sinyal kembali, data terkirim otomatis. Banner peringatan muncul begitu HP offline.
 - Sesi yang belum selesai bisa dilanjutkan (dari banner **Lanjutkan**), bahkan tanpa jaringan.
 - Sesi yang sudah **Selesai** tidak bisa kembali menjadi draft.
-- Hasil sesi yang besar dikompresi (`__v:2`) dan otomatis dipecah ke beberapa kolom di Sheets (maksimal hingga **2.880.000 karakter** / 60 kolom).
+- Hasil sesi yang besar otomatis dipecah ke beberapa kolom di Sheets (maksimal sekitar 240.000 karakter).
 
 **Diagram penyimpanan data:**
 
@@ -252,8 +252,8 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 6. Disarankan: pasang trigger harian untuk `cleanupExpiredTokens()`.
 
 ### Aplikasi (frontend)
-1. URL `/exec` utama sudah tertanam pada konstanta `CLOUD_URL` di `index.html` agar operator cukup langsung login (bisa diganti di `index.html`, menu **Pengaturan → Cloud Sync URL**, atau env `STO_CLOUD_URL` bila memakai `server.js`).
-2. Taruh isi repo di hosting statis, misalnya **GitHub Pages** (Settings → Pages, branch `main`), atau jalankan lokal dengan `npm install` lalu `npm start` (server Express di port `3000`, hanya menyajikan aset frontend publik).
+1. Ubah konstanta `CLOUD_URL` di `index.html` ke URL `/exec` Anda (atau isi di menu Pengaturan → Cloud Sync URL).
+2. Taruh isi repo di hosting statis, misalnya **GitHub Pages** (Settings → Pages, branch `main`), atau jalankan sendiri: `npm install` lalu `npm start` (server Express di port 3000).
 3. Setiap rilis, **naikkan nama cache di `sw.js`** (`rdi-sto-vX.YY`) supaya HP mengambil versi baru.
 
 ### Akun dan keamanan
@@ -274,7 +274,7 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 | Hitungan teman tidak muncul | HP-nya di latar belakang | Buka aplikasi di layar depan, sinkron dalam beberapa detik |
 | Lupa password admin | | Ubah password di `ADMIN_resetPassword()` lalu Run |
 
-**Batas yang perlu diketahui:** sinkron antar HP memakai pengecekan berkala (5–10 detik), bukan seketika. Nyaman untuk sekitar 2–8 HP bersamaan. Ukuran hasil satu sesi maksimal hingga **2.880.000 karakter** (kompresi `v2` + hingga 60 kolom di `_Sessions`).
+**Batas yang perlu diketahui:** sinkron antar HP memakai pengecekan berkala (5–10 detik), bukan seketika. Nyaman untuk sekitar 2–8 HP bersamaan. Ukuran hasil satu sesi maksimal sekitar 240.000 karakter.
 
 ---
 
@@ -282,14 +282,15 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 
 | Berkas | Fungsi |
 |---|---|
-| `index.html` | Seluruh aplikasi frontend (tampilan, logika STO, PDF/Excel, offline DB) |
-| `Code.gs` | Backend Google Apps Script v4.2 (login, master, sesi, Sesi Bersama, tabel laporan) |
-| `sw.js`, `manifest.json`, `*.png`, `icon.svg` | Agar bisa dipasang di HP (PWA) dan berjalan offline |
-| `xlsx.min.js`, `xlsx-worker.js`, `jspdf.min.js` | Parser/worker Excel dan generator laporan PDF |
-| `server.js`, `package.json`, `.env.example` | Server Express statis ber-allowlist + konfigurasi env `STO_CLOUD_URL` |
-| `README.md`, `agent.md` | Panduan pengguna/admin & panduan teknis untuk maintainer/AI agent |
+| `index.html` | Seluruh aplikasi (tampilan dan logika) |
+| `Code.gs` | Backend Google Apps Script (login, data, sesi, Sesi Bersama) |
+| `sw.js`, `manifest.json`, `*.png`, `icon.svg` | Agar bisa dipasang di HP dan jalan offline |
+| `xlsx.min.js`, `jspdf.min.js` | Library export Excel dan PDF |
+| `server.js`, `package.json` | Server lokal sederhana (opsional) |
+| `_uji/` | Skrip dan bukti pengujian |
+| `01_` s.d. `06_*.md` | Dokumen audit dan arah desain UI/UX |
 
-**Sheet di Google Sheets:** tab laporan (`_Ringkasan_STO`, `_Hasil_STO`), tab master per gudang, serta tab sistem (`_Sessions`, `_Counts`, `_Users`, `_Tokens`, `_Config`, `_AuditLog`).
+**Sheet di Google Sheets:** satu sheet per gudang (isi master), ditambah `_Sessions` (hasil sesi), `_Counts` (hitungan Sesi Bersama), `_Users` dan `_Tokens` (akun dan login).
 
 ## 12. Riwayat versi singkat
 

@@ -16,6 +16,7 @@ app.use((req, res, next) => {
 
 const PUBLIC_FILES = new Map([
   ['/manifest.json', { file: 'manifest.json', maxAge: 3600 }],
+  ['/offline.html', { file: 'offline.html', maxAge: 3600 }],
   ['/icon.svg', { file: 'icon.svg', maxAge: 86400 }],
   ['/pwa-192x192.png', { file: 'pwa-192x192.png', maxAge: 86400 }],
   ['/pwa-512x512.png', { file: 'pwa-512x512.png', maxAge: 86400 }],
@@ -25,6 +26,11 @@ const PUBLIC_FILES = new Map([
   ['/xlsx-worker.js', { file: 'xlsx-worker.js', maxAge: 86400 }],
   ['/jspdf.min.js', { file: 'jspdf.min.js', maxAge: 86400 }]
 ]);
+
+app.get('/app-config.json', (req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  res.json({ cloudSyncUrl: String(process.env.STO_CLOUD_URL || '').trim() });
+});
 
 app.get('/sw.js', (req, res) => {
   res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
@@ -38,10 +44,12 @@ for (const [routePath, meta] of PUBLIC_FILES.entries()) {
   });
 }
 
-app.get('/app-config.json', (req, res) => {
-  res.setHeader('Cache-Control', 'no-store');
-  res.json({ cloudSyncUrl: String(process.env.STO_CLOUD_URL || '').trim() });
-});
+app.use('/styles', express.static(path.join(__dirname, 'styles'), {
+  maxAge: 3600 * 1000
+}));
+app.use('/js', express.static(path.join(__dirname, 'js'), {
+  maxAge: 3600 * 1000
+}));
 
 app.get(['/', '/index.html'], (req, res) => {
   res.setHeader('Cache-Control', 'no-cache');

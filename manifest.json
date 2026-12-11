@@ -9,6 +9,23 @@
   "background_color": "#0A5DB0",
   "theme_color": "#0A5DB0",
   "orientation": "any",
+  "categories": ["business", "productivity"],
+  "shortcuts": [
+    {
+      "name": "Mulai Hitung STO",
+      "short_name": "Hitung",
+      "description": "Buka halaman Hitung STO",
+      "url": "/#hitung",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    },
+    {
+      "name": "Dasbor Analitik",
+      "short_name": "Dasbor",
+      "description": "Buka Dasbor Analitik Stok",
+      "url": "/#dasbor",
+      "icons": [{ "src": "/pwa-192x192.png", "sizes": "192x192", "type": "image/png" }]
+    }
+  ],
   "icons": [
     {
       "src": "/pwa-192x192.png",

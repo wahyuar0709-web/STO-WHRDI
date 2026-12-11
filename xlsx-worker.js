@@ -57,12 +57,81 @@ function parseSafeDate(v) {
   return isNaN(d.getTime()) ? null : d;
 }
 
+function detectHeaderRowIndexWorker(aoa) {
+  if (!Array.isArray(aoa) || !aoa.length) return 0;
+  const maxScan = Math.min(15, aoa.length);
+  const syns = new Set([
+    'material code', 'item code', 'part no', 'part number', 'sku', 'kode barang', 'kode', 'code',
+    'material name', 'item name', 'description', 'nama barang', 'deskripsi', 'item description',
+    'spesifikasi', 'specification', 'spec', 'spek', 'unit', 'uom', 'satuan',
+    'stok inventory', 'stock', 'qty', 'quantity', 'on hand', 'soh', 'lokasi', 'location', 'bin', 'rak',
+    'batch', 'lot', 'supplier', 'vendor', 'kategori', 'category', 'level', 'lvl', 'tanggal kedatangan'
+  ]);
+  let bestIdx = 0;
+  let bestScore = -1;
+  for (let r = 0; r < maxScan; r++) {
+    const row = Array.isArray(aoa[r]) ? aoa[r] : [];
+    const seen = new Set();
+    let nonEmpty = 0;
+    let hits = 0;
+    for (let c = 0; c < row.length; c++) {
+      const txt = String(row[c] === undefined || row[c] === null ? '' : row[c])
+        .replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim().toLowerCase();
+      if (!txt) continue;
+      nonEmpty++;
+      if (!seen.has(txt)) {
+        seen.add(txt);
+        if (syns.has(txt)) hits += 3;
+        else {
+          for (const s of syns) {
+            if (s.length >= 4 && txt.includes(s)) { hits += 1; break; }
+          }
+        }
+      }
+    }
+    if (nonEmpty < 2) continue;
+    const score = hits * 10 + Math.min(nonEmpty, 15);
+    if (score > bestScore) { bestScore = score; bestIdx = r; }
+  }
+  return bestIdx;
+}
+
+function aoaToHeaderAndObjects(aoa) {
+  if (!Array.isArray(aoa) || !aoa.length) return { headerRowIndex: 0, header: [], rows: [] };
+  const hIdx = detectHeaderRowIndexWorker(aoa);
+  const rawHdr = Array.isArray(aoa[hIdx]) ? aoa[hIdx] : [];
+  const seen = new Map();
+  const colNames = rawHdr.map((h, ci) => {
+    let base = String(h === undefined || h === null ? '' : h).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!base) base = 'Kolom_' + (ci + 1);
+    const cnt = seen.get(base) || 0;
+    seen.set(base, cnt + 1);
+    return cnt > 0 ? `${base}_${cnt + 1}` : base;
+  });
+  const rows = [];
+  for (let r = hIdx + 1; r < aoa.length; r++) {
+    const arr = aoa[r];
+    if (!Array.isArray(arr)) continue;
+    let hasAny = false;
+    const obj = {};
+    for (let c = 0; c < colNames.length; c++) {
+      const val = arr[c];
+      if (val !== undefined && val !== null && String(val).trim() !== '') hasAny = true;
+      obj[colNames[c]] = val === undefined || val === null ? '' : val;
+    }
+    if (hasAny) rows.push(obj);
+  }
+  return { headerRowIndex: hIdx, header: colNames, rows };
+}
+
 function parseAndValidateExcelBuffer(arrayBuffer) {
   const workbook = self.XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
   const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-  const header = (self.XLSX.utils.sheet_to_json(firstSheet, { header: 1 })[0] || []).map(h => String(h).trim());
-  const rawRows = self.XLSX.utils.sheet_to_json(firstSheet);
-  const trimFields = new Set(['Material Code', 'Batch', 'Lokasi', 'Unit']);
+  const aoa = self.XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+  const extracted = aoaToHeaderAndObjects(aoa);
+  const header = extracted.header;
+  const rawRows = extracted.rows;
+  const trimFields = new Set(['Material Code', 'Batch', 'Lokasi', 'Unit', 'Kategori']);
   const data = rawRows.map(rawRow => {
     const clean = {};
     const keys = Object.keys(rawRow || {});
@@ -77,12 +146,25 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
   });
 
   const missing = UPLOAD_REQUIRED_COLS.filter(col => !header.includes(col));
-  if (missing.length > 0 || !data.length) {
+  if (missing.length > 0) {
     return {
+      mode: 'raw',
+      headerRowIndex: extracted.headerRowIndex,
       header,
       data,
       missing,
       empty: !data.length,
+      summary: null
+    };
+  }
+  if (!data.length) {
+    return {
+      mode: 'standard',
+      headerRowIndex: extracted.headerRowIndex,
+      header,
+      data,
+      missing: [],
+      empty: true,
       summary: null
     };
   }

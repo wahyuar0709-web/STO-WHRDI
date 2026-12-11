@@ -1,0 +1,2387 @@
+// ====== RIWAYAT STO, AUDIT REPORT, UPLOAD EXCEL & EXPORT PDF/EXCEL ======
+let historySessions = [];
+
+function enterHistoryPage() {
+  const acc = appState.currentAccount;
+  document.getElementById('history-acc-name').textContent = acc ? `${acc.name} (${acc.sheetName})` : 'Belum pilih gudang';
+  const listEl = document.getElementById('history-list');
+  if (!acc) {
+    listEl.innerHTML = renderEmptyState({
+      title: 'Gudang belum dipilih',
+      desc: 'Pilih gudang terlebih dahulu untuk melihat riwayat sesi STO.',
+      btnText: 'Pilih Gudang',
+      btnPage: 'page-accounts'
+    });
+    return;
+  }
+  if (!appState.config.cloudSyncUrl) return;
+  listEl.innerHTML = renderSkeletonCards(3);
+  callApi('listGroupSessions', { groupId: acc.sheetName, tolerancePercent: appState.config.tolerancePercent, summaryOnly: true })
+    .then(res => {
+      if (!res.ok) {
+        if (res.authExpired) { listEl.innerHTML = ''; return; }
+        listEl.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat riwayat</h4>
+          <div style="font-size:12.5px;margin-bottom:10px">${escapeHtml(res.error || 'Periksa koneksi internet Anda lalu coba lagi.')}</div>
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="retry-history">Coba Lagi</button></div>`;
+        return;
+      }
+      historySessions = (res.sessions || []).map(s => ({ ...s, updatedAt: resolveSessionTs(s) }));
+      renderHistoryList();
+    });
+}
+
+function renderHistoryList() {
+  const listEl = document.getElementById('history-list');
+  const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
+  const filtered = historySessions.filter(s => {
+    if (!q) return true;
+    const ts = resolveSessionTs(s);
+    const dk = dashDateKey(ts);
+    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${s.operator || ''} ${s.status}`.toLowerCase();
+    return hay.includes(q);
+  });
+  if (!filtered.length) {
+    listEl.innerHTML = renderEmptyState({
+      title: q ? 'Riwayat tidak ditemukan' : 'Belum ada riwayat STO',
+      desc: q ? 'Coba ubah kata kunci pencarian tanggal, operator, atau status.' : 'Sesi STO yang tersimpan akan muncul di sini.'
+    });
+    return;
+  }
+
+  const groupMapHist = new Map();
+  filtered.forEach(s => {
+    const ts = resolveSessionTs(s);
+    const dk = dashDateKey(ts) || 'tanpa-tanggal';
+    let grp = groupMapHist.get(dk);
+    if (!grp) {
+      const lbl = dk === 'tanpa-tanggal' ? 'Tanpa Tanggal' : dashDateGroupLabel(dk);
+      const exactLbl = dk === 'tanpa-tanggal' ? '' : dashFmtDateOnly(dk);
+      grp = { key: dk, label: lbl, exactLabel: exactLbl, sessions: [], draftCount: 0 };
+      groupMapHist.set(dk, grp);
+    }
+    grp.sessions.push(s);
+    if (s.status === 'draft') grp.draftCount++;
+  });
+  const groups = [...groupMapHist.values()].sort((a, b) => {
+    if (a.key === 'tanpa-tanggal') return 1;
+    if (b.key === 'tanpa-tanggal') return -1;
+    return String(b.key).localeCompare(String(a.key));
+  });
+
+  const myUserLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+  const isAdmin = appState.auth.role === 'admin';
+  const activeSid = lsGet('sto_session_id', '');
+
+  const mobileHtml = `<div class="mobile-cards-wrap">${groups.map(grp => {
+    const metaParts = [];
+    if (grp.exactLabel && grp.label !== grp.exactLabel) metaParts.push(grp.exactLabel);
+    metaParts.push(`${grp.sessions.length} sesi`);
+    if (grp.draftCount) metaParts.push(`${grp.draftCount} draft`);
+    const cardsHtml = grp.sessions.map(s => {
+      const isShared = s.status === 'shared';
+      const isDraft = s.status === 'draft';
+      const isLive = isShared || isDraft;
+      const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || activeSid === s.sessionId);
+      const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
+      const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
+      const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
+      const isBlindMasked = !!st.blindMasked;
+      const ts = resolveSessionTs(s);
+      const timeTx = fmtShortTime(ts) || fmtTs(ts);
+      const icCls = isLive ? 'warn' : 'ok';
+      const icSvg = isLive ? SVG.warn : SVG.check;
+      const stColor = isLive ? 'var(--warn)' : 'var(--green)';
+      const stLabel = isShared ? 'Berjalan' : (isDraft ? 'Draft' : 'Selesai');
+      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || 'Operator');
+      return `
+      <div class="mcard-row">
+        <div class="mcard-3col">
+          <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
+          <div class="mcard-main">
+            <div class="mcard-title">${escapeHtml(opLabel)}</div>
+            <div class="mcard-sub">${escapeHtml(timeTx)} · Terisi <strong>${done}/${st.total}</strong> item${isBlindMasked ? ' · Mode Blind' : ` · Perlu Ulang <strong>${st.needRecount}</strong>`}</div>
+          </div>
+          <div class="mcard-right">
+            <div class="mcard-val" style="color:${stColor}">${isBlindMasked ? 'Blind' : `${st.ira}% IRA`}</div>
+            <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
+          </div>
+        </div>
+        <div class="mcard-acts">
+          ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}">Lanjutkan</button>` : ''}
+          ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung</button>` : ''}
+          <button type="button" class="btn btn-secondary btn-sm" data-act="open-session-detail" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}">${isLive ? 'Pantau Live' : 'Lihat'}</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-pdf" data-sid="${escapeHtml(s.sessionId)}">PDF</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-excel" data-sid="${escapeHtml(s.sessionId)}">Excel</button>
+          ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-act="delete-draft-session" data-sid="${escapeHtml(s.sessionId)}">Batalkan Draft</button>` : ''}
+        </div>
+      </div>`;
+    }).join('');
+    return `
+      <div class="hist-date-group-hdr">
+        <span class="hist-date-group-title">${escapeHtml(grp.label)}</span>
+        <span class="hist-date-group-meta">${escapeHtml(metaParts.join(' · '))}</span>
+      </div>
+      <div class="list-card" style="margin-bottom:12px">${cardsHtml}</div>`;
+  }).join('')}</div>`;
+
+  const tableRows = groups.map(grp => {
+    const metaParts = [];
+    if (grp.exactLabel && grp.label !== grp.exactLabel) metaParts.push(grp.exactLabel);
+    metaParts.push(`${grp.sessions.length} sesi`);
+    if (grp.draftCount) metaParts.push(`${grp.draftCount} draft`);
+    const hdrRow = `<tr class="hist-group-row"><td colspan="7"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${escapeHtml(grp.label)}</span><span class="hist-group-meta-right">${escapeHtml(metaParts.join(' · '))}</span></div></td></tr>`;
+    const bodyRows = grp.sessions.map(s => {
+      const isShared = s.status === 'shared';
+      const isDraft = s.status === 'draft';
+      const isLive = isShared || isDraft;
+      const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || activeSid === s.sessionId);
+      const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
+      const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
+      const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
+      const isBlindMasked = !!st.blindMasked;
+      const ts = resolveSessionTs(s);
+      const statusTx = isShared ? 'Sedang Berjalan' : (isDraft ? 'Belum Selesai' : 'Selesai');
+      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || '-');
+      return `<tr>
+        <td class="tnum" style="font-weight:700">${fmtTs(ts)}</td>
+        <td><span class="status-pill" style="background:${isLive ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isLive ? 'var(--warn)' : 'var(--green)'}">${escapeHtml(statusTx)}</span></td>
+        <td>${escapeHtml(opLabel)}</td>
+        <td class="num">${done}/${st.total}</td>
+        <td class="num">${isBlindMasked ? 'Blind' : `${st.ira}%`}</td>
+        <td class="num">${isBlindMasked ? '–' : st.needRecount}</td>
+        <td>
+          <div class="table-actions">
+            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}">Lanjutkan</button>` : ''}
+            ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-act="open-session-detail" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}">${isLive ? 'Pantau Live' : 'Lihat'}</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-pdf" data-sid="${escapeHtml(s.sessionId)}">PDF</button>
+            <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-excel" data-sid="${escapeHtml(s.sessionId)}">Excel</button>
+            ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-act="delete-draft-session" data-sid="${escapeHtml(s.sessionId)}">Batalkan</button>` : ''}
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+    return hdrRow + bodyRows;
+  }).join('');
+
+  const desktopHtml = `<div class="desktop-table-wrap"><div class="data-table-scroll"><table class="data-table">
+    <thead><tr><th>Tanggal &amp; Waktu</th><th>Status</th><th>Operator</th><th class="num">Terisi</th><th class="num">IRA</th><th class="num">Perlu Ulang</th><th style="text-align:right">Aksi</th></tr></thead>
+    <tbody>${tableRows}</tbody>
+  </table></div></div>`;
+
+  listEl.innerHTML = mobileHtml + desktopHtml;
+}
+
+async function deleteDraftSession(sessionId) {
+  const s = historySessions.find(x => x.sessionId === sessionId);
+  const ok = await confirmDialog({
+    title: 'Batalkan sesi draft?',
+    html: `Sesi draft${s && s.operator ? ' milik <b>' + escapeHtml(s.operator) + '</b>' : ''} akan dihapus dari server dan HP ini.`,
+    okText: 'Batalkan Draft', cancelText: 'Kembali'
+  });
+  if (ok !== 'ok') return;
+  const res = await callApi('deleteDraft', { sessionId });
+  if (res.authExpired) return;
+  const notOnServer = res && (res.code === 'NOT_FOUND' || /tidak ditemukan/i.test(String(res.error || '')));
+  if (!res.ok && !notOnServer) {
+    showToast(res.error || 'Gagal membatalkan draft', 'error');
+    return;
+  }
+  try { await StoLocalDB.remove(sessionId); } catch (e) { reportLocalError('idb_del_draft', e); }
+  if (lsGet('sto_session_id', '') === sessionId) {
+    lsRemove('sto_session_id');
+    if (appState.sessionId === sessionId) resetSamplingState();
+  }
+  historySessions = historySessions.filter(x => x.sessionId !== sessionId);
+  renderHistoryList();
+  if (typeof dashInvalidateMemo === 'function') dashInvalidateMemo();
+  homeLoadLiveSessions(true);
+  renderHomeResumeSlot();
+  showToast('Sesi draft dibatalkan', 'success');
+}
+
+function continueHistorySession(sessionId) {
+  showPage('page-sampling');
+  resumeSampling(sessionId);
+}
+
+async function exportHistorySession(sessionId, kind) {
+  showToast(kind === 'pdf' ? 'Menyiapkan PDF...' : 'Menyiapkan Excel...', 'success');
+  const meta = historySessions.find(x => x.sessionId === sessionId) || {};
+  const res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
+  if (!res.ok) { if (!res.authExpired) showToast(res.error || 'Gagal memuat sesi', 'error'); return; }
+  const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
+  const metaSheet = res.sheetName || meta.sheetName || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaAcc = (metaSheet && typeof dashAccountByKey === 'function' ? dashAccountByKey(metaSheet) : null) || appState.currentAccount;
+  const resolvedDate = resolveSessionTs({ updatedAt: res.updatedAt, docConfig: docCfg, rows: res.rows }) || resolveSessionTs(meta);
+  const resolvedStatus = res.status || meta.status || 'final';
+  const blindMask = typeof isBlindLiveSession === 'function' && isBlindLiveSession(resolvedStatus, docCfg);
+  const exportMeta = {
+    warehouseName: (metaAcc && metaAcc.name) || metaSheet || '-',
+    sheetName: metaSheet || (metaAcc && metaAcc.sheetName) || '-',
+    company: docCfg.company || '',
+    operator: res.operator || meta.operator || docCfg.operator || '',
+    status: resolvedStatus,
+    blindMask,
+    date: resolvedDate,
+    cutOffAt: docCfg.cutOffAt || '',
+    periodId: docCfg.periodId || '',
+    samplingType: docCfg.samplingType || '',
+    zoneFilter: docCfg.zoneFilter || '',
+    includeZeroStock: docCfg.includeZeroStock,
+    samplingPercent: docCfg.samplingPercent,
+    totalMasterCount: docCfg.totalMasterCount,
+    tolerancePercent: getTol(docCfg.tolerancePercent, appState.config.tolerancePercent)
+  };
+  if (kind === 'pdf') exportPdf(res.rows || [], exportMeta);
+  else if (kind === 'reconcile') exportErpReconciliationExcel(res.rows || [], exportMeta);
+  else exportExcel(res.rows || [], exportMeta);
+}
+
+let _detailRows = [];
+let _detailMeta = null;
+let _detailPollTimer = null;
+let _detailReqSeq = 0;
+
+function stopDetailLivePoll() {
+  if (_detailPollTimer) { clearTimeout(_detailPollTimer); _detailPollTimer = null; }
+}
+
+function closeSessionDetail() {
+  stopDetailLivePoll();
+  document.getElementById('modal-session-detail')?.classList.remove('open');
+  restoreModalFocus('modal-session-detail');
+}
+
+async function openSessionDetail(sessionId, opts) {
+  const o = opts || {};
+  const isSilent = !!o.silentReload;
+  const reqSeq = ++_detailReqSeq;
+  stopDetailLivePoll();
+
+  const meta = _homeLiveCache.items.find(x => x.sessionId === sessionId)
+    || historySessions.find(x => x.sessionId === sessionId)
+    || _dash.sessions.find(x => x.sessionId === sessionId)
+    || _homeRecentCache.sessions.find(x => x.sessionId === sessionId)
+    || {};
+  const sheetHint = o.sheetName
+    || meta.sheetName
+    || (_dash.warehouseKey && _dash.sessions.some(x => x.sessionId === sessionId) ? _dash.warehouseKey : '')
+    || (appState.currentAccount ? appState.currentAccount.sheetName : '');
+  const acc = (sheetHint && dashAccountByKey(sheetHint))
+    || appState.currentAccount
+    || (sheetHint ? { name: homeWarehouseDisplayName(sheetHint, meta.warehouseName), sheetName: sheetHint } : null);
+  const cached = _dash.cache.get(sessionId);
+  const body = document.getElementById('sd-body');
+  const modal = document.getElementById('modal-session-detail');
+  const titleEl = document.getElementById('sd-title');
+  const whTitle = acc ? (acc.name || acc.sheetName) : (meta.warehouseName || '');
+
+  if (!isSilent) {
+    if (titleEl) titleEl.textContent = `${o.live ? 'Pemantauan STO Live' : 'Rincian Sesi'}${whTitle ? ' — ' + whTitle : ''}`;
+    body.innerHTML = renderSkeletonCards(3);
+    modal?.classList.add('open');
+    resetModalScroll('modal-session-detail');
+    focusModalOnOpen('modal-session-detail', '.modal-close');
+  }
+
+  let localUnsynced = null;
+  try {
+    if (typeof StoLocalDB !== 'undefined' && StoLocalDB && typeof StoLocalDB.get === 'function') {
+      const rec = await StoLocalDB.get(sessionId);
+      const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+      const recUser = rec ? String(rec.user || (rec.payload && rec.payload.operator) || '').toLowerCase() : '';
+      if (rec && !rec.isSharedSnapshot && !rec.synced && rec.payload && rec.payload.dataJson && (!myLow || !recUser || recUser === myLow)) {
+        const parsed = unpackSessionRowsClient(rec.payload.dataJson);
+        if (Array.isArray(parsed)) {
+          localUnsynced = {
+            ok: true,
+            rows: parsed,
+            updatedAt: new Date(rec.updatedAt || Date.now()).toISOString(),
+            status: rec.payload.status || meta.status || 'draft',
+            operator: rec.payload.operator || appState.auth.username || '',
+            docConfig: rec.payload.docConfig || {}
+          };
+        }
+      }
+    }
+  } catch (e) { reportLocalError('detail_idb_read', e); }
+  if (reqSeq !== _detailReqSeq || !modal?.classList.contains('open')) return;
+
+  let res = null;
+  if (localUnsynced && (navigator.onLine === false || meta.status !== 'shared')) {
+    res = localUnsynced;
+  } else if (cached && cached.fromLocal && navigator.onLine === false) {
+    res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
+  } else if (navigator.onLine === false && cached) {
+    res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
+  } else {
+    res = await callApi('loadSession', { sessionId: sessionId }, { timeout: 45000 });
+    if ((!res || !res.ok) && localUnsynced) res = localUnsynced;
+    else if ((!res || !res.ok) && cached) res = { ok: true, rows: cached.rows, updatedAt: cached.updatedAt, status: cached.status, docConfig: cached.docConfig || {} };
+  }
+  if (reqSeq !== _detailReqSeq || !modal?.classList.contains('open')) return;
+
+  if (!res || !res.ok) {
+    if (res && res.authExpired) { closeSessionDetail(); return; }
+    if (!isSilent) {
+      body.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat sesi</h4><div style="font-size:12.5px">${escapeHtml((res && res.error) || '')}</div></div>`;
+    }
+    return;
+  }
+
+  _detailRows = res.rows || [];
+  const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
+  const resolvedSheet = res.sheetName || sheetHint || '';
+  const resolvedAcc = (resolvedSheet && dashAccountByKey(resolvedSheet)) || acc;
+  const resolvedWh = (resolvedAcc && (resolvedAcc.name || resolvedAcc.sheetName)) || meta.warehouseName || resolvedSheet || '-';
+  const resolvedStatus = res.status || meta.status || 'final';
+  const isShared = resolvedStatus === 'shared' || !!meta.isShared || docCfg.samplingType === 'shared';
+  const isLive = resolvedStatus === 'draft' || resolvedStatus === 'shared' || (!!o.live && resolvedStatus !== 'final');
+  const resolvedUpd = resolveSessionTs({ updatedAt: res.updatedAt, docConfig: docCfg, rows: _detailRows }) || resolveSessionTs(meta);
+  const blindMask = typeof isBlindLiveSession === 'function' && isBlindLiveSession(resolvedStatus, docCfg);
+
+  if (titleEl) {
+    titleEl.textContent = `${isLive ? 'Pemantauan STO Live' : 'Rincian Sesi'}${resolvedWh && resolvedWh !== '-' ? ' — ' + resolvedWh : ''}`;
+  }
+
+  _detailMeta = {
+    warehouseName: resolvedWh,
+    sheetName: resolvedSheet,
+    company: docCfg.company || '',
+    operator: res.operator || meta.operator || docCfg.operator || '',
+    participants: Array.isArray(res.participants) && res.participants.length ? res.participants : (meta.participants || []),
+    isShared,
+    blindMask,
+    date: resolvedUpd,
+    updatedAt: resolvedUpd,
+    cutOffAt: docCfg.cutOffAt || '',
+    periodId: docCfg.periodId || '',
+    status: resolvedStatus,
+    samplingType: docCfg.samplingType || '',
+    zoneFilter: docCfg.zoneFilter || '',
+    includeZeroStock: docCfg.includeZeroStock,
+    requireTag: !!docCfg.requireTag,
+    samplingPercent: docCfg.samplingPercent,
+    totalMasterCount: docCfg.totalMasterCount,
+    tolerancePercent: getTol(docCfg.tolerancePercent, appState.config.tolerancePercent)
+  };
+
+  const modalBodyEl = modal ? modal.querySelector('.modal-body') : null;
+  const prevModalScroll = (isSilent && modalBodyEl) ? modalBodyEl.scrollTop : 0;
+
+  renderStoAuditReport('sd-body', _detailRows, _detailMeta, {
+    mode: isLive ? 'live' : 'history',
+    preserveState: isSilent,
+    onRefresh: isLive ? () => openSessionDetail(sessionId, { ...o, live: true, sheetName: resolvedSheet, silentReload: true }) : null,
+    onExportPdf: () => exportPdf(_detailRows, _detailMeta),
+    onExportExcel: () => exportExcel(_detailRows, _detailMeta),
+    onExportReconcile: () => exportErpReconciliationExcel(_detailRows, _detailMeta)
+  });
+
+  if (isSilent && modalBodyEl) modalBodyEl.scrollTop = prevModalScroll;
+
+  if (isLive && modal?.classList.contains('open')) {
+    _detailPollTimer = setTimeout(() => {
+      if (modal.classList.contains('open') && !document.hidden) {
+        openSessionDetail(sessionId, { ...o, live: true, sheetName: resolvedSheet, silentReload: true });
+      }
+    }, 12000);
+  }
+}
+
+function exportHistorySessionPdf(sessionId) { return exportHistorySession(sessionId, 'pdf'); }
+function exportHistorySessionExcel(sessionId) { return exportHistorySession(sessionId, 'excel'); }
+
+// ====== DESKTOP AUDIT REPORT (DIPAKAI BERSAMA: HASIL STO SELESAI & RINCIAN RIWAYAT) ======
+const _stoReportRegistry = new Map();
+
+function parseSharedOpsFromNote(calcNote) {
+  const raw = String(calcNote || '').trim();
+  if (!raw.startsWith('Sesi bersama:')) return { ops: [], cleanNote: raw };
+  let body = raw.slice('Sesi bersama:'.length).trim();
+  let extraNote = '';
+  const parenIdx = body.lastIndexOf('(');
+  if (parenIdx > 0 && body.endsWith(')')) {
+    extraNote = body.slice(parenIdx + 1, -1).trim();
+    body = body.slice(0, parenIdx).trim();
+  }
+  const ops = [];
+  body.split('+').forEach(part => {
+    const p = part.trim();
+    if (!p) return;
+    const m = p.match(/^(.+?)\s+(-?\d+(?:\.\d+)?)$/);
+    if (m) ops.push({ op: m[1].trim(), qty: Number(m[2]), ts: '' });
+    else ops.push({ op: p, qty: null, ts: '' });
+  });
+  return { ops, cleanNote: extraNote };
+}
+
+function buildStoAuditData(rows, meta) {
+  rows = Array.isArray(rows) ? rows : [];
+  meta = meta || {};
+  const tol = getTol(meta.tolerancePercent, appState.config.tolerancePercent);
+  const blindMask = !!meta.blindMask;
+  const gm = groupMap(rows);
+  const sm = sessionSummary(rows, tol);
+  const fallbackOp = String(meta.operator || appState.auth.username || appState.config.username || '').trim();
+  const fallbackTs = resolveSessionTs(meta) || meta.updatedAt || meta.date || '';
+  const refAgeDate = fallbackTs || meta.cutOffAt || new Date().toISOString();
+
+  let totalSistem = 0;
+  let totalFisik = 0;
+  let accurateUnits = 0;
+  if (!blindMask) {
+    evalUnits(rows, tol).forEach(u => {
+      if (u.counted && (u.c.status === 'match' || u.c.status === 'minor')) accurateUnits++;
+    });
+  }
+
+  const locMap = new Map();
+  const opMap = new Map();
+
+  const items = rows.map((r, idx) => {
+    const rawSistem = Number(r.stokSistem) || 0;
+    const sistem = blindMask ? null : rawSistem;
+    const g = gm.get(gkey(r));
+    const wg = !!(g && g.walk);
+    const own = hasStokValue(r.stokFisik);
+    const hasValue = own || (wg && g.counted);
+    const fis = own ? Number(r.stokFisik) : (wg && g.counted ? 0 : null);
+    const notFoundAtLoc = !own && wg && g.counted;
+
+    if (!blindMask) totalSistem += rawSistem;
+    if (hasValue && fis !== null) totalFisik += fis;
+
+    let c = null;
+    let selisih = null;
+    let variancePercent = null;
+    let statusKey = blindMask ? (hasValue ? 'blind' : 'pending') : 'pending';
+    let needRecount = false;
+    if (hasValue && !blindMask) {
+      c = wg ? classifyVariance(g.fisik, g.sistem, tol) : classifyVariance(fis, rawSistem, tol);
+      selisih = wg ? (fis - rawSistem) : c.selisih;
+      variancePercent = c.variancePercent;
+      statusKey = c.status;
+      needRecount = !!c.needRecount;
+    }
+
+    const lkKey = rakKey(r);
+    const lkLabel = rakLabel(lkKey);
+
+    let ops = [];
+    let cleanNote = String(r.calcNote || '').trim();
+    if (Array.isArray(r.operators) && r.operators.length) {
+      ops = r.operators.map(x => ({ op: x.op || '', qty: Number(x.qty) || 0, ts: x.ts || '' })).filter(x => x.op);
+      const parsed = parseSharedOpsFromNote(cleanNote);
+      if (cleanNote.startsWith('Sesi bersama:')) cleanNote = parsed.cleanNote;
+    } else if (cleanNote.startsWith('Sesi bersama:')) {
+      const parsed = parseSharedOpsFromNote(cleanNote);
+      ops = parsed.ops;
+      cleanNote = parsed.cleanNote;
+    } else if (r.countedBy) {
+      ops = [{ op: String(r.countedBy).trim(), qty: own ? fis : null, ts: r.countedAt || '' }];
+    } else if (hasValue && fallbackOp) {
+      ops = [{ op: fallbackOp, qty: own ? fis : null, ts: r.countedAt || fallbackTs }];
+    }
+
+    const countedAt = r.countedAt || (ops.map(x => x.ts).filter(Boolean).sort().pop()) || (hasValue ? fallbackTs : '');
+    const opNames = [...new Set(ops.map(x => x.op).filter(Boolean))];
+    const isDiff = !blindMask && hasValue && statusKey !== 'match';
+    const metaSt = blindMask
+      ? (hasValue ? { label: 'Sudah Dihitung (Blind)', color: 'var(--blue)' } : { label: 'Belum dihitung', color: 'var(--tx3)' })
+      : (c ? (VARIANCE_META[statusKey] || { label: statusKey, color: 'var(--tx2)' }) : { label: 'Belum dihitung', color: 'var(--tx3)' });
+
+    let locRec = locMap.get(lkKey);
+    if (!locRec) {
+      locRec = { key: lkKey, label: lkLabel, rowCount: 0, countedCount: 0, diffCount: 0, recountCount: 0, totalSistem: 0, totalFisik: 0, netSelisih: 0, operators: new Set() };
+      locMap.set(lkKey, locRec);
+    }
+    locRec.rowCount++;
+    if (!blindMask) locRec.totalSistem += rawSistem;
+    if (hasValue) {
+      locRec.countedCount++;
+      locRec.totalFisik += (fis || 0);
+      if (!blindMask) locRec.netSelisih += (selisih || 0);
+      if (isDiff) locRec.diffCount++;
+      if (needRecount) locRec.recountCount++;
+    }
+    opNames.forEach(n => locRec.operators.add(n));
+
+    if (hasValue && ops.length) {
+      ops.forEach(o => {
+        const oname = o.op || fallbackOp || 'Operator';
+        let opRec = opMap.get(oname.toLowerCase());
+        if (!opRec) {
+          opRec = { name: oname, itemCount: 0, totalQty: 0, diffCount: 0, locations: new Set(), lastAt: '' };
+          opMap.set(oname.toLowerCase(), opRec);
+        }
+        opRec.itemCount++;
+        opRec.totalQty += (o.qty !== null && o.qty !== undefined && !isNaN(Number(o.qty))) ? Number(o.qty) : (own ? (fis || 0) : 0);
+        if (isDiff) opRec.diffCount++;
+        opRec.locations.add(lkLabel);
+        const candTs = o.ts || countedAt;
+        if (candTs && (!opRec.lastAt || String(candTs) > String(opRec.lastAt))) opRec.lastAt = candTs;
+      });
+    }
+
+    const multiLocCount = g ? g.rows.length : 1;
+    const multiLocSummary = (!blindMask && wg && multiLocCount > 1)
+      ? `Tersebar di ${multiLocCount} lokasi (Total kode+batch: Fisik ${fmtNumId(g.fisik)} / Sistem ${fmtNumId(g.sistem)})`
+      : '';
+
+    const hay = [
+      r['Material Code'], r['Material Name'], r['Spesifikasi'], r['Kategori'], r['Batch'], r.tagNo,
+      lkLabel, r.lokasiAsal, r.batchAsal, r.reasonCode, opNames.join(' '), cleanNote, metaSt.label
+    ].filter(Boolean).join(' ').toLowerCase();
+
+    const tglDatangRaw = r['Tanggal Kedatangan'] || '';
+    const tglDatang = formatDateOnly(tglDatangRaw);
+    const ageDays = calcStockAgeDays(tglDatangRaw, refAgeDate);
+    const isAged180 = ageDays !== null && ageDays >= 180;
+    const isBigQty = hasValue && fis !== null && fis >= 1000000;
+    const hasLedgerRow = (r.stokMaster !== undefined && r.stokMaster !== null) || (Number(r.mutCount || 0) > 0);
+    const stokMaster = blindMask ? null : (hasLedgerRow ? (Number(r.stokMaster !== undefined ? r.stokMaster : r['Stok Inventory']) || 0) : rawSistem);
+    const mutNet = Number(r.mutNet || 0);
+    const postCutOffCount = Number(r.postCutOffCount || 0);
+
+    return {
+      no: idx + 1,
+      kode: String(r['Material Code'] ?? ''),
+      nama: String(r['Material Name'] ?? ''),
+      spesifikasi: String(r['Spesifikasi'] ?? ''),
+      kategori: String(r['Kategori'] ?? ''),
+      batch: String(r['Batch'] ?? ''),
+      tagNo: String(r.tagNo ?? '').trim(),
+      unit: String(r['Unit'] ?? ''),
+      supplier: String(r['Supplier'] ?? ''),
+      tglDatang,
+      ageDays,
+      isAged180,
+      isBigQty,
+      lokasi: String(lkLabel ?? ''),
+      lokasiKey: String(lkKey ?? ''),
+      lokasiAsal: String(r.lokasiAsal ?? ''),
+      batchAsal: String(r.batchAsal ?? ''),
+      rakAdded: !!r.rakAdded,
+      isNewItem: !!r.isNewItem,
+      notFoundAtLoc,
+      multiLocCount,
+      multiLocSummary,
+      blindMasked: blindMask,
+      sistem,
+      stokMaster,
+      mutNet,
+      mutSummary: String(r.mutSummary || ''),
+      postCutOffCount,
+      hasLedgerRow,
+      hasValue,
+      fisik: hasValue ? fis : null,
+      selisih,
+      variancePercent,
+      statusKey,
+      statusLabel: metaSt.label,
+      statusColor: metaSt.color,
+      statusBg: blindMask ? (hasValue ? 'var(--blue-lt)' : 'var(--surface2)') : (c ? (STATUS_BG[statusKey] || 'var(--surface2)') : 'var(--surface2)'),
+      isDiff,
+      needRecount,
+      recounted: !!r.recounted,
+      recountedAt: String(r.recountedAt ?? ''),
+      recountedBy: String(r.recountedBy ?? ''),
+      reasonCode: String(r.reasonCode ?? ''),
+      ops,
+      opNames,
+      countedAt,
+      calcNote: cleanNote,
+      hay
+    };
+  });
+
+  const hasLedgerProjection = !blindMask && items.some(it => it.hasLedgerRow && (it.mutNet !== 0 || it.stokMaster !== it.sistem || it.postCutOffCount > 0));
+  let accurateVsMaster = 0;
+  let countedMasterUnits = 0;
+  if (hasLedgerProjection) {
+    const tolVal = getTol(meta.tolerancePercent, appState.config.tolerancePercent);
+    evalUnits(rows, tolVal).forEach(u => {
+      if (!u.counted) return;
+      countedMasterUnits++;
+      const unitRows = (u.g && Array.isArray(u.g.rows)) ? u.g.rows : (u.r ? [u.r] : []);
+      const mSis = unitRows.reduce((s, r) => s + (Number(r.stokMaster !== undefined ? r.stokMaster : r.stokSistem) || 0), 0);
+      const uFis = u.g ? Number(u.g.fisik || 0) : (Number(u.r && u.r.stokFisik) || 0);
+      const cm = classifyVariance(uFis, mSis, tolVal);
+      if (cm.status === 'match' || cm.status === 'minor') accurateVsMaster++;
+    });
+  }
+  const iraMaster = (!blindMask && countedMasterUnits > 0) ? Math.round((accurateVsMaster / countedMasterUnits) * 1000) / 10 : null;
+
+  const locationSummary = computeRakList(rows).map(k => locMap.get(k)).filter(Boolean);
+  const operatorSummary = [...opMap.values()].sort((a, b) => b.itemCount - a.itemCount || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+
+  const counts = {
+    all: items.length,
+    counted: items.filter(x => x.hasValue).length,
+    diff: items.filter(x => x.isDiff).length,
+    recount: items.filter(x => x.needRecount).length,
+    recountVerified: items.filter(x => x.needRecount && x.recounted).length,
+    recountUnverified: items.filter(x => x.needRecount && !x.recounted).length,
+    match: items.filter(x => x.hasValue && x.statusKey === 'match').length,
+    pending: items.filter(x => !x.hasValue).length,
+    tagged: items.filter(x => !!x.tagNo).length,
+    aged180: items.filter(x => x.isAged180).length,
+    bigQtyCount: items.filter(x => x.isBigQty).length
+  };
+  const scopeLabel = formatSamplingScope(meta);
+  const durationLabel = formatDurationId(meta.cutOffAt, fallbackTs);
+  const outSummary = blindMask ? { ...sm, ira: null, needRecount: 0, diffs: [] } : sm;
+
+  return {
+    items,
+    summary: outSummary,
+    accurateUnits,
+    hasLedgerProjection,
+    iraMaster,
+    totalSistem: blindMask ? null : totalSistem,
+    totalFisik,
+    netSelisih: blindMask ? null : (totalFisik - totalSistem),
+    blindMask,
+    locationSummary,
+    operatorSummary,
+    counts,
+    meta: {
+      warehouseName: meta.warehouseName || (appState.currentAccount ? appState.currentAccount.name : '-'),
+      sheetName: meta.sheetName || (appState.currentAccount ? appState.currentAccount.sheetName : '-'),
+      operator: fallbackOp || '-',
+      participants: Array.isArray(meta.participants) && meta.participants.length ? meta.participants : operatorSummary.map(o => o.name),
+      isShared: !!meta.isShared || operatorSummary.length > 1 || items.some(x => x.ops.length > 1),
+      status: meta.status || 'final',
+      blindMask,
+      updatedAt: fallbackTs,
+      cutOffAt: meta.cutOffAt || '',
+      periodId: meta.periodId || '',
+      samplingType: meta.samplingType || '',
+      zoneFilter: meta.zoneFilter || '',
+      includeZeroStock: meta.includeZeroStock,
+      requireTag: !!meta.requireTag,
+      samplingPercent: meta.samplingPercent,
+      totalMasterCount: meta.totalMasterCount,
+      scopeLabel,
+      durationLabel,
+      tolerancePercent: tol
+    }
+  };
+}
+
+const _stoSearchTimers = new Map();
+function renderStoAuditReport(containerId, rows, meta, callbacks) {
+  const container = document.getElementById(containerId);
+  if (!container) return;
+  const audit = buildStoAuditData(rows, meta);
+  const prev = (callbacks && callbacks.preserveState) ? _stoReportRegistry.get(containerId) : null;
+  const state = (prev && prev.state) ? { ...prev.state } : {
+    tab: 'all',
+    lokasi: '',
+    operator: '',
+    query: '',
+    sortBy: 'default',
+    sortDir: 'asc',
+    limit: 100
+  };
+  if (callbacks && callbacks.preserveState) {
+    const liveSearchEl = container.querySelector('[data-sto-search]');
+    if (liveSearchEl && document.activeElement === liveSearchEl && state.query !== liveSearchEl.value) {
+      state.query = liveSearchEl.value;
+    }
+  }
+  const reg = { audit, state, callbacks: callbacks || {} };
+  _stoReportRegistry.set(containerId, reg);
+  paintStoAuditReport(containerId);
+}
+
+function onStoSearchInput(containerId, val) {
+  if (!containerId) return;
+  const reg = _stoReportRegistry.get(containerId);
+  if (!reg) return;
+  reg.state.query = val;
+  reg.state.limit = 100;
+  if (_stoSearchTimers.has(containerId)) clearTimeout(_stoSearchTimers.get(containerId));
+  _stoSearchTimers.set(containerId, setTimeout(() => {
+    _stoSearchTimers.delete(containerId);
+    paintStoAuditReport(containerId);
+  }, 90));
+}
+
+function updateStoReportState(containerId, patch) {
+  const reg = _stoReportRegistry.get(containerId);
+  if (!reg) return;
+  if (patch && patch.query !== undefined && _stoSearchTimers.has(containerId)) {
+    clearTimeout(_stoSearchTimers.get(containerId));
+    _stoSearchTimers.delete(containerId);
+  }
+  Object.assign(reg.state, patch);
+  if (patch.tab !== undefined || patch.lokasi !== undefined || patch.operator !== undefined || patch.query !== undefined) {
+    reg.state.limit = 100;
+  }
+  paintStoAuditReport(containerId);
+}
+
+function toggleStoReportSort(containerId, col) {
+  const reg = _stoReportRegistry.get(containerId);
+  if (!reg) return;
+  if (reg.state.sortBy === col) {
+    reg.state.sortDir = reg.state.sortDir === 'asc' ? 'desc' : 'asc';
+  } else {
+    reg.state.sortBy = col;
+    reg.state.sortDir = (col === 'selisih' || col === 'fisik' || col === 'sistem') ? 'desc' : 'asc';
+  }
+  paintStoAuditReport(containerId);
+}
+
+function triggerStoReportAction(containerId, actionKey) {
+  const reg = _stoReportRegistry.get(containerId);
+  const fn = reg && reg.callbacks ? reg.callbacks[actionKey] : null;
+  if (typeof fn === 'function') fn();
+}
+
+function handleStoReportClick(el, patchKind) {
+  if (!el) return;
+  const cid = el.dataset.cid;
+  if (!cid) return;
+  if (patchKind === 'filter') {
+    const field = el.dataset.field;
+    const val = el.dataset.val !== undefined ? el.dataset.val : '';
+    updateStoReportState(cid, { [field]: val });
+  } else if (patchKind === 'reset') {
+    updateStoReportState(cid, { lokasi: '', operator: '', query: '' });
+  } else if (patchKind === 'limit') {
+    updateStoReportState(cid, { limit: Number(el.dataset.val) || 100 });
+  } else if (patchKind === 'sort') {
+    toggleStoReportSort(cid, el.dataset.sort || 'default');
+  } else if (patchKind === 'action') {
+    triggerStoReportAction(cid, el.dataset.action || '');
+  }
+}
+
+function buildTagSpotlightHtml(items, rawQuery, opts) {
+  const q = String(rawQuery || '').trim().toLowerCase();
+  if (!q || !Array.isArray(items) || !items.length) return '';
+  const qToks = q.split(/[\s,;]+/).filter(Boolean);
+  if (!qToks.length) return '';
+  const matches = items.filter(it => {
+    if (!it || !it.tagNo) return false;
+    const tLow = String(it.tagNo).toLowerCase();
+    return qToks.every(t => tLow.includes(t));
+  });
+  if (!matches.length) return '';
+  const esc = escapeHtml;
+  const showSessionBtn = !!(opts && opts.showSessionBtn);
+  const shown = matches.slice(0, 20);
+  const rowsHtml = shown.map(it => {
+    const unitTx = it.unit ? ' ' + esc(it.unit) : '';
+    const fisTx = it.hasValue ? `${fmtNumId(it.fisik)}${unitTx}` : 'Belum diisi';
+    const sisTx = it.blindMasked ? 'Tertutup (Blind)' : `${fmtNumId(it.sistem)}${unitTx}`;
+    const opTx = it.opNames && it.opNames.length ? it.opNames.join(', ') : (it.sessionOperator || '');
+    const metaParts = [
+      `<span class="smp-tag-loc-pill">${esc(it.lokasi || '-')}</span>`,
+      it.lokasiAsal && it.lokasiAsal !== it.lokasi ? `<span>(asal ${esc(it.lokasiAsal)})</span>` : '',
+      it.batch ? `<span>Batch: <b>${esc(it.batch)}</b></span>` : '',
+      `<span>Sistem: <b>${sisTx}</b></span>`,
+      it.sessionDateLabel ? `<span>Tgl STO: <b>${esc(it.sessionDateLabel)}</b></span>` : '',
+      opTx ? `<span>Oleh: ${esc(opTx)}</span>` : ''
+    ].filter(Boolean).join('');
+    return `<div class="smp-tag-row">
+      <div class="smp-tag-row-main">
+        <div class="smp-tag-row-top">
+          <span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>
+          <span class="smp-tag-row-code">${esc(it.kode || '-')}</span>
+        </div>
+        <div class="smp-tag-row-name">${esc(it.nama || '-')}</div>
+        ${it.spesifikasi ? `<div style="font-size:12px;color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${esc(it.spesifikasi)}</div>` : ''}
+        <div class="smp-tag-row-meta">${metaParts}</div>
+      </div>
+      <div class="smp-tag-row-side">
+        <div class="smp-tag-qty">${fisTx}</div>
+        <div style="font-size:12px;font-weight:800;color:${it.statusColor}">${esc(it.statusLabel)}</div>
+        ${showSessionBtn && it.sessionId ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="openSession" data-val="${esc(it.sessionId)}">Lihat Sesi</button>` : ''}
+      </div>
+    </div>`;
+  }).join('');
+  return `<div class="sto-tag-spotlight" role="region" aria-label="Ringkasan kecocokan No Tag STO">
+    <div class="sto-tag-spotlight-head">
+      <span>🏷 Detail No Tag STO cocok dengan "${esc(String(rawQuery).trim().toUpperCase())}" (${matches.length})</span>
+      ${matches.length > shown.length ? `<span style="font-weight:600;font-size:11.5px">Menampilkan ${shown.length} dari ${matches.length}</span>` : ''}
+    </div>
+    <div>${rowsHtml}</div>
+  </div>`;
+}
+
+function paintStoAuditReport(containerId) {
+  const container = document.getElementById(containerId);
+  const reg = _stoReportRegistry.get(containerId);
+  if (!container || !reg) return;
+  const { audit, state, callbacks } = reg;
+  const { summary: sm, counts, locationSummary, operatorSummary, meta } = audit;
+  const blindMask = !!audit.blindMask;
+
+  const activeEl = document.activeElement;
+  const preserveSearch = !!(activeEl && activeEl.dataset && activeEl.dataset.stoSearch === containerId);
+  const searchSelStart = preserveSearch && typeof activeEl.selectionStart === 'number' ? activeEl.selectionStart : null;
+  const searchSelEnd = preserveSearch && typeof activeEl.selectionEnd === 'number' ? activeEl.selectionEnd : null;
+
+  const q = (state.query || '').trim().toLowerCase();
+  const filtered = audit.items.filter(it => {
+    if (state.tab === 'counted' && !it.hasValue) return false;
+    if (state.tab === 'diff' && !it.isDiff) return false;
+    if (state.tab === 'recount' && !it.needRecount) return false;
+    if (state.tab === 'match' && !(it.hasValue && it.statusKey === 'match')) return false;
+    if (state.tab === 'pending' && it.hasValue) return false;
+    if (state.tab === 'tagged' && !it.tagNo) return false;
+    if (state.lokasi && it.lokasiKey !== state.lokasi) return false;
+    if (state.operator && !it.opNames.some(n => n.toLowerCase() === state.operator.toLowerCase())) return false;
+    if (q && !it.hay.includes(q)) return false;
+    return true;
+  });
+
+  const sorted = filtered.slice();
+  if (state.sortBy === 'default') {
+    const rank = it => it.needRecount ? 0 : (it.isDiff ? 1 : (it.hasValue ? 2 : 3));
+    sorted.sort((a, b) => rank(a) - rank(b) || Math.abs(b.selisih || 0) - Math.abs(a.selisih || 0) || a.no - b.no);
+  } else {
+    const dir = state.sortDir === 'asc' ? 1 : -1;
+    sorted.sort((a, b) => {
+      if (state.sortBy === 'material') return dir * (`${a.kode ?? ''} ${a.nama ?? ''}`).localeCompare(`${b.kode ?? ''} ${b.nama ?? ''}`);
+      if (state.sortBy === 'lokasi') return dir * String(a.lokasi ?? '').localeCompare(String(b.lokasi ?? ''), undefined, { numeric: true });
+      if (state.sortBy === 'sistem') return dir * ((a.sistem ?? -1) - (b.sistem ?? -1));
+      if (state.sortBy === 'fisik') return dir * ((a.fisik ?? -1) - (b.fisik ?? -1));
+      if (state.sortBy === 'selisih') return dir * (Math.abs(a.selisih || 0) - Math.abs(b.selisih || 0));
+      return a.no - b.no;
+    });
+  }
+
+  const shown = sorted.slice(0, state.limit);
+  const iraCls = blindMask ? 'ira-blind' : (sm.ira >= 98 ? 'ira-good' : (sm.ira >= 90 ? 'ira-warn' : 'ira-bad'));
+  const isLive = meta.status === 'draft' || meta.status === 'shared' || callbacks.mode === 'live';
+  const netSign = (audit.netSelisih !== null && audit.netSelisih > 0) ? '+' : '';
+  const whoSummary = meta.participants.length ? meta.participants.join(', ') : meta.operator;
+  const whenStr = meta.updatedAt ? fmtTs(meta.updatedAt) : new Date().toLocaleString('id-ID');
+
+  const sortArrow = (col) => state.sortBy === col ? (state.sortDir === 'asc' ? ' ↑' : ' ↓') : '';
+  const esc = escapeHtml;
+  const eid = esc(containerId);
+
+  const locRowsHtml = locationSummary.length ? locationSummary.map(loc => {
+    const isAct = state.lokasi === loc.key;
+    const diffTx = blindMask ? `${loc.countedCount}/${loc.rowCount} dihitung` : (loc.diffCount ? `${loc.diffCount} selisih` : 'Sesuai semua');
+    const opsTx = loc.operators.size ? [...loc.operators].join(', ') : 'Belum ada hitungan';
+    const netTx = (loc.netSelisih > 0 ? '+' : '') + fmtNumId(loc.netSelisih);
+    return `
+      <button type="button" class="sto-rpt-panel-row ${isAct ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="lokasi" data-val="${esc(isAct ? '' : loc.key)}">
+        <div class="sto-rpt-panel-main">
+          <div class="sto-rpt-panel-name">${esc(loc.label)}</div>
+          <div class="sto-rpt-panel-detail">${blindMask ? esc(diffTx) : `${loc.countedCount}/${loc.rowCount} item · ${esc(diffTx)}`} · Oleh: ${esc(opsTx)}</div>
+        </div>
+        <div class="sto-rpt-panel-num">
+          <b>${blindMask ? `${fmtNumId(loc.totalFisik)} / Tertutup` : `${fmtNumId(loc.totalFisik)} / ${fmtNumId(loc.totalSistem)}`}</b>
+          <span style="color:${blindMask || loc.netSelisih === 0 ? 'var(--tx3)' : (loc.netSelisih > 0 ? 'var(--blue)' : 'var(--warn)')}">${blindMask ? 'Sistem tertutup' : `Selisih ${esc(netTx)}`}</span>
+        </div>
+      </button>`;
+  }).join('') : `<div style="padding:16px;font-size:12.5px;color:var(--tx3)">Tidak ada data lokasi.</div>`;
+
+  const opRowsHtml = operatorSummary.length ? operatorSummary.map(op => {
+    const isAct = state.operator.toLowerCase() === op.name.toLowerCase();
+    const locsArr = [...op.locations];
+    const locPreview = locsArr.length > 3 ? `${locsArr.slice(0, 3).join(', ')} (+${locsArr.length - 3} rak)` : locsArr.join(', ');
+    const lastTx = fmtShortTime(op.lastAt);
+    return `
+      <button type="button" class="sto-rpt-panel-row ${isAct ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="operator" data-val="${esc(isAct ? '' : op.name)}">
+        <div class="sto-rpt-panel-main">
+          <div class="sto-rpt-panel-name">${esc(op.name)}</div>
+          <div class="sto-rpt-panel-detail">${locsArr.length} lokasi (${esc(locPreview || '-')})${lastTx ? ' · Terakhir ' + esc(lastTx) : ''}</div>
+        </div>
+        <div class="sto-rpt-panel-num">
+          <b>${op.itemCount} item</b>
+          <span>Total fisik ${fmtNumId(op.totalQty)}${op.diffCount ? ' · ' + op.diffCount + ' selisih' : ''}</span>
+        </div>
+      </button>`;
+  }).join('') : `<div style="padding:16px;font-size:12.5px;color:var(--tx3)">Belum ada item yang dihitung oleh operator.</div>`;
+
+  const locOptionsHtml = `<option value="">Semua Lokasi (${locationSummary.length})</option>` +
+    locationSummary.map(l => `<option value="${esc(l.key)}" ${state.lokasi === l.key ? 'selected' : ''}>${esc(l.label)} (${l.rowCount})</option>`).join('');
+
+  const activeFilterChips = [];
+  if (state.lokasi) activeFilterChips.push(`Lokasi: <b>${esc(rakLabel(state.lokasi))}</b>`);
+  if (state.operator) activeFilterChips.push(`Operator: <b>${esc(state.operator)}</b>`);
+  if (q) activeFilterChips.push(`Cari: <b>"${esc(state.query)}"</b>`);
+  const activeFilterBar = activeFilterChips.length ? `
+    <div class="sto-rpt-active-bar">
+      <span>Filter aktif: ${activeFilterChips.join(' · ')} (${sorted.length} item ditemukan)</span>
+      <button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="reset" data-cid="${eid}">Reset Filter</button>
+    </div>` : '';
+
+  const renderOpCell = (it) => {
+    if (!it.hasValue) return `<span style="color:var(--tx3)">Belum dihitung</span>`;
+    const timeTx = it.countedAt ? (fmtShortTime(it.countedAt) || fmtTs(it.countedAt)) : '';
+    let whoHtml = '';
+    if (it.ops.length > 1) {
+      whoHtml = `<div><strong>${esc(it.ops.map(o => `${o.op}${o.qty !== null ? ' ' + fmtNumId(o.qty) : ''}`).join(' + '))}</strong></div>`;
+    } else if (it.ops.length === 1) {
+      whoHtml = `<div><strong>${esc(it.ops[0].op)}</strong></div>`;
+    } else {
+      whoHtml = `<div><strong>${esc(meta.operator)}</strong></div>`;
+    }
+    const whenSub = timeTx ? `<div class="sto-rpt-sub tnum">${esc(timeTx)}</div>` : '';
+    return whoHtml + whenSub;
+  };
+
+  const renderLocCell = (it) => {
+    const tags = [];
+    if (it.lokasiAsal && it.lokasiAsal !== it.lokasi) tags.push(`Pindah dari ${esc(it.lokasiAsal)}`);
+    if (it.rakAdded) tags.push('Temuan lokasi baru');
+    if (it.isNewItem) tags.push('Item baru');
+    if (it.notFoundAtLoc) tags.push('Tidak ditemukan di rak ini');
+    if (it.multiLocSummary) tags.push(esc(it.multiLocSummary));
+    return `<div style="font-weight:700">${esc(it.lokasi)}</div>${tags.length ? `<div class="sto-rpt-sub">${tags.join(' · ')}</div>` : ''}`;
+  };
+
+  const tableRowsHtml = shown.length ? shown.map(it => {
+    const selTx = (blindMask || !it.hasValue || it.selisih === null) ? (blindMask && it.hasValue ? 'Tertutup' : '–') : ((it.selisih > 0 ? '+' : '') + fmtNumId(it.selisih));
+    const pctTx = (blindMask || !it.hasValue || it.variancePercent === null) ? '' : `${it.variancePercent.toFixed(1)}%`;
+    const metaParts = [];
+    if (it.spesifikasi) metaParts.push(esc(it.spesifikasi));
+    if (it.batch) metaParts.push(`Batch: ${esc(it.batch)}`);
+    if (it.tagNo) metaParts.push(`<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>`);
+    if (it.batchAsal && it.batchAsal !== it.batch) metaParts.push(`Batch asal: ${esc(it.batchAsal)}`);
+    if (it.unit) metaParts.push(esc(it.unit));
+    if (it.ageDays !== null) metaParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
+    const noteSubParts = [];
+    if (it.recounted) noteSubParts.push(`✓ Hitung ulang${it.recountedBy ? ' (' + esc(it.recountedBy) + ')' : ''}`);
+    if (it.reasonCode) noteSubParts.push(`Alasan: ${esc(it.reasonCode)}`);
+    if (it.calcNote) noteSubParts.push(esc(it.calcNote));
+    const noteSub = noteSubParts.length ? `<div class="sto-rpt-sub">${noteSubParts.join(' · ')}</div>` : '';
+    return `<tr>
+      <td class="num" style="color:var(--tx3)">${it.no}</td>
+      <td>
+        <div class="sto-rpt-code">${esc(it.kode)}</div>
+        <div class="sto-rpt-name">${esc(it.nama)}</div>
+        ${metaParts.length ? `<div class="sto-rpt-sub">${metaParts.join(' · ')}</div>` : ''}
+      </td>
+      <td>${renderLocCell(it)}</td>
+      <td>${renderOpCell(it)}</td>
+      <td class="num">${blindMask ? '<span style="color:var(--tx3)">Tertutup</span>' : fmtNumId(it.sistem)}</td>
+      <td class="num" style="font-weight:800">${it.hasValue ? fmtNumId(it.fisik) : '–'}</td>
+      <td class="num" style="font-weight:800;color:${it.statusColor}">
+        <div>${esc(selTx)}</div>
+        ${pctTx ? `<div class="sto-rpt-sub">${esc(pctTx)}</div>` : ''}
+      </td>
+      <td>
+        <div class="sto-rpt-status-tx" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>
+        ${noteSub}
+      </td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="8" style="text-align:center;padding:28px 16px;color:var(--tx3)">Tidak ada item yang cocok dengan filter saat ini.</td></tr>`;
+
+  const mobileCardsHtml = shown.length ? shown.map(it => {
+    const selTx = (blindMask || !it.hasValue || it.selisih === null) ? (blindMask && it.hasValue ? 'Blind' : '–') : ((it.selisih > 0 ? '+' : '') + fmtNumId(it.selisih));
+    const opsTx = it.ops.length > 1
+      ? it.ops.map(o => `${o.op}${o.qty !== null ? ' ' + fmtNumId(o.qty) : ''}`).join(' + ')
+      : (it.opNames.join(', ') || (it.hasValue ? meta.operator : 'Belum dihitung'));
+    const timeTx = it.countedAt ? fmtShortTime(it.countedAt) : '';
+    const extraTx = [it.recounted ? '✓ Hitung ulang' : '', it.reasonCode ? 'Alasan: ' + it.reasonCode : '', it.calcNote || ''].filter(Boolean).join(' · ');
+    const icCls = !it.hasValue ? 'idle' : (blindMask || it.statusKey === 'minor' ? 'info' : (it.statusKey === 'match' ? 'ok' : (it.statusKey === 'criticalShort' ? 'bad' : 'warn')));
+    const icSvg = !it.hasValue ? SVG.box : (blindMask || it.statusKey === 'minor' ? SVG.info : (it.statusKey === 'match' ? SVG.check : SVG.warn));
+    return `<div class="mcard-row">
+      <div class="mcard-3col">
+        <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
+        <div class="mcard-main">
+          <div class="mcard-title">${esc(it.nama)}</div>
+          <div class="mcard-sub"><span class="mcard-code">${esc(it.kode)}</span> · ${esc(it.lokasi)}${it.batch ? ' · Batch ' + esc(it.batch) : ''}${it.lokasiAsal && it.lokasiAsal !== it.lokasi ? ' (asal ' + esc(it.lokasiAsal) + ')' : ''}${it.ageDays !== null ? ` · <span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h</span>` : ''}</div>
+          ${it.tagNo ? `<div class="mcard-sub" style="margin-top:3px"><span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span></div>` : ''}
+          <div class="mcard-sub">${esc(opsTx)}${timeTx ? ' · ' + esc(timeTx) : ''} · ${blindMask ? 'Sis <strong>Tertutup</strong>' : `Sis <strong>${fmtNumId(it.sistem)}</strong>`} → Fis <strong>${it.hasValue ? fmtNumId(it.fisik) : '–'}</strong></div>
+          ${extraTx ? `<div class="mcard-sub">${esc(extraTx)}</div>` : ''}
+        </div>
+        <div class="mcard-right">
+          <div class="mcard-val" style="color:${it.statusColor}">${esc(selTx)}</div>
+          <div class="mcard-st" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>
+        </div>
+      </div>
+    </div>`;
+  }).join('') : `<div style="padding:24px 16px;text-align:center;color:var(--tx3)">Tidak ada item yang cocok dengan filter saat ini.</div>`;
+
+  const rptTagSpotlightHtml = buildTagSpotlightHtml(filtered, state.query, { showSessionBtn: false });
+  const hasMore = sorted.length > shown.length;
+  const footHtml = `
+    <div class="sto-rpt-foot">
+      <span>Menampilkan <b class="tnum">${shown.length}</b> dari <b class="tnum">${sorted.length}</b> item${sorted.length !== audit.items.length ? ` (disaring dari ${audit.items.length} total)` : ''}</span>
+      ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="limit" data-cid="${eid}" data-val="${sorted.length}">Tampilkan Semua (${sorted.length})</button>` : ''}
+    </div>`;
+
+  const actionBtns = [
+    callbacks.onRefresh ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onRefresh">Segarkan Data</button>` : '',
+    callbacks.onExportPdf ? `<button type="button" class="btn btn-primary btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onExportPdf">Export PDF</button>` : '',
+    callbacks.onExportExcel ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onExportExcel">Export Excel</button>` : '',
+    callbacks.onExportReconcile ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onExportReconcile">Rekonsiliasi ERP</button>` : '',
+    callbacks.onNewSession ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onNewSession">Mulai Sesi Baru</button>` : '',
+    callbacks.onHome ? `<button type="button" class="btn btn-ghost btn-sm" data-act="sto-rpt-click" data-patch="action" data-cid="${eid}" data-action="onHome">Ke Beranda</button>` : ''
+  ].filter(Boolean).join('');
+
+  const heroInnerHtml = `
+    <div class="sto-rpt-hero">
+      <div class="sto-rpt-head-top">
+        <div style="min-width:0;flex:1">
+          <div class="sto-rpt-kicker ${isLive ? 'warn' : ''}">
+            ${isLive ? SVG.warn : SVG.check} ${isLive ? 'STO Sedang Berjalan (Live)' : 'Laporan Hasil STO · Selesai'}${meta.isShared ? ' · Hitung Bersama' : (isLive ? ' · Draft' : '')}
+          </div>
+          <div class="sto-rpt-title">${esc(meta.warehouseName)}${meta.sheetName && meta.sheetName !== meta.warehouseName ? ` (${esc(meta.sheetName)})` : ''}</div>
+          <div class="sto-rpt-meta">
+            <span><b>Dimana:</b> ${locationSummary.length} lokasi rak</span>
+            <span class="sto-rpt-meta-sep" aria-hidden="true">·</span>
+            <span><b>Siapa:</b> ${esc(whoSummary)}</span>
+            <span class="sto-rpt-meta-sep" aria-hidden="true">·</span>
+            <span class="tnum"><b>Kapan:</b> ${esc(whenStr)}</span>
+            <span class="sto-rpt-meta-sep" aria-hidden="true">·</span>
+            <span class="tnum"><b>Toleransi:</b> ${esc(meta.tolerancePercent)}%</span>
+            ${meta.scopeLabel ? `<span class="sto-rpt-meta-sep" aria-hidden="true">·</span><span><b>Cakupan:</b> ${esc(meta.scopeLabel)}${meta.totalMasterCount ? ` (${sm.total}/${meta.totalMasterCount})` : ''}</span>` : ''}
+            ${meta.cutOffAt ? `<span class="sto-rpt-meta-sep" aria-hidden="true">·</span><span class="tnum"><b>Cut-off:</b> ${esc(fmtTs(meta.cutOffAt))}${meta.durationLabel ? ` (${esc(meta.durationLabel)})` : ''}</span>` : ''}
+            ${meta.periodId ? `<span class="sto-rpt-meta-sep" aria-hidden="true">·</span><span class="tnum"><b>Periode:</b> ${esc(meta.periodId)}</span>` : ''}
+          </div>
+        </div>
+        <div class="sto-rpt-actions">${actionBtns}</div>
+      </div>
+
+      <div class="sto-rpt-hero-kpis">
+        <div class="sto-rpt-kpi">
+          <div class="sto-rpt-kpi-lbl">Item Dihitung</div>
+          <div class="sto-rpt-kpi-val">${sm.counted} / ${sm.total}</div>
+          <div class="sto-rpt-kpi-sub">${sm.pending} belum dihitung${counts.aged180 ? ` · ${counts.aged180} stok ≥180h` : ''}</div>
+        </div>
+        <div class="sto-rpt-kpi ${iraCls}">
+          <div class="sto-rpt-kpi-lbl">${audit.hasLedgerProjection ? 'IRA vs Proyeksi Mutasi' : 'Akurasi (IRA)'}</div>
+          <div class="sto-rpt-kpi-val">${blindMask ? 'Blind' : iraLabel(sm.ira, sm.counted)}</div>
+          <div class="sto-rpt-kpi-sub">${blindMask ? 'Angka sistem &amp; selisih ditutup hingga Final' : `${audit.hasLedgerProjection && audit.iraMaster !== null ? `vs Master ERP: ${audit.iraMaster}% · ` : ''}${audit.accurateUnits} item akurat`}</div>
+        </div>
+        <div class="sto-rpt-kpi">
+          <div class="sto-rpt-kpi-lbl">Selisih &amp; Hitung Ulang</div>
+          <div class="sto-rpt-kpi-val">${blindMask ? 'Tertutup (Blind)' : `${sm.needRecount} perlu ulang`}</div>
+          <div class="sto-rpt-kpi-sub">${blindMask ? 'Terbuka otomatis setelah sesi Final' : `${counts.diff} berselisih${counts.recount > 0 ? ` · ${counts.recountVerified}/${counts.recount} terverifikasi` : ''}`}</div>
+        </div>
+        <div class="sto-rpt-kpi">
+          <div class="sto-rpt-kpi-lbl">${audit.hasLedgerProjection ? 'Total Fisik / Proyeksi' : 'Total Qty Fisik / Sistem'}</div>
+          <div class="sto-rpt-kpi-val">${blindMask ? `${fmtNumId(audit.totalFisik)} / Tertutup` : `${fmtNumId(audit.totalFisik)} / ${fmtNumId(audit.totalSistem)}`}</div>
+          <div class="sto-rpt-kpi-sub">${blindMask ? 'Qty sistem disembunyikan (Blind)' : `Selisih bersih: ${esc(netSign)}${fmtNumId(audit.netSelisih)}`}</div>
+        </div>
+      </div>
+    </div>`;
+
+  const panelsInnerHtml = `
+    <div class="sto-rpt-panels">
+      <div class="sto-rpt-panel">
+        <div class="sto-rpt-panel-head">
+          <h3>Sebaran per Lokasi (Dimana Saja)</h3>
+          <span class="sto-rpt-panel-sub">${locationSummary.length} rak · ketuk untuk filter</span>
+        </div>
+        <div class="sto-rpt-panel-list">${locRowsHtml}</div>
+      </div>
+      <div class="sto-rpt-panel">
+        <div class="sto-rpt-panel-head">
+          <h3>Rincian per Operator (Siapa)</h3>
+          <span class="sto-rpt-panel-sub">${operatorSummary.length} operator · ketuk untuk filter</span>
+        </div>
+        <div class="sto-rpt-panel-list">${opRowsHtml}</div>
+      </div>
+    </div>`;
+
+  const tabsInnerHtml = `
+    <button type="button" class="sto-rpt-tab ${state.tab === 'all' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="all">Semua (${counts.all})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'counted' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="counted">Sudah (${counts.counted})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'diff' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="diff">Selisih (${counts.diff})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'recount' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="recount">Perlu Ulang (${counts.recount})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'match' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="match">Sesuai (${counts.match})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'pending' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="pending">Belum (${counts.pending})</button>
+    <button type="button" class="sto-rpt-tab ${state.tab === 'tagged' ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="tab" data-val="tagged">Bertag (${counts.tagged || 0})</button>`;
+
+  const resultsInnerHtml = `
+    ${activeFilterBar}
+    ${rptTagSpotlightHtml}
+    <div class="mobile-cards-wrap">
+      <div class="list-card">${mobileCardsHtml}${footHtml}</div>
+    </div>
+    <div class="desktop-table-wrap">
+      <div class="data-table-scroll">
+        <table class="sto-rpt-table">
+          <thead>
+            <tr>
+              <th class="num" style="width:44px">No</th>
+              <th class="sortable" aria-sort="${state.sortBy === 'material' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-act="sto-rpt-click" data-patch="sort" data-cid="${eid}" data-sort="material">Material &amp; Batch${sortArrow('material')}</button></th>
+              <th class="sortable" aria-sort="${state.sortBy === 'lokasi' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-act="sto-rpt-click" data-patch="sort" data-cid="${eid}" data-sort="lokasi">Lokasi (Dimana)${sortArrow('lokasi')}</button></th>
+              <th>Siapa &amp; Kapan</th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'sistem' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-act="sto-rpt-click" data-patch="sort" data-cid="${eid}" data-sort="sistem">Sistem${sortArrow('sistem')}</button></th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'fisik' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-act="sto-rpt-click" data-patch="sort" data-cid="${eid}" data-sort="fisik">Fisik${sortArrow('fisik')}</button></th>
+              <th class="num sortable" aria-sort="${state.sortBy === 'selisih' ? (state.sortDir === 'asc' ? 'ascending' : 'descending') : 'none'}"><button type="button" class="th-sort-btn" data-act="sto-rpt-click" data-patch="sort" data-cid="${eid}" data-sort="selisih">Selisih${sortArrow('selisih')}</button></th>
+              <th>Status &amp; Catatan</th>
+            </tr>
+          </thead>
+          <tbody>${tableRowsHtml}</tbody>
+        </table>
+        ${footHtml}
+      </div>
+    </div>`;
+
+  const locOptsSig = locationSummary.map(l => `${l.key}:${l.rowCount}`).join('|');
+  const heroZone = container.querySelector('[data-sto-zone="hero"]');
+  const panelsZone = container.querySelector('[data-sto-zone="panels"]');
+  const tabsZone = container.querySelector('[data-sto-zone="tabs"]');
+  const resultsZone = container.querySelector('[data-sto-zone="results"]');
+  const locSelect = container.querySelector('[data-sto-loc]');
+  const shellSearch = container.querySelector('[data-sto-search]');
+  if (heroZone && panelsZone && tabsZone && resultsZone && locSelect && shellSearch) {
+    heroZone.innerHTML = heroInnerHtml;
+    panelsZone.innerHTML = panelsInnerHtml;
+    tabsZone.innerHTML = tabsInnerHtml;
+    if (locSelect.dataset.optsSig !== locOptsSig && document.activeElement !== locSelect) {
+      locSelect.innerHTML = locOptionsHtml;
+      locSelect.dataset.optsSig = locOptsSig;
+    }
+    locSelect.value = state.lokasi || '';
+    if (document.activeElement !== shellSearch && shellSearch.value !== (state.query || '')) {
+      shellSearch.value = state.query || '';
+    }
+    resultsZone.innerHTML = resultsInnerHtml;
+    return;
+  }
+
+  container.innerHTML = `
+    <div data-sto-zone="hero">${heroInnerHtml}</div>
+    <div data-sto-zone="panels">${panelsInnerHtml}</div>
+    <div class="sto-rpt-toolbar">
+      <div class="sto-rpt-tabs" role="tablist" aria-label="Filter status hasil STO" data-sto-zone="tabs">${tabsInnerHtml}</div>
+      <div class="sto-rpt-filters">
+        <select class="field-input" aria-label="Filter lokasi" data-sto-loc="${eid}" data-change="sto-rpt-lokasi" data-cid="${eid}" data-opts-sig="${esc(locOptsSig)}">
+          ${locOptionsHtml}
+        </select>
+        <input type="text" class="field-input" aria-label="Cari No Tag STO, kode, nama, batch, atau operator" placeholder="Cari No Tag STO, kode, nama, batch, operator..." value="${esc(state.query)}"
+          autocomplete="off" autocorrect="off" spellcheck="false" data-input="sto-rpt-search" data-sto-search="${eid}">
+      </div>
+    </div>
+    <div data-sto-zone="results">${resultsInnerHtml}</div>`;
+
+  if (preserveSearch) {
+    const newInput = container.querySelector('[data-sto-search]');
+    if (newInput) {
+      newInput.focus({ preventScroll: true });
+      if (searchSelStart !== null && typeof newInput.setSelectionRange === 'function') {
+        try { newInput.setSelectionRange(searchSelStart, searchSelEnd ?? searchSelStart); } catch (e) { reportLocalError('sto_rpt_focus', e); }
+      }
+    }
+  }
+}
+
+function renderSamplingResult(ts) {
+  const acc = appState.currentAccount;
+  const baseMeta = appState.lastResultMeta || {};
+  const resTol = getTol(baseMeta.tolerancePercent, appState.config.tolerancePercent);
+  const meta = {
+    warehouseName: baseMeta.warehouseName || (acc ? acc.name : ''),
+    sheetName: baseMeta.sheetName || (acc ? acc.sheetName : ''),
+    company: baseMeta.company || appState.config.company || '',
+    operator: baseMeta.operator || appState.auth.username || appState.config.username || '',
+    participants: baseMeta.participants || [],
+    isShared: !!baseMeta.isShared,
+    status: 'final',
+    blindMask: false,
+    cutOffAt: baseMeta.cutOffAt || '',
+    periodId: baseMeta.periodId || '',
+    samplingType: baseMeta.samplingType || '',
+    zoneFilter: baseMeta.zoneFilter || '',
+    includeZeroStock: baseMeta.includeZeroStock,
+    samplingPercent: baseMeta.samplingPercent,
+    totalMasterCount: baseMeta.totalMasterCount,
+    updatedAt: ts || baseMeta.updatedAt || new Date().toISOString(),
+    tolerancePercent: resTol
+  };
+  document.getElementById('sampling-active-wrap').style.display = 'none';
+  document.getElementById('sampling-result-wrap').style.display = 'block';
+  syncDesktopReportWidth();
+  renderStoAuditReport('sampling-result-wrap', appState.rows, meta, {
+    mode: 'result',
+    onExportPdf: () => exportPdf(undefined, meta),
+    onExportExcel: () => exportExcel(undefined, meta),
+    onExportReconcile: () => exportErpReconciliationExcel(undefined, meta),
+    onNewSession: () => { resetSamplingState(); enterSamplingPage(); },
+    onHome: () => showPage('page-home')
+  });
+  window.scrollTo(0, 0);
+}
+
+// ====== EXCEL UPLOAD, SMART MAPPER & VALIDASI ======
+let _smartImport = null;
+
+async function downloadTemplate() {
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat. Coba reload halaman atau periksa koneksi.', 'error');
+    return;
+  }
+  const XLSX = window.XLSX;
+  try {
+    const wb = XLSX.utils.book_new();
+    const headers = ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'];
+    const ws = XLSX.utils.aoa_to_sheet([
+      headers,
+      ['MAT-001', 'Kayu Jati Grade A', '100x200x4 cm', 'Bahan Baku', '2026-01-15', 'BTH-2026-01', 'Gudang A - Rak 1', 50, 'LBR', 'PT Kayu Nusantara'],
+      ['MAT-002', 'MDF Board', '120x240x1.8 cm', 'Bahan Baku', '2026-02-03', 'BTH-2026-02', 'Gudang A - Rak 3', 120, 'LBR', 'CV Papan Jaya'],
+    ]);
+    ws['!cols'] = [{wch:16}, {wch:28}, {wch:22}, {wch:16}, {wch:16}, {wch:18}, {wch:20}, {wch:14}, {wch:8}, {wch:22}];
+    XLSX.utils.book_append_sheet(wb, ws, 'Master Data');
+    XLSX.writeFile(wb, 'Template_STO_v3.xlsx');
+    showToast('Template berhasil diunduh', 'success');
+  } catch (err) {
+    showToast('Gagal mengunduh template: ' + err.message, 'error');
+  }
+}
+
+const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
+
+function resetUploadState() {
+  appState.excelData = null;
+  _smartImport = null;
+  const vv = document.getElementById('upload-validation');
+  if (vv) vv.innerHTML = '';
+  const mw = document.getElementById('upload-mode-wrap'); if (mw) mw.style.display = 'none';
+  const defMode = document.querySelector('input[name="upload-mode"][value="upsert"]'); if (defMode) defMode.checked = true;
+  const b = document.getElementById('upload-btn');
+  if (b) { b.style.display = 'none'; b.disabled = false; }
+  const pb = document.getElementById('upload-prog-box'); if (pb) { pb.style.display = 'none'; pb.innerHTML = ''; }
+}
+
+const _uploadGapStore = new Map();
+let _uploadGapSeq = 0;
+
+function formatUploadGapItem(kind, it) {
+  if (kind === 'invalidDate') {
+    return `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) — isi asli: “${escapeHtml(it.raw)}”`;
+  }
+  if (kind === 'dup') {
+    return `Baris ${it.dup} sama dengan Baris ${it.first} · <b>${escapeHtml(it.label)}</b>`;
+  }
+  return `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) · Rak ${escapeHtml(it.lok)}`;
+}
+
+function loadMoreUploadGap(gapId, pageSize = 50) {
+  const entry = _uploadGapStore.get(gapId);
+  if (!entry) return;
+  const ul = document.getElementById(`upload-gap-ul-${gapId}`);
+  const btn = document.getElementById(`upload-gap-btn-${gapId}`);
+  if (!ul) return;
+  const end = Math.min(entry.items.length, entry.shown + pageSize);
+  const frag = entry.items.slice(entry.shown, end).map(it => `<li>${formatUploadGapItem(entry.kind, it)}</li>`).join('');
+  ul.insertAdjacentHTML('beforeend', frag);
+  entry.shown = end;
+  if (btn) {
+    const rem = entry.items.length - entry.shown;
+    if (rem <= 0) btn.remove();
+    else btn.textContent = `Tampilkan ${Math.min(pageSize, rem)} baris lagi (${rem} tersisa)`;
+  }
+}
+
+function parseExcelSyncFallback(arrayBuffer) {
+  const XLSX = window.XLSX;
+  if (!XLSX || !XLSX.utils) throw new Error('Library Excel belum siap. Muat ulang halaman.');
+  const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
+  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
+  const aoa = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+  const hIdx = typeof detectHeaderRowIndex === 'function' ? detectHeaderRowIndex(aoa) : 0;
+  const rawHdr = Array.isArray(aoa[hIdx]) ? aoa[hIdx] : [];
+  const seenHdr = new Map();
+  const header = rawHdr.map((h, ci) => {
+    let base = String(h === undefined || h === null ? '' : h).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    if (!base) base = 'Kolom_' + (ci + 1);
+    const cnt = seenHdr.get(base) || 0;
+    seenHdr.set(base, cnt + 1);
+    return cnt > 0 ? `${base}_${cnt + 1}` : base;
+  });
+
+  const trimFields = new Set(['Material Code', 'Batch', 'Lokasi', 'Unit', 'Kategori']);
+  const data = [];
+  for (let r = hIdx + 1; r < aoa.length; r++) {
+    const arr = aoa[r];
+    if (!Array.isArray(arr)) continue;
+    let hasAny = false;
+    const obj = {};
+    for (let c = 0; c < header.length; c++) {
+      const k = header[c];
+      let val = arr[c];
+      if (val !== undefined && val !== null && String(val).trim() !== '') hasAny = true;
+      if (trimFields.has(k) && typeof val === 'string') val = val.trim();
+      obj[k] = (val === undefined || val === null) ? '' : val;
+    }
+    if (hasAny) data.push(obj);
+  }
+
+  const missing = UPLOAD_REQUIRED_COLS.filter(col => !header.includes(col));
+  if (missing.length > 0) {
+    return { mode: 'raw', headerRowIndex: hIdx, header, data, missing, empty: !data.length, summary: null };
+  }
+  if (!data.length) return { mode: 'standard', headerRowIndex: hIdx, header, data, missing: [], empty: true, summary: null };
+
+  return {
+    mode: 'standard',
+    headerRowIndex: hIdx,
+    header,
+    data,
+    missing: [],
+    empty: false,
+    summary: buildMasterValidationSummary(data, header)
+  };
+}
+
+function buildMasterValidationSummary(data, header) {
+  const hdrSet = new Set(Array.isArray(header) ? header : []);
+  const hasTglCol = hdrSet.has('Tanggal Kedatangan');
+  const hasSupCol = hdrSet.has('Supplier');
+  const hasBatchCol = hdrSet.has('Batch');
+  const hasSpekCol = hdrSet.has('Spesifikasi');
+  const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingSpekRows = [];
+  const problems = [], zeroRows = [], dupRows = [];
+  const seenComposite = new Map();
+  const skuSet = new Set(), locSet = new Set();
+  let totalStok = 0;
+
+  data.forEach((row, i) => {
+    const n = i + 2;
+    const codeStr = String(row['Material Code'] ?? '').trim() || '-';
+    const nameStr = String(row['Material Name'] ?? '').trim() || '-';
+    const lokStr = String(row['Lokasi'] ?? '').trim() || '-';
+    const rawTgl = row['Tanggal Kedatangan'];
+    const rawTglStr = (rawTgl === undefined || rawTgl === null) ? '' : String(rawTgl).trim();
+    if (!rawTglStr) {
+      row['Tanggal Kedatangan'] = '';
+      missingDateRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+    } else {
+      const d = parseSafeDate(rawTgl);
+      if (!d) {
+        row['Tanggal Kedatangan'] = '';
+        invalidDateRows.push({ n, code: codeStr, name: nameStr, lok: lokStr, raw: rawTglStr });
+      } else {
+        const pad = v => String(v).padStart(2, '0');
+        row['Tanggal Kedatangan'] = `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+      }
+    }
+    const supStr = String(row['Supplier'] ?? '').trim();
+    if (!supStr) { if (typeof row['Supplier'] === 'string') row['Supplier'] = ''; missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    const batchStr = String(row['Batch'] ?? '').trim();
+    if (!batchStr) { if (typeof row['Batch'] === 'string') row['Batch'] = ''; missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    const spekStr = String(row['Spesifikasi'] ?? '').trim();
+    if (!spekStr) { if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = ''; missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    const why = [];
+    ['Material Code', 'Material Name', 'Lokasi', 'Unit'].forEach(c => {
+      if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
+    });
+    const stok = row['Stok Inventory'];
+    const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
+    if (stokStr === '' || isNaN(Number(stokStr))) why.push('Stok Inventory bukan angka');
+    else if (Number(stokStr) < 0) why.push('Stok Inventory negatif');
+    else {
+      const sn = Number(stokStr);
+      totalStok += sn;
+      if (sn === 0) zeroRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
+    }
+    const codeLow = String(row['Material Code'] ?? '').trim().toLowerCase();
+    const batchLow = String(row['Batch'] ?? '').trim().toLowerCase();
+    const lokLow = String(row['Lokasi'] ?? '').trim().toLowerCase();
+    if (codeLow) skuSet.add(codeLow);
+    if (lokLow) locSet.add(lokLow);
+    if (codeLow) {
+      const ck = codeLow + '\u0001' + batchLow + '\u0001' + lokLow;
+      if (seenComposite.has(ck)) dupRows.push({ first: seenComposite.get(ck), dup: n, label: `${row['Material Code']} · ${row['Lokasi'] || '-'}${row['Batch'] ? ' · ' + row['Batch'] : ''}` });
+      seenComposite.set(ck, n);
+    }
+    if (why.length) problems.push({ n, why: why.join(', ') });
+  });
+
+  return {
+    hasTglCol, hasSupCol, hasBatchCol, hasSpekCol,
+    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingSpekRows,
+    problems, zeroRows, dupRows,
+    skuCount: skuSet.size, locCount: locSet.size, totalStok
+  };
+}
+
+function parseExcelInWorker(arrayBuffer) {
+  return new Promise((resolve, reject) => {
+    if (typeof Worker !== 'function') {
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
+      return;
+    }
+    let worker = null;
+    try {
+      worker = new Worker('xlsx-worker.js');
+    } catch (e) {
+      reportLocalError('xlsx_worker_init', e);
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
+      return;
+    }
+    const reqId = ++_uploadGapSeq;
+    let settled = false;
+    const cleanup = () => { try { worker.terminate(); } catch (e) { reportLocalError('xlsx_worker_term', e); } };
+    worker.onmessage = (ev) => {
+      const msg = ev.data || {};
+      if (msg.id !== reqId || settled) return;
+      settled = true;
+      cleanup();
+      if (msg.ok) resolve(msg.result);
+      else reject(new Error(msg.error || 'Gagal memproses file Excel'));
+    };
+    worker.onerror = () => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      ensureXlsxReady().then((ok) => {
+        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+      });
+    };
+    worker.postMessage({ id: reqId, type: 'parseExcel', buffer: arrayBuffer });
+  });
+}
+
+function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '') {
+  const validDiv = document.getElementById('upload-validation');
+  if (!validDiv) return;
+  const {
+    hasTglCol, hasSupCol, hasBatchCol, hasSpekCol,
+    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingSpekRows,
+    problems, zeroRows, dupRows, skuCount, locCount, totalStok
+  } = summary;
+
+  const prevCell = (v) => {
+    const s = String(v ?? '').trim();
+    return s ? escapeHtml(s) : `<span style="color:var(--warn);font-weight:700">Kosong</span>`;
+  };
+  const prev = data.slice(0, 5).map(r => `<tr>
+    <td class="code">${escapeHtml(r['Material Code'])}</td><td>${escapeHtml(r['Material Name'])}</td>
+    <td>${escapeHtml(r['Kategori'] || '-')}</td>
+    <td>${escapeHtml(r['Lokasi'])}</td><td>${prevCell(r['Batch'])}</td>
+    <td>${prevCell(r['Tanggal Kedatangan'])}</td><td>${prevCell(r['Supplier'])}</td>
+    <td class="num">${escapeHtml(r['Stok Inventory'])}</td><td>${escapeHtml(r['Unit'])}</td></tr>`).join('');
+  const table = `<div class="data-table-scroll" style="margin:12px 0"><table class="data-table">
+    <thead><tr><th>Kode</th><th>Nama Material</th><th>Kategori</th><th>Lokasi</th><th>Batch</th><th>Tgl Datang</th><th>Supplier</th><th class="num">Stok</th><th>Unit</th></tr></thead>
+    <tbody>${prev}</tbody></table></div>`;
+
+  let html = `${extraPrefixHtml}<div class="list-card"><div style="padding:14px 16px">
+    <div style="font-weight:700;color:var(--tx)">${escapeHtml(fileName)}</div>
+    <div style="font-size:12px;color:var(--tx3)" class="tnum">${data.length} baris siap · ${skuCount} SKU unik · ${locCount} lokasi · Total Stok ${fmtNumId(totalStok)} · pratinjau ${Math.min(5, data.length)} baris pertama</div>${table}`;
+
+  let gapItemCount = 0;
+  if (problems.length) {
+    html += `<div class="error-box" style="margin-bottom:0"><h4>${SVG.warn} ${problems.length} baris bermasalah — perbaiki pemetaan atau file</h4><ul class="error-list">
+      ${problems.slice(0, 10).map(x => `<li>${SVG.error}<span>Baris ${x.n}: ${escapeHtml(x.why)}</span></li>`).join('')}
+      ${problems.length > 10 ? `<li><span>dan ${problems.length - 10} baris lain</span></li>` : ''}</ul>
+      <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Sesuaikan pemetaan kolom atau nilai default di atas, atau perbaiki file sumber.</div></div>`;
+  } else {
+    const PAGE_GAP = 50;
+    const renderRowBullets = (items, kind) => {
+      if (!items.length) return '';
+      const headRows = items.slice(0, 5).map(it => `<li>${formatUploadGapItem(kind, it)}</li>`).join('');
+      if (items.length <= 5) return `<ul class="upload-gap-list">${headRows}</ul>`;
+      const gapId = ++_uploadGapSeq;
+      const initMore = Math.min(items.length, PAGE_GAP);
+      _uploadGapStore.set(gapId, { items, kind, shown: initMore });
+      const restInitHtml = items.slice(0, initMore).map(it => `<li>${formatUploadGapItem(kind, it)}</li>`).join('');
+      const rem = items.length - initMore;
+      return `<ul class="upload-gap-list">${headRows}</ul>` +
+        `<details class="upload-gap-more"><summary>Lihat rincian (${items.length} baris) ▾</summary>` +
+        `<ul class="upload-gap-list upload-gap-scroll" id="upload-gap-ul-${gapId}">${restInitHtml}</ul>` +
+        (rem > 0 ? `<button type="button" id="upload-gap-btn-${gapId}" class="btn btn-secondary btn-sm" style="margin-top:6px;width:100%" data-act="load-more-upload-gap" data-gap-id="${gapId}">Tampilkan ${Math.min(50, rem)} baris lagi (${rem} tersisa)</button>` : '') +
+        `</details>`;
+    };
+    const gapCards = [];
+    const addColOrRowGap = (title, colExists, rowsList, missingColDesc, emptyDesc, kind) => {
+      if (!colExists) {
+        gapCards.push(`<div class="upload-gap-item">
+          <div class="upload-gap-item-head"><span>${escapeHtml(title)}</span><span class="upload-gap-count">Semua (${data.length} baris)</span></div>
+          <div class="upload-gap-desc">${escapeHtml(missingColDesc)}</div>
+        </div>`);
+        return;
+      }
+      if (rowsList.length) {
+        gapCards.push(`<div class="upload-gap-item">
+          <div class="upload-gap-item-head"><span>${escapeHtml(title)}</span><span class="upload-gap-count">${rowsList.length} / ${data.length} baris</span></div>
+          <div class="upload-gap-desc">${escapeHtml(emptyDesc)}</div>
+          ${renderRowBullets(rowsList, kind)}
+        </div>`);
+      }
+    };
+
+    if (invalidDateRows.length) {
+      gapCards.push(`<div class="upload-gap-item">
+        <div class="upload-gap-item-head"><span>Format Tanggal Kedatangan tidak terbaca</span><span class="upload-gap-count">${invalidDateRows.length} baris</span></div>
+        <div class="upload-gap-desc">Nilai tanggal pada baris berikut tidak valid sehingga dianggap kosong saat upload:</div>
+        ${renderRowBullets(invalidDateRows, 'invalidDate')}
+      </div>`);
+    }
+    addColOrRowGap('Tanggal Kedatangan belum terisi', hasTglCol, missingDateRows,
+      'Kolom "Tanggal Kedatangan" tidak dipetakan. Umur stok barang akan tampil kosong sampai dilengkapi.',
+      'Baris berikut belum memiliki Tanggal Kedatangan:', 'std');
+    addColOrRowGap('Supplier belum terisi', hasSupCol, missingSupRows,
+      'Kolom "Supplier" tidak dipetakan.', 'Baris berikut belum memiliki nama Supplier:', 'std');
+    addColOrRowGap('Batch belum terisi', hasBatchCol, missingBatchRows,
+      'Kolom "Batch" tidak dipetakan. Barang akan dicatat tanpa identitas batch.', 'Baris berikut belum memiliki nomor Batch:', 'std');
+    addColOrRowGap('Spesifikasi belum terisi', hasSpekCol, missingSpekRows,
+      'Kolom "Spesifikasi" tidak dipetakan.', 'Baris berikut belum memiliki Spesifikasi:', 'std');
+    if (dupRows.length) {
+      gapCards.push(`<div class="upload-gap-item">
+        <div class="upload-gap-item-head"><span>Duplikat Kode + Batch + Lokasi</span><span class="upload-gap-count">${dupRows.length} baris</span></div>
+        <div class="upload-gap-desc">Kombinasi sama ditemukan lebih dari sekali — baris paling bawah yang akan dipakai saat simpan:</div>
+        ${renderRowBullets(dupRows, 'dup')}
+      </div>`);
+    }
+    if (zeroRows.length) {
+      gapCards.push(`<div class="upload-gap-item">
+        <div class="upload-gap-item-head"><span>Stok Inventory bernilai 0</span><span class="upload-gap-count">${zeroRows.length} baris</span></div>
+        <div class="upload-gap-desc">Stok 0 tetap valid dan ikut tersimpan:</div>
+        ${renderRowBullets(zeroRows, 'std')}
+      </div>`);
+    }
+
+    gapItemCount = gapCards.length;
+    if (gapItemCount) {
+      html += `<div class="upload-gap-card">
+        <div class="upload-gap-head">
+          <span class="upload-gap-title">${SVG.warn} Keterangan Kelengkapan Data</span>
+          <span class="upload-gap-sub">Tetap bisa diupload</span>
+        </div>
+        <div style="font-size:12px;color:var(--tx2);line-height:1.4">Data di bawah ini opsional atau perlu perhatian ringan, file <b>tetap bisa langsung diupload</b> ke gudang:</div>
+        ${gapCards.join('')}
+      </div>`;
+    }
+    html += `<div class="settings-status success">${SVG.check}<span>${gapItemCount ? `${data.length} baris valid &amp; siap diupload (${gapItemCount} catatan)` : `${data.length} baris lengkap &amp; valid, siap diupload`}</span></div>`;
+  }
+  html += `</div></div>`;
+  validDiv.innerHTML = html;
+  const mw = document.getElementById('upload-mode-wrap');
+  const upBtn = document.getElementById('upload-btn');
+  if (!problems.length && data.length) {
+    appState.excelData = data;
+    if (mw) mw.style.display = appState.auth.role === 'admin' ? 'block' : 'none';
+    const btnLabel = gapItemCount ? `Tetap Upload (${data.length} Baris)` : `Simpan Data Barang (${data.length} Baris)`;
+    upBtn.innerHTML = `${SVG.cloud}<span>${btnLabel}</span>`;
+    upBtn.dataset.defaultLabel = btnLabel;
+    upBtn.style.display = 'flex';
+    upBtn.disabled = appState.auth.role !== 'admin';
+  } else {
+    appState.excelData = null;
+    if (mw) mw.style.display = 'none';
+    if (upBtn) upBtn.style.display = 'none';
+  }
+}
+
+function refreshSmartImportView() {
+  if (!_smartImport) return;
+  const st = _smartImport;
+  const { rows: normalized, stats } = buildNormalizedMasterRows(st.rawRows, st.mapping, st.options);
+  const mappedCols = Object.keys(st.mapping).filter(k => k !== '__level' && k !== '__status' && st.mapping[k]);
+  if (st.options.defaultLokasi) mappedCols.push('Lokasi');
+  mappedCols.push('Stok Inventory');
+  const summary = buildMasterValidationSummary(normalized, mappedCols);
+
+  const missingStock = !st.mapping['Stok Inventory'];
+  const missingLokasi = !st.mapping['Lokasi'];
+  const esc = escapeHtml;
+
+  const presetOpts = `<option value="">-- Pilih Preset Tersimpan (${st.presets.length}) --</option>` +
+    st.presets.map(p => `<option value="${esc(p.presetId)}" ${st.activePresetId === p.presetId ? 'selected' : ''}>${esc(p.name)}</option>`).join('');
+
+  const fieldTargets = MASTER_TARGET_FIELDS.concat([{ key: '__level', label: 'Kolom Level / Hierarki (opsional filter)', required: false }]);
+  const mapRowsHtml = fieldTargets.map(f => {
+    const curVal = st.mapping[f.key] || '';
+    const opts = `<option value="">${f.dualDefault !== undefined ? '(Tidak ada — pakai default)' : '(Tidak dipetakan)'}</option>` +
+      st.rawHeaders.map(h => `<option value="${esc(h)}" ${curVal === h ? 'selected' : ''}>${esc(h)}</option>`).join('');
+    return `<div class="smap-field">
+      <label class="smap-lbl">${esc(f.label)}${f.required ? ' <span style="color:var(--err)">*</span>' : ''}</label>
+      <select class="field-input smap-sel" data-change="smart-map-col" data-target="${esc(f.key)}">${opts}</select>
+    </div>`;
+  }).join('');
+
+  const dupWarnHtml = (stats.duplicateDescGroups && stats.duplicateDescGroups.length) ? `
+    <details class="smap-hygiene-box">
+      <summary>${SVG.warn} ${stats.duplicateDescGroups.length} nama barang sama punya lebih dari 1 kode SKU berbeda (info kebersihan data)</summary>
+      <ul class="upload-gap-list" style="margin-top:8px">
+        ${stats.duplicateDescGroups.slice(0, 15).map(g => `<li><b>${esc(g.name)}</b>${g.spek ? ' · ' + esc(g.spek) : ''} → Kode: <b>${esc(g.codes.join(', '))}</b></li>`).join('')}
+        ${stats.duplicateDescGroups.length > 15 ? `<li>dan ${stats.duplicateDescGroups.length - 15} kelompok lainnya...</li>` : ''}
+      </ul>
+    </details>` : '';
+
+  const mapperHtml = `
+    <div class="list-card smap-card" style="margin-bottom:14px">
+      <div style="padding:14px 16px">
+        <div class="smap-head">
+          <div>
+            <div style="font-weight:800;font-size:15px;color:var(--tx)">Pemetaan Kolom Cerdas (Smart Importer)</div>
+            <div style="font-size:12px;color:var(--tx3)" class="tnum">Header terdeteksi di baris #${st.headerRowIndex + 1} · ${st.rawRows.length} baris sumber → <b>${stats.keptCount}</b> baris item dipakai</div>
+          </div>
+          <div class="smap-preset-bar">
+            <select class="field-input" style="min-width:170px" aria-label="Pilih preset mapping" data-change="smart-preset-select">${presetOpts}</select>
+            <input id="smap-preset-name" type="text" class="field-input smap-preset-input" aria-label="Nama preset mapping baru" placeholder="Nama preset (mis. Format SAP)..." value="${esc(st.pendingPresetName || st.fileName.replace(/\.[^.]+$/, '').slice(0, 32) || 'Format ERP')}" data-input="smart-preset-name">
+            <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="smart-save-preset">Simpan Preset</button>
+          </div>
+        </div>
+
+        <div class="smap-grid">${mapRowsHtml}</div>
+
+        <div class="smap-opts">
+          ${st.mapping.__level ? `<label class="smap-chk"><input type="checkbox" ${st.options.leafOnly ? 'checked' : ''} data-change="smart-opt" data-opt="leafOnly"><span>Hanya ambil item detail (Level 4 / Lv - 4) — saring ${stats.excludedLevel} baris header/grup</span></label>` : ''}
+          ${st.diagnostics.hasServCodes ? `<label class="smap-chk"><input type="checkbox" ${st.options.excludeServ ? 'checked' : ''} data-change="smart-opt" data-opt="excludeServ"><span>Kecualikan kode jasa (SERV* / JASA-*) — saring ${stats.excludedServ} baris</span></label>` : ''}
+          <label class="smap-chk"><input type="checkbox" ${st.options.cleanMultiline ? 'checked' : ''} data-change="smart-opt" data-opt="cleanMultiline"><span>Rapikan teks baris baru (multiline)${stats.cleanedMultiline ? ` (${stats.cleanedMultiline} sel dirapikan)` : ''}</span></label>
+          <label class="smap-chk"><input type="checkbox" ${st.options.normalizeUnits ? 'checked' : ''} data-change="smart-opt" data-opt="normalizeUnits"><span>Seragamkan satuan (Pc/PZ → Pcs, SETS → Set)${stats.normalizedUnits ? ` (${stats.normalizedUnits} satuan)` : ''}</span></label>
+        </div>
+
+        ${(missingStock || missingLokasi) ? `
+          <div class="smap-dual-box">
+            <div class="smap-dual-title">${SVG.info} Mode Ganda: File sumber belum punya kolom ${[missingStock ? 'Stok Inventory' : '', missingLokasi ? 'Lokasi' : ''].filter(Boolean).join(' & ')}</div>
+            <div class="smap-dual-desc">Anda bisa <b>langsung upload</b> memakai nilai default di bawah (cocok untuk mulai catat Mutasi Harian atau Full Count), atau <b>Export Template Siap Isi (.xlsx)</b> untuk diisi admin terlebih dahulu.</div>
+            <div class="smap-dual-inputs">
+              ${missingLokasi ? `<div><label class="settings-label" for="smap-def-lok">Lokasi Default</label><input id="smap-def-lok" type="text" class="field-input" value="${esc(st.options.defaultLokasi)}" data-input="smart-def-lok"></div>` : ''}
+              ${missingStock ? `<div><label class="settings-label" for="smap-def-qty">Stok Awal Default</label><input id="smap-def-qty" type="number" class="field-input tnum" min="0" value="${esc(st.options.defaultQty)}" data-input="smart-def-qty"></div>` : ''}
+              <div style="display:flex;align-items:flex-end">
+                <button type="button" class="btn btn-secondary btn-sm" data-act="export-smart-template">Export Template Siap Isi (.xlsx)</button>
+              </div>
+            </div>
+          </div>` : ''}
+
+        ${dupWarnHtml}
+      </div>
+    </div>`;
+
+  renderUploadPreviewAndGaps(st.fileName, normalized, summary, mapperHtml);
+}
+
+function onSmartMapColChange(targetField, colName) {
+  if (!_smartImport || !targetField) return;
+  _smartImport.mapping[targetField] = colName || '';
+  if (targetField === '__level' && colName && !_smartImport.options._userToggledLeaf) {
+    const inf = inferSmartColumnMapping(_smartImport.rawHeaders, _smartImport.rawRows);
+    _smartImport.options.leafOnly = !!inf.hasHierarchyLevels;
+  }
+  refreshSmartImportView();
+}
+
+function onSmartOptionChange(optKey, checked) {
+  if (!_smartImport || !optKey) return;
+  if (optKey === 'leafOnly') _smartImport.options._userToggledLeaf = true;
+  _smartImport.options[optKey] = !!checked;
+  refreshSmartImportView();
+}
+
+function onSmartDefaultChange(field, val) {
+  if (!_smartImport) return;
+  if (field === 'defaultLokasi') _smartImport.options.defaultLokasi = val || 'GUDANG-UTAMA';
+  else if (field === 'defaultQty') _smartImport.options.defaultQty = (val === '' || isNaN(Number(val))) ? 0 : Math.max(0, Number(val));
+  const { rows: normalized, stats } = buildNormalizedMasterRows(_smartImport.rawRows, _smartImport.mapping, _smartImport.options);
+  appState.excelData = normalized.length ? normalized : null;
+  const upBtn = document.getElementById('upload-btn');
+  if (upBtn && normalized.length) {
+    upBtn.dataset.defaultLabel = `Simpan Data Barang (${stats.keptCount} Baris)`;
+    const span = upBtn.querySelector('span');
+    if (span) span.textContent = upBtn.dataset.defaultLabel;
+  }
+}
+
+async function loadSmartMappingPreset(presetId) {
+  if (!_smartImport) return;
+  _smartImport.activePresetId = presetId || '';
+  if (!presetId) return;
+  const hit = _smartImport.presets.find(p => p.presetId === presetId);
+  if (!hit) return;
+  const rawSet = new Set(_smartImport.rawHeaders);
+  Object.keys(hit.mapping || {}).forEach(tk => {
+    const col = hit.mapping[tk];
+    if (!col || rawSet.has(col)) _smartImport.mapping[tk] = col || '';
+  });
+  Object.assign(_smartImport.options, hit.options || {});
+  showToast(`Preset "${hit.name}" diterapkan`, 'success');
+  refreshSmartImportView();
+}
+
+function onSmartPresetNameInput(val) {
+  if (!_smartImport) return;
+  _smartImport.pendingPresetName = String(val || '');
+}
+
+async function saveSmartMappingPreset() {
+  if (!_smartImport || typeof StoLedgerDB === 'undefined') return;
+  const inp = document.getElementById('smap-preset-name');
+  const defName = _smartImport.fileName.replace(/\.[^.]+$/, '').slice(0, 32) || 'Format ERP';
+  const name = String((inp && inp.value) || _smartImport.pendingPresetName || defName).trim();
+  if (!name) {
+    showToast('Isi nama preset terlebih dahulu', 'error');
+    if (inp) inp.focus();
+    return;
+  }
+  const ok = await StoLedgerDB.savePreset({
+    name,
+    mapping: _smartImport.mapping,
+    options: _smartImport.options
+  });
+  if (ok) {
+    _smartImport.presets = await StoLedgerDB.listPresets();
+    _smartImport.pendingPresetName = name;
+    showToast(`Preset "${name}" disimpan`, 'success');
+    refreshSmartImportView();
+  }
+}
+
+async function exportSmartCleanedTemplate() {
+  if (!_smartImport || !appState.excelData || !appState.excelData.length) {
+    showToast('Belum ada baris data bersih untuk diexport', 'error');
+    return;
+  }
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat.', 'error');
+    return;
+  }
+  const XLSX = window.XLSX;
+  const headers = ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Tanggal Kedatangan', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'];
+  const rawAoa = [headers];
+  appState.excelData.forEach(r => {
+    rawAoa.push(headers.map(h => r[h] !== undefined ? r[h] : ''));
+  });
+  const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
+  const aoa = rawAoa.map(row => row.map(san));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [{wch:16}, {wch:30}, {wch:26}, {wch:16}, {wch:16}, {wch:16}, {wch:18}, {wch:14}, {wch:9}, {wch:22}];
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Master Siap Isi');
+  const base = _smartImport.fileName.replace(/\.[^.]+$/, '').replace(/[^\w.-]+/g, '_');
+  XLSX.writeFile(wb, `${base}_ReadyForSTO.xlsx`);
+  showToast('Template bersih siap isi berhasil diunduh', 'success');
+}
+
+function handleExcelUpload(event) {
+  if (appState.auth.role !== 'admin') {
+    showToast('Upload data barang hanya tersedia untuk akun Admin', 'error');
+    if (event && event.target) event.target.value = '';
+    return;
+  }
+  const input = event.target;
+  const file = input.files[0];
+  if (!file) return;
+  resetUploadState();
+  _uploadGapStore.clear();
+  const validDiv = document.getElementById('upload-validation');
+  validDiv.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Membaca &amp; menganalisa struktur ${escapeHtml(file.name)}...</span></div>`;
+
+  const reader = new FileReader();
+  reader.onload = async (e) => {
+    input.value = '';
+    try {
+      const parsed = await parseExcelInWorker(e.target.result);
+      const { mode, data, empty, summary, header, headerRowIndex } = parsed;
+
+      if (empty || !data || !data.length) {
+        validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak punya baris data</span></div>`;
+        return;
+      }
+
+      if (mode === 'raw' || !summary) {
+        const inferred = inferSmartColumnMapping(header, data);
+        const presets = (typeof StoLedgerDB !== 'undefined') ? await StoLedgerDB.listPresets() : [];
+        _smartImport = {
+          fileName: file.name,
+          headerRowIndex: headerRowIndex || 0,
+          rawHeaders: inferred.headers,
+          rawRows: data,
+          mapping: inferred.mapping,
+          diagnostics: inferred,
+          presets,
+          activePresetId: '',
+          options: {
+            leafOnly: !!inferred.hasHierarchyLevels,
+            excludeServ: !!inferred.hasServCodes,
+            cleanMultiline: true,
+            normalizeUnits: true,
+            defaultLokasi: 'GUDANG-UTAMA',
+            defaultQty: 0,
+            fillEmptyQtyZero: false
+          }
+        };
+        refreshSmartImportView();
+        return;
+      }
+
+      renderUploadPreviewAndGaps(file.name, data, summary, '');
+    } catch (err) {
+      validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>Error membaca file: ${escapeHtml(err.message)}</span></div>`;
+    }
+  };
+  reader.onerror = () => { input.value = ''; validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak bisa dibaca</span></div>`; };
+  reader.readAsArrayBuffer(file);
+}
+
+async function confirmAndUploadExcel() {
+  if (appState.auth.role !== 'admin') {
+    showToast('Unggah master data ke cloud hanya tersedia untuk akun Admin', 'error');
+    return;
+  }
+  if (!appState.excelData || !appState.excelData.length) {
+    showToast('Tidak ada data untuk diupload', 'error');
+    return;
+  }
+  if (!appState.currentAccount) {
+    showToast('Pilih gudang terlebih dahulu', 'error');
+    showPage('page-accounts');
+    return;
+  }
+  if (!appState.config.cloudSyncUrl) {
+    showToast('Atur Cloud Sync URL di Pengaturan', 'error');
+    showPage('page-settings');
+    return;
+  }
+
+  const mode = document.querySelector('input[name="upload-mode"]:checked')?.value === 'replace' ? 'replace' : 'upsert';
+  const rowsAll = appState.excelData;
+  const n = rowsAll.length;
+  if (mode === 'replace') {
+    const ok = await confirmDialog({
+      title: 'Ganti Total Snapshot Gudang?',
+      html: `Seluruh baris master lama di gudang <b>${escapeHtml(appState.currentAccount.name)}</b> akan diganti dengan <b>${n}</b> baris dari file baru ini.<br><br>Riwayat sesi STO sebelumnya tetap aman dan tidak dihapus.`,
+      okText: 'Ya, Ganti Total',
+      cancelText: 'Batal'
+    });
+    if (ok !== 'ok') return;
+  }
+
+  const btn = document.getElementById('upload-btn');
+  if (btn.disabled) return;
+  btn.disabled = true;
+
+  const vd = document.getElementById('upload-validation');
+  const mw = document.getElementById('upload-mode-wrap');
+  const progBox = document.getElementById('upload-prog-box');
+  const CHUNK_SIZE = 350;
+  const totalChunks = Math.max(1, Math.ceil(n / CHUNK_SIZE));
+  let sentRows = 0;
+  let committedChunks = 0;
+  let totalUpdated = 0;
+  let totalInserted = 0;
+  let totalRemoved = 0;
+  let failedMsg = '';
+  let abortedAuth = false;
+
+  const renderProg = (pct, label, done) => {
+    if (!progBox) return;
+    progBox.style.display = 'block';
+    progBox.innerHTML = `<div class="upload-prog-wrap">
+      <div class="upload-prog-head"><span>${escapeHtml(label)}</span><span class="tnum">${pct}%</span></div>
+      <div class="upload-prog-track"><div class="upload-prog-fill${done ? ' done' : ''}" style="width:${pct}%"></div></div>
+    </div>`;
+  };
+
+  let rotatedPeriod = null;
+  for (let ci = 0; ci < totalChunks; ci++) {
+    const slice = rowsAll.slice(ci * CHUNK_SIZE, (ci + 1) * CHUNK_SIZE);
+    const chunkMode = ci === 0 ? mode : 'upsert';
+    const pct = Math.round((ci / totalChunks) * 100);
+    const stepLabel = totalChunks > 1
+      ? `Mengirim bagian ${ci + 1}/${totalChunks} (${sentRows}/${n} baris)...`
+      : `Mengirim ${n} baris...`;
+    btn.innerHTML = `${SVG.loader}<span>${stepLabel}</span>`;
+    renderProg(pct, stepLabel, false);
+
+    const data = await callApi('upsertMaster', {
+      sheetName: appState.currentAccount.sheetName,
+      rows: slice,
+      mode: chunkMode
+    }, { timeout: 60000 });
+
+    if (!data || !data.ok) {
+      if (data && data.authExpired) {
+        abortedAuth = true;
+        break;
+      }
+      const errMsg = (data && data.offline)
+        ? `${data.error || 'Koneksi terputus'}.`
+        : ((data && data.error) || 'Upload gagal');
+      failedMsg = committedChunks > 0
+        ? `Gagal di bagian ${ci + 1}/${totalChunks} (${sentRows} baris pertama sudah tersimpan): ${errMsg}`
+        : `${errMsg}${data && data.offline ? ' Data belum terkirim, file masih siap — coba lagi.' : ''}`;
+      break;
+    }
+
+    committedChunks++;
+    sentRows += slice.length;
+    totalUpdated += Number(data.updated || 0);
+    totalInserted += Number(data.inserted !== undefined ? data.inserted : slice.length);
+    totalRemoved += Number(data.removed || 0);
+    if (data.periodRotated) rotatedPeriod = data.periodRotated;
+  }
+
+  if (committedChunks > 0 && typeof StoMasterCache !== 'undefined') {
+    await StoMasterCache.remove(appState.currentAccount.sheetName);
+  }
+  if (rotatedPeriod && typeof StoLedgerDB !== 'undefined') {
+    await StoLedgerDB.putCache(appState.currentAccount.sheetName, {
+      periodId: (rotatedPeriod.newPeriod && rotatedPeriod.newPeriod.periodId) || '',
+      mutVer: String(Date.now()),
+      mutations: []
+    });
+    if (rotatedPeriod.newPeriod) {
+      await StoLedgerDB.putPeriods(appState.currentAccount.sheetName, {
+        activePeriod: rotatedPeriod.newPeriod,
+        periods: [rotatedPeriod.newPeriod]
+      });
+    }
+  }
+
+  if (!failedMsg && !abortedAuth) {
+    renderProg(100, `Selesai mengirim ${n} baris`, true);
+    appState.excelData = null;
+    _smartImport = null;
+    btn.style.display = 'none';
+    if (mw) mw.style.display = 'none';
+    const perTxt = (rotatedPeriod && rotatedPeriod.newPeriod) ? ` · Periode baru ${rotatedPeriod.newPeriod.periodId} dimulai` : '';
+    const detailTxt = mode === 'replace'
+      ? `Snapshot diganti total: ${totalInserted} baris baru (${totalRemoved} baris lama diganti)${perTxt}`
+      : `${sentRows} baris diproses (${totalUpdated} diperbarui, ${totalInserted} baru)`;
+    if (typeof playTxSound === 'function') playTxSound('done', 'upload-master');
+    showToast(detailTxt, 'success');
+    vd.innerHTML = `<div class="list-card" style="border-color:var(--green)"><div style="padding:14px 16px">
+      <div class="settings-status success" style="margin-bottom:10px">${SVG.check}<span>${escapeHtml(detailTxt)} · ${new Date().toLocaleString('id-ID')}</span></div>
+      <button type="button" class="btn btn-primary" style="margin-bottom:8px" data-page="page-mutasi">Buka Buku Mutasi Harian</button>
+      <button type="button" class="btn btn-secondary" style="margin-bottom:8px" data-page="page-sampling">Lanjut ke STO</button>
+      <button type="button" class="btn btn-ghost" data-act="reset-upload">Upload File Lain</button></div></div>`;
+  } else if (!abortedAuth && failedMsg) {
+    showToast(failedMsg, 'error');
+    const prevErr = document.getElementById('upload-err'); if (prevErr) prevErr.remove();
+    vd.insertAdjacentHTML('afterbegin', `<div class="error-box" id="upload-err"><h4>${SVG.warn} Upload gagal</h4><div style="font-size:12px;color:var(--tx2)">${escapeHtml(failedMsg)}</div></div>`);
+  }
+
+  btn.disabled = false;
+  btn.innerHTML = `${SVG.cloud}<span>${escapeHtml(btn.dataset.defaultLabel || 'Simpan Data Barang')}</span>`;
+}
+
+// ====== EXPORT PDF (SAMPLING STO) — Laporan STO standar manufaktur ======
+function buildStoExportRows(rows, exportMeta) {
+  const tol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
+  const blindMask = !!(exportMeta && exportMeta.blindMask);
+  const gm = groupMap(rows);
+  const seen = new Set();
+  return rows.map((r, i) => {
+    const rawSistem = Number(r.stokSistem) || 0;
+    const g = gm.get(gkey(r));
+    const wg = !!(g && g.walk);
+    const own = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+    const hasValue = own || (wg && g.counted);
+    let selisih = '-', variancePercent = null, status = blindMask ? (hasValue ? 'blind' : 'pending') : 'pending', needRecount = false;
+    const fis = own ? Number(r.stokFisik) : 0;
+    if (hasValue && !blindMask) {
+      const c = wg ? classifyVariance(g.fisik, g.sistem, tol) : classifyVariance(fis, rawSistem, tol);
+      selisih = wg ? fis - rawSistem : c.selisih;
+      variancePercent = c.variancePercent;
+      status = c.status;
+      needRecount = c.needRecount;
+    } else if (blindMask && hasValue) {
+      selisih = 'Tertutup';
+    }
+    let unitFirst = true;
+    if (wg) { unitFirst = !seen.has(g.key); seen.add(g.key); }
+    let cara = r.calcNote || (hasValue && !own ? 'Tidak ditemukan di lokasi ini' : '-');
+    if (!blindMask && wg && g.counted && unitFirst) cara += (cara === '-' ? '' : ' | ') + `Total kode+batch: fisik ${g.fisik} / sistem ${g.sistem}`;
+    const refAgeDate = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt)) || new Date().toISOString();
+    const ageDays = calcStockAgeDays(r['Tanggal Kedatangan'], refAgeDate);
+    return {
+      no: i + 1,
+      kode: r['Material Code'] || '',
+      nama: r['Material Name'] || '',
+      spesifikasi: r['Spesifikasi'] || '-',
+      kategori: r['Kategori'] || '-',
+      tglDatang: formatDateOnly(r['Tanggal Kedatangan']),
+      ageDays,
+      lokasi: r['Lokasi'] || '',
+      lokasiAsal: String(r.lokasiAsal || ''),
+      batch: r['Batch'] || '',
+      tagNo: String(r.tagNo || '').trim(),
+      batchAsal: String(r.batchAsal || ''),
+      supplier: r['Supplier'] || '-',
+      unit: r['Unit'] || '',
+      stokMaster: blindMask ? 'Tertutup' : ((r.stokMaster !== undefined && r.stokMaster !== null) ? Number(r.stokMaster) : rawSistem),
+      mutNet: Number(r.mutNet || 0),
+      mutIn: Number(r.mutIn || 0),
+      mutOut: Number(r.mutOut || 0),
+      mutReject: Number(r.mutReject || 0),
+      sistem: blindMask ? 'Tertutup' : rawSistem,
+      fisik: hasValue ? fis : '-',
+      hasValue,
+      fisikNum: hasValue ? fis : null,
+      caraHitung: cara,
+      reasonCode: String(r.reasonCode || ''),
+      recounted: !!r.recounted,
+      blindMasked: blindMask,
+      selisih, variancePercent, status, needRecount, unitFirst
+    };
+  });
+}
+
+async function exportPdf(rowsArg, exportMeta) {
+  const hasExplicitRows = Array.isArray(rowsArg);
+  const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
+  if (!hasExplicitRows && !appState.currentAccount) {
+    showToast('Pilih gudang terlebih dahulu', 'error');
+    showPage('page-accounts');
+    return;
+  }
+
+  const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
+  if (!rows.length) {
+    showToast('Belum ada data sampling untuk diexport', 'error');
+    return;
+  }
+
+  if (!(await ensureJspdfReady())) {
+    showToast('Library PDF gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
+    return;
+  }
+
+  const { jsPDF } = window.jspdf;
+  const doc = new jsPDF({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const pageW = doc.internal.pageSize.getWidth();
+  const pageH = doc.internal.pageSize.getHeight();
+  const marginX = 10;
+  const usableW = pageW - marginX * 2;
+
+  const whLabelName = metaWhName || '-';
+  const whLabelSheet = metaSheet || '-';
+  const exportTol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
+  const metaOps = (exportMeta && Array.isArray(exportMeta.participants) && exportMeta.participants.length)
+    ? exportMeta.participants.join(', ')
+    : ((exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.auth.username || appState.config.username || '-'));
+  const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))
+    ? (parseSafeDate(exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt) || new Date())
+    : new Date();
+  const metaDateStr = metaDateObj.toLocaleString('id-ID');
+  const scopeStr = formatSamplingScope(exportMeta) || 'Standard';
+  const cutOffStr = (exportMeta && exportMeta.cutOffAt) ? fmtTs(exportMeta.cutOffAt) : '-';
+  const periodStr = (exportMeta && exportMeta.periodId) || '-';
+  const maskBlind = !!((exportMeta && exportMeta.blindMask)
+    || (exportMeta && exportMeta.status && exportMeta.status !== 'final' && exportMeta.blindCount)
+    || (!hasExplicitRows && typeof isSessionBlind === 'function' && isSessionBlind() && typeof isFinalSid === 'function' && !isFinalSid(appState.sessionId)));
+  const effectiveMeta = exportMeta ? { ...exportMeta, blindMask: maskBlind } : { blindMask: maskBlind };
+
+  const statusLabel = {
+    match: 'Sesuai',
+    minor: 'Toleransi',
+    major: 'ULANG!',
+    unrecorded: 'Tak Tercatat',
+    criticalShort: 'HILANG!',
+    blind: 'Blind',
+    pending: 'Belum'
+  };
+
+  const enriched = buildStoExportRows(rows, effectiveMeta);
+  const U = enriched.filter(r => r.unitFirst);
+  const total = U.length;
+  const filled = U.filter(r => r.status !== 'pending').length;
+  const matchCount = maskBlind ? 0 : U.filter(r => r.status === 'match').length;
+  const minorCount = maskBlind ? 0 : U.filter(r => r.status === 'minor').length;
+  const majorCount = maskBlind ? 0 : U.filter(r => r.needRecount).length;
+  const verifiedRecountCount = maskBlind ? 0 : U.filter(r => r.needRecount && r.recounted).length;
+  const ira = (!maskBlind && filled > 0) ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : null;
+  const companyLabel = (exportMeta && exportMeta.company) || appState.config.company || APP_NAME;
+
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(13);
+  doc.setTextColor(15, 30, 51);
+  doc.text(`${companyLabel} — Laporan Stock Take Opname (STO)`, marginX, 13);
+
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8.5);
+  doc.setTextColor(71, 85, 105);
+  doc.text(`Gudang: ${whLabelName} (${whLabelSheet})  ·  Operator: ${metaOps}  ·  Tanggal: ${metaDateStr}`, marginX, 19);
+  doc.text(`Cakupan: ${scopeStr}  ·  Toleransi: ${exportTol}%  ·  Periode: ${periodStr}  ·  Cut-off: ${cutOffStr}`, marginX, 23.8);
+
+  const summaryLine = maskBlind
+    ? `Total Item: ${total}  ·  Terisi: ${filled}  ·  Mode Blind Count aktif (angka sistem & selisih disembunyikan)`
+    : `Total Item: ${total}  ·  Terisi: ${filled}  ·  Sesuai: ${matchCount}  ·  Toleransi: ${minorCount}  ·  Perlu Ulang: ${majorCount}${majorCount ? ` (Verif: ${verifiedRecountCount})` : ''}  ·  IRA: ${ira === null ? '-' : ira + '%'}`;
+  doc.setFillColor(241, 245, 249);
+  doc.roundedRect(marginX, 26.5, usableW, 7, 1.2, 1.2, 'F');
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8);
+  doc.setTextColor(15, 30, 51);
+  doc.text(summaryLine, marginX + 2.5, 31.1);
+
+  const cols = [
+    { label: 'No', w: 9, align: 'right' },
+    { label: 'Kode Material', w: 28, align: 'left' },
+    { label: 'Nama Material', w: 48, align: 'left' },
+    { label: 'Batch', w: 20, align: 'left' },
+    { label: 'Lokasi', w: 24, align: 'left' },
+    { label: 'Tag STO', w: 20, align: 'left' },
+    { label: 'Unit', w: 12, align: 'left' },
+    { label: 'Sistem', w: 16, align: 'right' },
+    { label: 'Fisik', w: 16, align: 'right' },
+    { label: 'Selisih', w: 16, align: 'right' },
+    { label: 'Status', w: 26, align: 'left' },
+    { label: 'Catatan / Alasan', w: 42, align: 'left' }
+  ];
+
+  const fit = (txt, maxW) => {
+    let s = String(txt === undefined || txt === null ? '' : txt).replace(/[\r\n]+/g, ' ');
+    if (doc.getTextWidth(s) <= maxW) return s;
+    while (s.length > 1 && doc.getTextWidth(s + '..') > maxW) s = s.slice(0, -1);
+    return s + '..';
+  };
+
+  const drawHead = (yy) => {
+    doc.setFillColor(10, 93, 176);
+    doc.rect(marginX, yy, usableW, 7.5, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(7.4);
+    let cx = marginX;
+    cols.forEach(c => {
+      const tx = c.align === 'right' ? cx + c.w - 1.8 : cx + 1.8;
+      doc.text(c.label, tx, yy + 5, { align: c.align });
+      cx += c.w;
+    });
+    return yy + 7.5;
+  };
+
+  let y = drawHead(36);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(7.3);
+
+  enriched.forEach((r, idx) => {
+    if (y > pageH - 14) {
+      doc.addPage();
+      y = drawHead(12);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7.3);
+    }
+    if (idx % 2 === 1) {
+      doc.setFillColor(248, 250, 252);
+      doc.rect(marginX, y, usableW, 6.6, 'F');
+    }
+    doc.setDrawColor(230, 235, 242);
+    doc.line(marginX, y + 6.6, marginX + usableW, y + 6.6);
+    doc.setTextColor(15, 30, 51);
+
+    const selTx = maskBlind ? (r.hasValue ? 'Blind' : '-') : (r.selisih === '-' ? '-' : ((Number(r.selisih) > 0 ? '+' : '') + fmtNumId(r.selisih)));
+    const stTx = maskBlind ? (r.hasValue ? 'Terisi' : 'Belum') : ((statusLabel[r.status] || r.status) + (r.recounted ? ' (Verif)' : ''));
+    const noteParts = [r.reasonCode || '', r.caraHitung && r.caraHitung !== '-' ? r.caraHitung : ''].filter(Boolean).join(' · ');
+    const vals = [
+      String(r.no),
+      r.kode || '-',
+      r.nama || '-',
+      r.batch || '-',
+      r.lokasi || '-',
+      r.tagNo || '-',
+      r.unit || '-',
+      maskBlind ? '-' : fmtNumId(r.sistem),
+      r.hasValue ? fmtNumId(r.fisikNum) : '-',
+      selTx,
+      stTx,
+      noteParts || '-'
+    ];
+    let cx = marginX;
+    cols.forEach((c, ci) => {
+      const tx = c.align === 'right' ? cx + c.w - 1.8 : cx + 1.8;
+      doc.text(fit(vals[ci], c.w - 3.2), tx, y + 4.5, { align: c.align });
+      cx += c.w;
+    });
+    y += 6.6;
+  });
+
+  const totalPages = typeof doc.getNumberOfPages === 'function' ? doc.getNumberOfPages() : 1;
+  for (let p = 1; p <= totalPages; p++) {
+    if (typeof doc.setPage === 'function') doc.setPage(p);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.5);
+    doc.setTextColor(100, 116, 139);
+    doc.text(`${companyLabel} · STO ${whLabelSheet} · Dicetak ${new Date().toLocaleString('id-ID')}`, marginX, pageH - 5.5);
+    doc.text(`Halaman ${p} / ${totalPages}`, pageW - marginX, pageH - 5.5, { align: 'right' });
+  }
+
+  const pdfSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
+  doc.save(`STO_${pdfSafeSheet}_${new Date().toISOString().slice(0, 10)}.pdf`);
+  if (typeof playTxSound === 'function') playTxSound('info', 'export-pdf');
+  showToast('PDF berhasil diexport', 'success');
+}
+
+async function exportErpReconciliationExcel(rowsArg, exportMeta) {
+  const hasExplicitRows = Array.isArray(rowsArg);
+  const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
+  const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
+  if (!rows.length) { showToast('Belum ada data STO untuk direkonsiliasi', 'error'); return; }
+  if (!(await ensureXlsxReady())) { showToast('Library Excel gagal dimuat.', 'error'); return; }
+
+  const XLSX = window.XLSX;
+  const blindMask = !!(exportMeta && exportMeta.blindMask);
+  const enriched = buildStoExportRows(rows, exportMeta);
+  const tol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
+  const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))
+    ? (parseSafeDate(exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt) || new Date())
+    : new Date();
+
+  const rawSummaryAoa = [
+    [(exportMeta && exportMeta.company) || appState.config.company || APP_NAME],
+    ['Ringkasan Rekonsiliasi ERP & Ledger Mutasi'],
+    ['Gudang', `${metaWhName} (${metaSheet})`],
+    ['Periode Ledger', (exportMeta && exportMeta.periodId) || '-'],
+    ['Cut-off', (exportMeta && exportMeta.cutOffAt) ? fmtTs(exportMeta.cutOffAt) : metaDateObj.toLocaleString('id-ID')],
+    ['Toleransi (%)', tol],
+    [],
+    ['Material Code', 'Material Name', 'Kategori', 'Batch', 'Lokasi', 'Unit', 'Master ERP', 'Masuk (IN)', 'Keluar (OUT)', 'Rusak (REJECT)', 'Net Mutasi', 'Stok Proyeksi', 'Fisik STO', 'Selisih vs Proyeksi', 'Usulan Adj vs Master ERP', 'Alasan / Catatan']
+  ];
+
+  const rawAdjAoa = [
+    ['Usulan Adjustment Master ERP (Hanya Item yang Dihitung & Perlu Penyesuaian Master)'],
+    ['Gudang', `${metaWhName} (${metaSheet})`, 'Periode', (exportMeta && exportMeta.periodId) || '-'],
+    [],
+    ['Material Code', 'Material Name', 'Batch', 'Lokasi', 'Unit', 'Qty Master ERP', 'Qty Fisik STO', 'Selisih Adj ERP (Fisik - Master)', 'Sumber Penyesuaian']
+  ];
+
+  enriched.forEach(r => {
+    const fisNum = r.hasValue ? r.fisikNum : '';
+    const adjMaster = blindMask ? (r.hasValue ? 'Tertutup (Blind)' : '') : (r.hasValue ? (r.fisikNum - r.stokMaster) : '');
+    rawSummaryAoa.push([
+      r.kode, r.nama, r.kategori, r.batch, r.lokasi, r.unit,
+      r.stokMaster, r.mutIn, r.mutOut, r.mutReject, r.mutNet, r.sistem,
+      fisNum, r.hasValue ? r.selisih : '', adjMaster,
+      [r.reasonCode, r.caraHitung !== '-' ? r.caraHitung : ''].filter(Boolean).join(' | ')
+    ]);
+    if (!blindMask && r.hasValue && adjMaster !== 0) {
+      const sourceNote = (r.fisikNum === r.sistem && r.mutNet !== 0)
+        ? 'Sesuai dengan mutasi harian (belum terposting ke ERP)'
+        : (r.reasonCode || 'Selisih fisik hasil STO');
+      rawAdjAoa.push([r.kode, r.nama, r.batch, r.lokasi, r.unit, r.stokMaster, r.fisikNum, adjMaster, sourceNote]);
+    }
+  });
+
+  const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
+  const summaryAoa = rawSummaryAoa.map(row => row.map(san));
+  const adjAoa = rawAdjAoa.map(row => row.map(san));
+
+  const wb = XLSX.utils.book_new();
+  const ws1 = XLSX.utils.aoa_to_sheet(summaryAoa);
+  ws1['!cols'] = [{wch:16},{wch:28},{wch:14},{wch:12},{wch:16},{wch:8},{wch:11},{wch:10},{wch:10},{wch:11},{wch:10},{wch:12},{wch:11},{wch:15},{wch:18},{wch:28}];
+  const ws2 = XLSX.utils.aoa_to_sheet(adjAoa);
+  ws2['!cols'] = [{wch:16},{wch:28},{wch:12},{wch:16},{wch:8},{wch:13},{wch:13},{wch:20},{wch:34}];
+  XLSX.utils.book_append_sheet(wb, ws1, 'Rekonsiliasi Lengkap');
+  XLSX.utils.book_append_sheet(wb, ws2, 'Usulan Adjustment ERP');
+  const safeSheet = String(metaSheet || 'STO').replace(/[^\w.-]+/g, '_');
+  XLSX.writeFile(wb, `Rekonsiliasi_ERP_${safeSheet}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  if (typeof playTxSound === 'function') playTxSound('info', 'export-reconcile');
+  showToast('Excel Rekonsiliasi ERP berhasil diexport', 'success');
+}
+
+async function exportExcel(rowsArg, exportMeta) {
+  const hasExplicitRows = Array.isArray(rowsArg);
+  const metaSheet = (exportMeta && exportMeta.sheetName) || (appState.currentAccount && appState.currentAccount.sheetName) || '';
+  const metaWhName = (exportMeta && exportMeta.warehouseName) || (appState.currentAccount && appState.currentAccount.name) || metaSheet || '';
+  if (!hasExplicitRows && !appState.currentAccount) {
+    showToast('Pilih gudang terlebih dahulu', 'error');
+    showPage('page-accounts');
+    return;
+  }
+
+  const rows = hasExplicitRows ? rowsArg : (appState.rows || []);
+  if (!rows.length) {
+    showToast('Belum ada data sampling untuk diexport', 'error');
+    return;
+  }
+
+  if (!(await ensureXlsxReady())) {
+    showToast('Library Excel gagal dimuat. Periksa koneksi lalu coba lagi.', 'error');
+    return;
+  }
+
+  const XLSX = window.XLSX;
+  const whLabelName = metaWhName || '-';
+  const whLabelSheet = metaSheet || '-';
+  const exportTol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
+  const metaOp = (exportMeta && exportMeta.operator) ? exportMeta.operator : (appState.config.username || '-');
+  const metaDateObj = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt))
+    ? (parseSafeDate(exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt) || new Date())
+    : new Date();
+  const metaDateStr = metaDateObj.toLocaleDateString('id-ID');
+  const blindMask = !!(exportMeta && exportMeta.blindMask);
+  const statusLabel = {
+    match: 'Sesuai',
+    minor: 'Toleransi',
+    major: 'ULANG!',
+    unrecorded: 'Tak Tercatat',
+    criticalShort: 'HILANG!',
+    blind: 'Sudah Dihitung (Blind)',
+    pending: 'Belum'
+  };
+
+  const enriched = buildStoExportRows(rows, exportMeta);
+  const U = enriched.filter(r => r.unitFirst);
+  const total = U.length;
+  const filled = U.filter(r => r.status !== 'pending').length;
+  const matchCount = blindMask ? 0 : U.filter(r => r.status === 'match').length;
+  const minorCount = blindMask ? 0 : U.filter(r => r.status === 'minor').length;
+  const majorCount = blindMask ? 0 : U.filter(r => r.needRecount).length;
+  const verifiedRecountCount = blindMask ? 0 : U.filter(r => r.needRecount && r.recounted).length;
+  const aged180Count = enriched.filter(r => r.ageDays !== null && r.ageDays >= 180).length;
+  const ira = (!blindMask && filled > 0) ? Math.round(((matchCount + minorCount) / filled) * 1000) / 10 : null;
+  const scopeStr = formatSamplingScope(exportMeta) || 'Standard';
+  const cutOffStr = (exportMeta && exportMeta.cutOffAt) ? fmtTs(exportMeta.cutOffAt) : '-';
+  const companyLabel = (exportMeta && exportMeta.company) || appState.config.company || APP_NAME;
+
+  const rawAoa = [
+    [companyLabel],
+    ['Laporan Stock Take Opname (STO)'],
+    [],
+    ['Gudang', `${whLabelName} (${whLabelSheet})`, '', 'Tanggal STO', metaDateStr],
+    ['Operator', metaOp, '', 'Toleransi Selisih', `${exportTol}%`],
+    ['Cakupan', scopeStr, '', 'Cut-off Master', cutOffStr],
+    [],
+    ['No', 'Kode Material', 'Nama Material', 'Spesifikasi', 'Kategori', 'Tgl Kedatangan', 'Umur (Hari)', 'Lokasi', 'Batch', 'No Tag STO', 'Lokasi Asal', 'Batch Asal', 'Supplier', 'Unit', 'Master ERP', 'Net Mutasi', 'Stok Sistem/Proyeksi', 'Stok Fisik', 'Selisih', 'Selisih %', 'Cara Hitung', 'Status', 'Alasan Selisih', 'Verifikasi Ulang']
+  ];
+
+  enriched.forEach(r => {
+    rawAoa.push([
+      r.no, r.kode, r.nama, r.spesifikasi, r.kategori, r.tglDatang,
+      r.ageDays !== null && r.ageDays !== undefined ? r.ageDays : '-',
+      r.lokasi, r.batch, r.tagNo || '-',
+      r.lokasiAsal || '-', r.batchAsal || '-',
+      r.supplier, r.unit,
+      r.stokMaster, r.mutNet, r.sistem, r.fisik, r.selisih, r.variancePercent === null ? '-' : r.variancePercent,
+      r.caraHitung, statusLabel[r.status] || r.status,
+      r.reasonCode || '-', r.recounted ? 'Sudah' : (r.needRecount ? 'Belum' : '-')
+    ]);
+  });
+
+  rawAoa.push([]);
+  rawAoa.push(['Ringkasan']);
+  rawAoa.push(['Total Item', total]);
+  rawAoa.push(['Terisi', filled]);
+  rawAoa.push(['Sesuai', blindMask ? 'Tertutup (Blind)' : matchCount]);
+  rawAoa.push(['Toleransi', blindMask ? 'Tertutup (Blind)' : minorCount]);
+  rawAoa.push(['Perlu Ulang', blindMask ? 'Tertutup (Blind)' : majorCount]);
+  rawAoa.push(['Ulang Terverifikasi', blindMask ? 'Tertutup (Blind)' : (majorCount > 0 ? `${verifiedRecountCount} / ${majorCount}` : '-')]);
+  rawAoa.push(['Stok Lama (>=180 hari)', aged180Count]);
+  rawAoa.push(['IRA (%)', blindMask ? 'Blind' : (ira === null ? '-' : ira)]);
+
+  const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
+  const aoa = rawAoa.map(row => row.map(san));
+  const ws = XLSX.utils.aoa_to_sheet(aoa);
+  ws['!cols'] = [
+    { wch: 5 }, { wch: 16 }, { wch: 28 }, { wch: 18 }, { wch: 14 }, { wch: 14 }, { wch: 11 }, { wch: 12 },
+    { wch: 12 }, { wch: 16 }, { wch: 14 }, { wch: 14 }, { wch: 16 }, { wch: 8 }, { wch: 11 }, { wch: 11 }, { wch: 14 }, { wch: 11 }, { wch: 10 },
+    { wch: 10 }, { wch: 20 }, { wch: 20 }, { wch: 24 }, { wch: 14 }
+  ];
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'STO');
+  const xlsSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
+  XLSX.writeFile(wb, `STO_${xlsSafeSheet}_${new Date().toISOString().slice(0, 10)}.xlsx`);
+  if (typeof playTxSound === 'function') playTxSound('info', 'export-xls');
+  showToast('Excel berhasil diexport', 'success');
+}

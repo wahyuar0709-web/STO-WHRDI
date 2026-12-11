@@ -1,14 +1,15 @@
 {
   "name": "rdi-sto",
-  "version": "4.51.0",
+  "version": "5.2.0",
   "private": true,
-  "description": "RDI-STO — Warehouse Stock Taking PWA",
+  "description": "RDI-STO — Warehouse Operational Inventory & Stock Taking PWA",
   "main": "server.js",
   "scripts": {
     "dev": "node server.js",
     "start": "node server.js",
     "build": "node -e \"console.log('Static site ready')\"",
-    "lint": "node --check server.js"
+    "lint": "node -e \"const fs=require('fs'),cp=require('child_process');['server.js','sw.js','xlsx-worker.js','tests/run.js','js/core/config.js','js/core/storage.js','js/core/api.js','js/core/projection.js','js/core/events.js','js/features/sampling.js','js/features/mutations.js','js/features/reports-upload.js','js/features/dashboard.js','js/features/app.js'].forEach(f=>cp.execFileSync(process.execPath,['--check',f],{stdio:'inherit'}))\"",
+    "test": "node tests/run.js"
   },
   "dependencies": {
     "express": "^4.21.2"
