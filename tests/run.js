@@ -4828,6 +4828,182 @@ async function main() {
     assert.ok(!htmlSrc.includes('<span class="template-col required">Lokasi</span>'), 'index.html tidak boleh menandai Lokasi sebagai kolom wajib');
   });
 
+  await test('Reg-28 (Home Live Per-Operator & Counting Pace): Code.gs and app.js compute & render animated rak/transaksi/avg-per-item breakdown', async () => {
+    // 1. Backend Code.gs: handleListActiveSessions & handleListGroupSessions for shared & solo draft + blind safety
+    const sharedRows = [
+      { 'Material Code': 'M-1', 'Material Name': 'Baut 10', Batch: 'B1', Lokasi: 'RAK-A1', stokSistem: 10, stokFisik: '' },
+      { 'Material Code': 'M-2', 'Material Name': 'Mur 10', Batch: 'B2', Lokasi: 'RAK-A2', stokSistem: 5, stokFisik: '' },
+      { 'Material Code': 'M-3', 'Material Name': 'Ring 10', Batch: 'B3', Lokasi: 'RAK-B1', stokSistem: 8, stokFisik: '' }
+    ];
+    const draftRows = [
+      {
+        'Material Code': 'D-1',
+        'Material Name': 'Bearing',
+        Batch: '',
+        Lokasi: 'RAK-D1',
+        stokSistem: 12,
+        stokFisik: 12,
+        countedBy: 'budi',
+        countedAt: '2026-06-01T08:02:00.000Z',
+        countRecords: [
+          { op: 'budi', qty: 7, ts: '2026-06-01T08:01:00.000Z' },
+          { op: 'budi', qty: 5, ts: '2026-06-01T08:02:00.000Z' }
+        ]
+      }
+    ];
+    const { gasCtx } = createGasHarness({
+      _Users: [
+        ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'],
+        ['admin', 'h', 's', 'admin', true, '2026-01-01'],
+        ['satria', 'h', 's', 'operator', true, '2026-01-01'],
+        ['budi', 'h', 's', 'operator', true, '2026-01-01']
+      ],
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['SH-1', 'WH_A', 'shared', JSON.stringify({ blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' }), JSON.stringify(sharedRows), 'satria', 'WH_A', 'ALL', 'shared', 'yes', '2026-06-01T08:03:00.000Z'],
+        ['DR-1', 'WH_B', 'draft', JSON.stringify({ blindCount: false, cutOffAt: '2026-06-01T08:00:00.000Z' }), JSON.stringify(draftRows), 'budi', 'WH_B', 'ALL', 'full', 'yes', '2026-06-01T08:02:00.000Z']
+      ],
+      _Counts: [
+        ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'reason', 'deleted', 'op', 'ts', 'tagNo'],
+        ['e1', 'SH-1', 1, 'M-1', 'Baut 10', '', 'Pcs', '', 'B1', 'RAK-A1', 10, '', '', '', 'satria', '2026-06-01T08:01:00.000Z', ''],
+        ['e2', 'SH-1', 2, 'M-2', 'Mur 10', '', 'Pcs', '', 'B2', 'RAK-A2', 5, '', '', '', 'satria', '2026-06-01T08:01:40.000Z', ''],
+        ['e3', 'SH-1', 3, 'M-1', 'Baut 10', '', 'Pcs', '', 'B1', 'RAK-A1', 2, '', '', '', 'dewa', '2026-06-01T08:02:00.000Z', ''],
+        ['e4', 'SH-1', 4, 'M-3', 'Ring 10', '', 'Pcs', '', 'B3', 'RAK-B1', 8, '', '', '', 'dewa', '2026-06-01T08:03:00.000Z', '']
+      ],
+      WH_A: [
+        ['Material Code', 'Material Name', 'Batch', 'Lokasi', 'Stok Inventory'],
+        ['M-1', 'Baut 10', 'B1', 'RAK-A1', 10],
+        ['M-2', 'Mur 10', 'B2', 'RAK-A2', 5],
+        ['M-3', 'Ring 10', 'B3', 'RAK-B1', 8]
+      ],
+      WH_B: [
+        ['Material Code', 'Material Name', 'Batch', 'Lokasi', 'Stok Inventory'],
+        ['D-1', 'Bearing', '', 'RAK-D1', 12]
+      ]
+    });
+
+    gasCtx.shPresence('SH-1', 'rida'); // online in session, 0 counts so far
+    const resOp = gasCtx.handleListActiveSessions({}, { username: 'satria', role: 'operator' });
+    assert.strictEqual(resOp.ok, true);
+    const shSess = resOp.sessions.find(s => s.sessionId === 'SH-1');
+    assert.ok(shSess, 'Shared session wajib muncul di handleListActiveSessions');
+    assert.strictEqual(shSess.stats.blindMasked, true, 'Stats tetap masked pada Blind Count untuk operator');
+    assert.ok(Array.isArray(shSess.operatorStats) && shSess.operatorStats.length === 3, 'Harus mengembalikan 3 petugas (satria, dewa, + rida yang sedang online)');
+
+    const stSatria = shSess.operatorStats.find(o => o.name.toLowerCase() === 'satria');
+    const stDewa = shSess.operatorStats.find(o => o.name.toLowerCase() === 'dewa');
+    const stRida = shSess.operatorStats.find(o => o.name.toLowerCase() === 'rida');
+    assert.strictEqual(stSatria.rakCount, 2);
+    assert.strictEqual(stSatria.txCount, 2);
+    assert.strictEqual(stSatria.avgMsPerItem, 20000); // 40s across 2 items = 20s/item
+    assert.strictEqual(stSatria.avgPerItemLabel, '20 dtk');
+    assert.strictEqual(stDewa.rakCount, 2);
+    assert.strictEqual(stDewa.txCount, 2);
+    assert.strictEqual(stDewa.avgMsPerItem, 30000); // 60s across 2 items = 30s/item
+    assert.strictEqual(stRida.activeNow, true);
+    assert.strictEqual(stRida.txCount, 0);
+    assert.ok(shSess.pace && shSess.pace.hasMeasure, 'Session pace wajib terukur');
+    assert.strictEqual(shSess.pace.totalRaks, 3);
+    assert.strictEqual(shSess.pace.totalTx, 4);
+    assert.strictEqual(shSess.pace.avgPerItemLabel, '1 mnt'); // 180s (08:00 cutOff -> 08:03) / 3 items = 60s = 1 mnt
+
+    // Admin list also checks solo draft pace & listGroupSessions activeOnly summaryOnly
+    const resAdmin = gasCtx.handleListActiveSessions({}, { username: 'admin', role: 'admin' });
+    const drSess = resAdmin.sessions.find(s => s.sessionId === 'DR-1');
+    assert.ok(drSess && drSess.operatorStats.length === 1);
+    assert.strictEqual(drSess.operatorStats[0].rakCount, 1);
+    assert.strictEqual(drSess.operatorStats[0].txCount, 2); // 2 walk records on 1 item
+    assert.strictEqual(drSess.operatorStats[0].itemCount, 1);
+    assert.strictEqual(drSess.operatorStats[0].avgPerItemLabel, '2 mnt'); // 08:00 -> 08:02 = 2 mnt
+
+    const grpRes = gasCtx.handleListGroupSessions({ groupId: 'WH_A', activeOnly: true, summaryOnly: true }, { username: 'admin', role: 'admin' });
+    assert.strictEqual(grpRes.ok, true);
+    assert.ok(grpRes.sessions[0] && grpRes.sessions[0].operatorStats.length === 2);
+
+    // 2. Frontend app.js: computeHomeSessionActivity, renderHomeLiveList, bump animation, XSS escape & toggle expand
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('home-live-title', 'div');
+    const liveBox = ensureEl('home-live-list', 'div');
+
+    const uiRes = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Satria', role: 'admin' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang Utama', sheetName: 'Sheet10' }];
+        const rows = [
+          { 'Material Code': 'A', Batch: 'B1', Lokasi: 'R1', stokSistem: 10, stokFisik: 10, countedBy: 'Satria', countedAt: '2026-06-01T08:00:30.000Z', operators: [{ op: 'Satria', qty: 10, ts: '2026-06-01T08:00:30.000Z' }] },
+          { 'Material Code': 'B', Batch: 'B2', Lokasi: 'R2', stokSistem: 5, stokFisik: 5, countedBy: 'Satria', countedAt: '2026-06-01T08:01:00.000Z', operators: [{ op: 'Satria', qty: 5, ts: '2026-06-01T08:01:00.000Z' }] },
+          { 'Material Code': 'C', Batch: 'B3', Lokasi: 'R3', stokSistem: 8, stokFisik: 8, countedBy: 'Dewa', countedAt: '2026-06-01T08:01:20.000Z', operators: [{ op: 'Dewa', qty: 8, ts: '2026-06-01T08:01:20.000Z' }] }
+        ];
+        const act = computeHomeSessionActivity(rows, { fallbackOp: 'Satria', cutOffAt: '2026-06-01T08:00:00.000Z', activeUsers: ['Satria'] });
+
+        const op8 = [
+          { name: 'Satria', rakCount: 4, txCount: 12, itemCount: 10, avgPerItemLabel: '14 dtk', activeNow: true, lastAt: '2026-06-01T08:05:00.000Z' },
+          { name: 'Dewa', rakCount: 3, txCount: 9, itemCount: 8, avgPerItemLabel: '18 dtk', activeNow: true },
+          { name: 'Yuli', rakCount: 2, txCount: 7, itemCount: 7, avgPerItemLabel: '22 dtk', activeNow: false },
+          { name: 'Rida', rakCount: 2, txCount: 6, itemCount: 6, avgPerItemLabel: '19 dtk', activeNow: false },
+          { name: 'Nadila', rakCount: 1, txCount: 5, itemCount: 5, avgPerItemLabel: '25 dtk', activeNow: false },
+          { name: 'Titi', rakCount: 1, txCount: 4, itemCount: 4, avgPerItemLabel: '30 dtk', activeNow: false },
+          { name: 'Kendro', rakCount: 1, txCount: 3, itemCount: 3, avgPerItemLabel: '35 dtk', activeNow: false },
+          { name: 'Xss<img src=x onerror=alert(1)>', rakCount: 1, txCount: 1, itemCount: 1, avgPerItemLabel: '–', activeNow: false }
+        ];
+        const sessList = [{
+          sessionId: 'SH-LIVE-1',
+          sheetName: 'Sheet10',
+          warehouseName: 'Sheet10',
+          status: 'shared',
+          mode: 'shared',
+          operator: 'Satria',
+          participants: op8.map(o => o.name),
+          activeNow: 2,
+          operatorStats: op8,
+          pace: { totalRaks: 10, totalTx: 47, avgPerItemLabel: '19 dtk', activeLabel: '12 mnt', hasMeasure: true },
+          updatedAt: '2026-06-01T08:05:00.000Z',
+          stats: { match: 30, over: 10, short: 3, total: 100, counted: 43, ira: 69.8 }
+        }];
+        renderHomeLiveList(sessList);
+        const firstHtml = document.getElementById('home-live-list').innerHTML;
+
+        // Second render with Satria bumped txCount 12 -> 13 should mark is-bumped without is-entering
+        sessList[0].operatorStats[0].txCount = 13;
+        renderHomeLiveList(sessList);
+        const secondHtml = document.getElementById('home-live-list').innerHTML;
+
+        // Expand toggle via events.js delegated action
+        const okToggle = handleDelegatedAction({ dataset: { act: 'home-toggle-live-ops', sid: 'SH-LIVE-1' } });
+        const expandedHtml = document.getElementById('home-live-list').innerHTML;
+
+        return {
+          actOps: act.operatorStats.length,
+          actSatriaTx: act.operatorStats[0].txCount,
+          actPace: act.pace.avgPerItemLabel,
+          firstHtml,
+          secondHtml,
+          okToggle,
+          expandedHtml
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(uiRes.actOps, 2);
+    assert.strictEqual(uiRes.actSatriaTx, 2);
+    assert.ok(uiRes.firstHtml.includes('Aktivitas Per Petugas'));
+    assert.ok(uiRes.firstHtml.includes('<b>10</b> rak · <b>47</b> transaksi'));
+    assert.ok(uiRes.firstHtml.includes('Rata-rata <b>~19 dtk</b>/item'));
+    assert.ok(uiRes.firstHtml.includes('<b>4</b> rak · <b>12</b> transaksi'));
+    assert.ok(uiRes.firstHtml.includes('~14 dtk/item'));
+    assert.ok(uiRes.firstHtml.includes('home-live-op-row is-me is-active-now is-entering'));
+    assert.ok(uiRes.firstHtml.includes('(+2 lainnya)'), 'Lebih dari 6 petugas harus dilipat dengan tombol expand');
+    assert.ok(!uiRes.firstHtml.includes('Kendro'), 'Petugas ke-7 belum tampil sebelum expand');
+
+    assert.ok(uiRes.secondHtml.includes('home-live-op-row is-me is-active-now is-bumped'), 'Petugas dengan kenaikan transaksi wajib mendapat efek bump');
+    assert.ok(!uiRes.secondHtml.includes('is-entering'), 'Refresh berikutnya tidak boleh memutar ulang animasi masuk');
+
+    assert.strictEqual(uiRes.okToggle, true);
+    assert.ok(uiRes.expandedHtml.includes('Kendro'), 'Setelah expand seluruh petugas harus tampil');
+    assert.ok(uiRes.expandedHtml.includes('Tampilkan lebih ringkas'));
+    assert.ok(!uiRes.expandedHtml.includes('<img src=x'), 'Nama operator wajib di-escape untuk mencegah XSS');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

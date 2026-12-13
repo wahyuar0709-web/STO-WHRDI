@@ -52,6 +52,7 @@ function handleDelegatedAction(actEl, evt) {
 
     // Home
     case 'home-refresh': homeRefreshAll(actEl); return true;
+    case 'home-toggle-live-ops': toggleHomeLiveOps(actEl.dataset.sid || ''); return true;
     case 'home-resume-active':
       if (actEl.dataset.mode === 'direct') showPage('page-sampling');
       else homeContinueOwnDraft(actEl.dataset.sid, actEl.dataset.sheet);

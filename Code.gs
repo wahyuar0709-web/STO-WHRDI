@@ -2312,6 +2312,208 @@ function toIsoSafe(v) {
     return isNaN(d.getTime()) ? '' : d.toISOString();
   } catch (e) { return ''; }
 }
+function formatPaceDurationIdBackend(ms) {
+  if (ms === null || ms === undefined || !isFinite(ms) || ms <= 0) return '–';
+  const sec = Math.round(ms / 1000);
+  if (sec < 1) return '<1 dtk';
+  if (sec < 60) return sec + ' dtk';
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return s > 0 ? (m + ' mnt ' + s + ' dtk') : (m + ' mnt');
+  }
+  const h = Math.floor(sec / 3600);
+  const rm = Math.round((sec % 3600) / 60);
+  return rm > 0 ? (h + ' jam ' + rm + ' mnt') : (h + ' jam');
+}
+
+function calcActiveDurationMsBackend(tsList, opts) {
+  const o = opts || {};
+  const maxGapMs = Number(o.maxGapMs) > 0 ? Number(o.maxGapMs) : (4 * 3600 * 1000);
+  const nums = [];
+  (Array.isArray(tsList) ? tsList : []).forEach(function (v) {
+    const iso = toIsoSafe(v);
+    if (!iso) return;
+    const ms = Date.parse(iso);
+    if (isFinite(ms) && ms > 0) nums.push(ms);
+  });
+  nums.sort(function (a, b) { return a - b; });
+
+  const cutIso = o.cutOffAt ? toIsoSafe(o.cutOffAt) : '';
+  const cutOffMs = cutIso ? Date.parse(cutIso) : NaN;
+  const endIso = o.fallbackEndAt ? toIsoSafe(o.fallbackEndAt) : '';
+  const fallbackEndMs = endIso ? Date.parse(endIso) : NaN;
+
+  if (nums.length >= 1) {
+    let activeMs = 0;
+    let firstMs = nums[0];
+    if (isFinite(cutOffMs) && cutOffMs < nums[0] && (nums[0] - cutOffMs) <= maxGapMs) {
+      activeMs += (nums[0] - cutOffMs);
+      firstMs = cutOffMs;
+    }
+    for (let i = 1; i < nums.length; i++) {
+      const dt = nums[i] - nums[i - 1];
+      if (dt > 0 && dt <= maxGapMs) activeMs += dt;
+    }
+    return { activeMs: activeMs, firstMs: firstMs, lastMs: nums[nums.length - 1], sampleCount: nums.length };
+  }
+
+  if (isFinite(cutOffMs) && isFinite(fallbackEndMs) && fallbackEndMs > cutOffMs && (fallbackEndMs - cutOffMs) <= 12 * 3600 * 1000) {
+    return { activeMs: fallbackEndMs - cutOffMs, firstMs: cutOffMs, lastMs: fallbackEndMs, sampleCount: 0 };
+  }
+  return { activeMs: 0, firstMs: null, lastMs: null, sampleCount: 0 };
+}
+
+function extractSessionLiveBreakdown(rows, fallbackOp, cutOffAt, fallbackEndAt) {
+  const partInfo = extractSessionParticipants(rows, fallbackOp);
+  const opMap = {};
+  const opOrder = [];
+  const sessionRakMap = {};
+  const sessionTsList = [];
+  let countedRowsCount = 0;
+  let totalTx = 0;
+
+  const ensureOp = function (rawName) {
+    const nm = String(rawName || fallbackOp || 'Petugas').trim() || 'Petugas';
+    const low = nm.toLowerCase();
+    if (!opMap[low]) {
+      opMap[low] = {
+        name: nm,
+        rakMap: {},
+        rowMap: {},
+        txCount: 0,
+        tsList: [],
+        lastAt: ''
+      };
+      opOrder.push(low);
+    }
+    return opMap[low];
+  };
+
+  (Array.isArray(rows) ? rows : []).forEach(function (r, rIdx) {
+    if (!r || !hasStokValBackend(r.stokFisik)) return;
+    countedRowsCount++;
+    const rawLok = String(r['Lokasi'] || '').trim();
+    const rakNorm = normKeyText(rawLok);
+    if (rakNorm) sessionRakMap[rakNorm] = true;
+
+    const rowTs = toIsoSafe(r.countedAt);
+    let entries = [];
+    const activeOps = Array.isArray(r.operators)
+      ? r.operators.filter(function (o) {
+          return o && !o.del && (o.op || (o.qty !== null && o.qty !== undefined && !isNaN(Number(o.qty))));
+        })
+      : [];
+    const validCr = (!activeOps.length && Array.isArray(r.countRecords))
+      ? r.countRecords.filter(function (cr) {
+          return cr && cr.qty !== undefined && cr.qty !== null && !isNaN(Number(cr.qty));
+        })
+      : [];
+
+    if (activeOps.length) {
+      entries = activeOps.map(function (o) {
+        return { op: String(o.op || r.countedBy || fallbackOp || 'Petugas').trim(), ts: o.ts || rowTs || '' };
+      });
+    } else if (validCr.length) {
+      entries = validCr.map(function (cr) {
+        return { op: String(cr.op || r.countedBy || fallbackOp || 'Petugas').trim(), ts: cr.ts || rowTs || '', lok: cr.lokasi || '' };
+      });
+    } else if (r.countedBy) {
+      String(r.countedBy).split(',').forEach(function (part) {
+        const nm = String(part || '').trim();
+        if (nm) entries.push({ op: nm, ts: rowTs || '' });
+      });
+    } else if (r.calcNote && /Sesi bersama:\s*([^(\n]+)/i.test(String(r.calcNote))) {
+      const m = String(r.calcNote).match(/Sesi bersama:\s*([^(\n]+)/i);
+      if (m && m[1]) {
+        m[1].split('+').forEach(function (seg) {
+          const tok = seg.trim().replace(/\s+\d+(?:\.\d+)?$/, '').trim();
+          if (tok && tok.length <= 40) entries.push({ op: tok, ts: rowTs || '' });
+        });
+      }
+    }
+    if (!entries.length) {
+      entries.push({ op: fallbackOp || 'Petugas', ts: rowTs || '' });
+    }
+
+    entries.forEach(function (ent) {
+      const bucket = ensureOp(ent.op);
+      bucket.txCount++;
+      totalTx++;
+      bucket.rowMap[rIdx] = true;
+      const entRakNorm = ent.lok ? normKeyText(ent.lok) : rakNorm;
+      if (entRakNorm) {
+        bucket.rakMap[entRakNorm] = true;
+        sessionRakMap[entRakNorm] = true;
+      }
+      const iso = toIsoSafe(ent.ts || rowTs);
+      if (iso) {
+        bucket.tsList.push(iso);
+        sessionTsList.push(iso);
+        if (!bucket.lastAt || iso > bucket.lastAt) bucket.lastAt = iso;
+      }
+    });
+  });
+
+  const isSingleOp = opOrder.length <= 1;
+  const operatorStats = opOrder.map(function (low) {
+    const b = opMap[low];
+    const itemCount = Object.keys(b.rowMap).length;
+    const rakCount = Object.keys(b.rakMap).length;
+    const dur = calcActiveDurationMsBackend(
+      b.tsList,
+      isSingleOp ? { cutOffAt: cutOffAt || '', fallbackEndAt: fallbackEndAt || '' } : {}
+    );
+    const avgMsPerItem = (dur.activeMs > 0 && itemCount > 0) ? Math.round(dur.activeMs / itemCount) : null;
+    return {
+      name: b.name,
+      rakCount: rakCount,
+      txCount: b.txCount,
+      itemCount: itemCount,
+      activeMs: dur.activeMs,
+      avgMsPerItem: avgMsPerItem,
+      avgPerItemLabel: avgMsPerItem !== null ? formatPaceDurationIdBackend(avgMsPerItem) : '–',
+      lastAt: b.lastAt || '',
+      activeNow: false
+    };
+  });
+
+  operatorStats.sort(function (a, b) {
+    if (b.txCount !== a.txCount) return b.txCount - a.txCount;
+    if (b.itemCount !== a.itemCount) return b.itemCount - a.itemCount;
+    if (b.rakCount !== a.rakCount) return b.rakCount - a.rakCount;
+    return String(a.name).localeCompare(String(b.name));
+  });
+
+  const totalRaks = Object.keys(sessionRakMap).length;
+  const sDur = calcActiveDurationMsBackend(sessionTsList, {
+    cutOffAt: cutOffAt || '',
+    fallbackEndAt: fallbackEndAt || ''
+  });
+  const sessionAvgMs = (sDur.activeMs > 0 && countedRowsCount > 0) ? Math.round(sDur.activeMs / countedRowsCount) : null;
+  const sessionAvgLocMs = (sDur.activeMs > 0 && totalRaks > 0) ? Math.round(sDur.activeMs / totalRaks) : null;
+  const pace = {
+    activeMs: sDur.activeMs,
+    activeLabel: formatPaceDurationIdBackend(sDur.activeMs),
+    avgMsPerItem: sessionAvgMs,
+    avgPerItemLabel: sessionAvgMs !== null ? formatPaceDurationIdBackend(sessionAvgMs) : '–',
+    avgMsPerLoc: sessionAvgLocMs,
+    avgPerLocLabel: sessionAvgLocMs !== null ? formatPaceDurationIdBackend(sessionAvgLocMs) : '–',
+    totalRaks: totalRaks,
+    totalTx: totalTx,
+    countedItems: countedRowsCount,
+    hasMeasure: sDur.activeMs > 0
+  };
+
+  return {
+    participants: partInfo.participants,
+    lastCountAt: partInfo.lastCountAt,
+    firstCountAt: partInfo.firstCountAt,
+    operatorStats: operatorStats,
+    pace: pace
+  };
+}
+
 function getSharedSummaryCache(sessionId) {
   try {
     const raw = CacheService.getScriptCache().get('shsum_' + sessionId);
@@ -2319,12 +2521,14 @@ function getSharedSummaryCache(sessionId) {
   } catch (e) {}
   return null;
 }
-function setSharedSummaryCache(sessionId, statsObj, participants, lastCountAt) {
+function setSharedSummaryCache(sessionId, statsObj, participants, lastCountAt, operatorStats, pace) {
   try {
     CacheService.getScriptCache().put('shsum_' + sessionId, JSON.stringify({
       stats: statsObj,
       participants: participants,
-      lastCountAt: lastCountAt || ''
+      lastCountAt: lastCountAt || '',
+      operatorStats: Array.isArray(operatorStats) ? operatorStats : [],
+      pace: pace || null
     }), 300);
   } catch (e) {}
 }
@@ -2380,12 +2584,17 @@ function handleListGroupSessions(body, auth) {
     let partInfo = null;
     if (summaryOnly && st === 'final' && docCfg && docCfg.cachedStats && Array.isArray(docCfg.cachedParticipants)) {
       statsObj = docCfg.cachedStats;
-      partInfo = { participants: docCfg.cachedParticipants, lastCountAt: '' };
+      partInfo = { participants: docCfg.cachedParticipants, lastCountAt: '', operatorStats: [], pace: null };
     } else if (st === 'shared') {
       const shSum = getSharedSummaryCache(sid);
-      if (shSum && shSum.stats && Array.isArray(shSum.participants)) {
+      if (shSum && shSum.stats && Array.isArray(shSum.participants) && Array.isArray(shSum.operatorStats)) {
         statsObj = shSum.stats;
-        partInfo = { participants: shSum.participants, lastCountAt: shSum.lastCountAt || '' };
+        partInfo = {
+          participants: shSum.participants,
+          lastCountAt: shSum.lastCountAt || '',
+          operatorStats: shSum.operatorStats,
+          pace: shSum.pace || null
+        };
       }
     }
     if (!statsObj) {
@@ -2403,13 +2612,17 @@ function handleListGroupSessions(body, auth) {
       } else {
         rows = unpackSessionRows(readDataJson(fullRow, djCol, headers) || '[]');
       }
-      partInfo = extractSessionParticipants(rows, op);
+      if (st === 'draft' || st === 'shared') {
+        partInfo = extractSessionLiveBreakdown(rows, op, docCfg.cutOffAt || '', docCfg.finishedAt || toIsoSafe(row[uCol]) || '');
+      } else {
+        partInfo = extractSessionParticipants(rows, op);
+      }
       statsObj = computeSessionStats(rows, sessionTol);
-      if (st === 'shared') setSharedSummaryCache(sid, statsObj, partInfo.participants, partInfo.lastCountAt);
+      if (st === 'shared') setSharedSummaryCache(sid, statsObj, partInfo.participants, partInfo.lastCountAt, partInfo.operatorStats, partInfo.pace);
     }
     const resolvedUpdatedAt = (st === 'shared' ? partInfo.lastCountAt : '') || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.finishedAt) || toIsoSafe(docCfg.cutOffAt) || '';
     const maskBlind = !isAdmin && (st === 'draft' || st === 'shared') && isSessionBlindBackend(docCfg, serverCfg);
-    sessions.push({
+    const outSess = {
       sessionId: sid,
       sheetName: row[shCol],
       status: st,
@@ -2420,7 +2633,12 @@ function handleListGroupSessions(body, auth) {
       cloudSynced: row[csCol] === 'yes',
       docConfig: docCfg,
       stats: maskBlind ? maskBlindStats(statsObj) : statsObj
-    });
+    };
+    if (st === 'draft' || st === 'shared') {
+      outSess.operatorStats = Array.isArray(partInfo.operatorStats) ? partInfo.operatorStats : [];
+      if (partInfo.pace) outSess.pace = partInfo.pace;
+    }
+    sessions.push(outSess);
   }
 
   sessions.sort((a, b) => (Date.parse(b.updatedAt) || 0) - (Date.parse(a.updatedAt) || 0));
@@ -2470,9 +2688,14 @@ function handleListActiveSessions(body, auth) {
     let rawStats = null;
     if (st === 'shared') {
       const shSum = getSharedSummaryCache(sid);
-      if (shSum && shSum.stats && Array.isArray(shSum.participants)) {
+      if (shSum && shSum.stats && Array.isArray(shSum.participants) && Array.isArray(shSum.operatorStats)) {
         rawStats = shSum.stats;
-        partInfo = { participants: shSum.participants, lastCountAt: shSum.lastCountAt || '' };
+        partInfo = {
+          participants: shSum.participants,
+          lastCountAt: shSum.lastCountAt || '',
+          operatorStats: shSum.operatorStats,
+          pace: shSum.pace || null
+        };
       }
     }
     if (!rawStats) {
@@ -2490,12 +2713,17 @@ function handleListActiveSessions(body, auth) {
       } else {
         rows = unpackSessionRows(readDataJson(fullRow, djCol, headers) || '[]');
       }
-      partInfo = extractSessionParticipants(rows, op);
+      partInfo = extractSessionLiveBreakdown(rows, op, docCfg.cutOffAt || '', toIsoSafe(row[uCol]) || '');
       rawStats = computeSessionStats(rows, sessionTol);
-      if (st === 'shared') setSharedSummaryCache(sid, rawStats, partInfo.participants, partInfo.lastCountAt);
+      if (st === 'shared') setSharedSummaryCache(sid, rawStats, partInfo.participants, partInfo.lastCountAt, partInfo.operatorStats, partInfo.pace);
     }
     const pres = st === 'shared' ? shPresence(sid, null) : [];
     const activeOps = pres.filter(p => p.ago < 90).map(p => p.u);
+    const activeSet = {};
+    activeOps.forEach(function (u) {
+      const low = String(u || '').trim().toLowerCase();
+      if (low) activeSet[low] = true;
+    });
     const allParticipants = partInfo.participants.slice();
     const seenLow = {};
     allParticipants.forEach(n => { seenLow[String(n).toLowerCase()] = true; });
@@ -2503,6 +2731,34 @@ function handleListActiveSessions(body, auth) {
       if (p && p.u && !seenLow[String(p.u).toLowerCase()]) {
         seenLow[String(p.u).toLowerCase()] = true;
         allParticipants.push(p.u);
+      }
+    });
+    const opStatsOut = (Array.isArray(partInfo.operatorStats) ? partInfo.operatorStats : []).map(function (item) {
+      const copy = {};
+      Object.keys(item).forEach(function (k) { copy[k] = item[k]; });
+      copy.activeNow = !!activeSet[String(item.name || '').trim().toLowerCase()];
+      return copy;
+    });
+    const opStatSeen = {};
+    opStatsOut.forEach(function (item) {
+      opStatSeen[String(item.name || '').trim().toLowerCase()] = true;
+    });
+    activeOps.forEach(function (u) {
+      const nm = String(u || '').trim();
+      const low = nm.toLowerCase();
+      if (nm && !opStatSeen[low]) {
+        opStatSeen[low] = true;
+        opStatsOut.push({
+          name: nm,
+          rakCount: 0,
+          txCount: 0,
+          itemCount: 0,
+          activeMs: 0,
+          avgMsPerItem: null,
+          avgPerItemLabel: '–',
+          lastAt: '',
+          activeNow: true
+        });
       }
     });
     const resolvedUpdatedAt = partInfo.lastCountAt || toIsoSafe(row[uCol]) || toIsoSafe(docCfg.cutOffAt) || '';
@@ -2515,6 +2771,8 @@ function handleListActiveSessions(body, auth) {
       operator: op,
       participants: allParticipants,
       activeNow: activeOps.length,
+      operatorStats: opStatsOut,
+      pace: partInfo.pace || null,
       area: row[arCol],
       updatedAt: resolvedUpdatedAt,
       cloudSynced: row[csCol] === 'yes',

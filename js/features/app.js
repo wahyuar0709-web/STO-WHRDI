@@ -193,8 +193,185 @@ function toggleSettingsMenu() {
 let _homeRecentSeq = 0;
 let _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
 let _homeLiveSeq = 0;
-let _homeLiveCache = { ts: 0, items: [] };
+let _homeLiveCache = { ts: 0, items: [], lastMerged: [] };
 let _homeLivePollTimer = null;
+const _homeLiveExpandedOps = new Set();
+const _homeLiveAnimatedOps = new Set();
+const _homeLivePrevOpCounts = new Map();
+
+function toggleHomeLiveOps(sessionId) {
+  if (!sessionId) return;
+  if (_homeLiveExpandedOps.has(sessionId)) _homeLiveExpandedOps.delete(sessionId);
+  else _homeLiveExpandedOps.add(sessionId);
+  const items = Array.isArray(_homeLiveCache.lastMerged) ? _homeLiveCache.lastMerged : [];
+  if (items.length) renderHomeLiveList(items);
+}
+
+function parseSharedOpsFromCalcNote(note) {
+  const ops = [];
+  const raw = String(note || '');
+  const m = raw.match(/Sesi bersama:\s*([^(\n]+)/i);
+  if (m && m[1]) {
+    m[1].split('+').forEach(seg => {
+      const tok = seg.trim().replace(/\s+\d+(?:\.\d+)?$/, '').trim();
+      if (tok && tok.length <= 40) ops.push(tok);
+    });
+  }
+  return ops;
+}
+
+function computeHomeSessionActivity(rows, opts) {
+  const o = opts || {};
+  const fallbackOp = String(o.fallbackOp || 'Petugas').trim() || 'Petugas';
+  const cutOffAt = o.cutOffAt || '';
+  const fallbackEndAt = o.fallbackEndAt || '';
+  const activeNamesSet = new Set(
+    (Array.isArray(o.activeUsers) ? o.activeUsers : [])
+      .map(u => String(u || '').trim().toLowerCase())
+      .filter(Boolean)
+  );
+
+  const opMap = new Map();
+  const sessionRakSet = new Set();
+  const sessionTsList = [];
+  let countedRows = 0;
+  let totalTx = 0;
+
+  const ensureOp = (rawName) => {
+    const nm = String(rawName || fallbackOp).trim() || fallbackOp;
+    const low = nm.toLowerCase();
+    let rec = opMap.get(low);
+    if (!rec) {
+      rec = { name: nm, rakSet: new Set(), rowSet: new Set(), txCount: 0, tsList: [], lastAt: '' };
+      opMap.set(low, rec);
+    }
+    return rec;
+  };
+
+  const normRak = (v) => String(v || '').trim().replace(/\s+/g, ' ').toUpperCase();
+
+  (Array.isArray(rows) ? rows : []).forEach((r, rIdx) => {
+    if (!r || !hasStokValue(r.stokFisik)) return;
+    countedRows++;
+    const rawLok = String(r['Lokasi'] || '').trim();
+    const rakNorm = normRak(rawLok);
+    if (rakNorm) sessionRakSet.add(rakNorm);
+
+    const rowTs = r.countedAt || '';
+    let entries = [];
+    const activeOps = Array.isArray(r.operators)
+      ? r.operators.filter(x => x && !x.del && (x.op || (x.qty !== null && x.qty !== undefined && !isNaN(Number(x.qty)))))
+      : [];
+    const validCr = (!activeOps.length && Array.isArray(r.countRecords))
+      ? r.countRecords.filter(cr => cr && cr.qty !== undefined && cr.qty !== null && !isNaN(Number(cr.qty)))
+      : [];
+
+    if (activeOps.length) {
+      entries = activeOps.map(x => ({ op: String(x.op || r.countedBy || fallbackOp).trim(), ts: x.ts || rowTs || '' }));
+    } else if (validCr.length) {
+      entries = validCr.map(cr => ({ op: String(cr.op || r.countedBy || fallbackOp).trim(), ts: cr.ts || rowTs || '', lok: cr.lokasi || '' }));
+    } else if (r.countedBy) {
+      String(r.countedBy).split(',').forEach(part => {
+        const nm = String(part || '').trim();
+        if (nm) entries.push({ op: nm, ts: rowTs || '' });
+      });
+    } else if (r.calcNote && /Sesi bersama:/i.test(String(r.calcNote))) {
+      parseSharedOpsFromCalcNote(r.calcNote).forEach(nm => {
+        entries.push({ op: nm, ts: rowTs || '' });
+      });
+    }
+    if (!entries.length) entries.push({ op: fallbackOp, ts: rowTs || '' });
+
+    entries.forEach(ent => {
+      const rec = ensureOp(ent.op);
+      rec.txCount += 1;
+      totalTx += 1;
+      rec.rowSet.add(rIdx);
+      const entRakNorm = ent.lok ? normRak(ent.lok) : rakNorm;
+      if (entRakNorm) {
+        rec.rakSet.add(entRakNorm);
+        sessionRakSet.add(entRakNorm);
+      }
+      const rawTs = ent.ts || rowTs;
+      const d = rawTs ? parseSafeDate(rawTs) : null;
+      if (d) {
+        const iso = d.toISOString();
+        rec.tsList.push(iso);
+        sessionTsList.push(iso);
+        if (!rec.lastAt || iso > rec.lastAt) rec.lastAt = iso;
+      }
+    });
+  });
+
+  const isSingleOp = opMap.size <= 1;
+  const operatorStats = [];
+  opMap.forEach((b, low) => {
+    const itemCount = b.rowSet.size;
+    const rakCount = b.rakSet.size;
+    const dur = (typeof calcActiveDurationMs === 'function')
+      ? calcActiveDurationMs(b.tsList, isSingleOp ? { cutOffAt, fallbackEndAt } : {})
+      : { activeMs: 0 };
+    const avgMsPerItem = (dur.activeMs > 0 && itemCount > 0) ? Math.round(dur.activeMs / itemCount) : null;
+    const avgPerItemLabel = (avgMsPerItem !== null && typeof formatPaceDurationId === 'function')
+      ? formatPaceDurationId(avgMsPerItem)
+      : '–';
+    operatorStats.push({
+      name: b.name,
+      rakCount,
+      txCount: b.txCount,
+      itemCount,
+      activeMs: dur.activeMs || 0,
+      avgMsPerItem,
+      avgPerItemLabel,
+      lastAt: b.lastAt || '',
+      activeNow: activeNamesSet.has(low)
+    });
+  });
+
+  activeNamesSet.forEach(low => {
+    if (!opMap.has(low)) {
+      const orig = (Array.isArray(o.activeUsers) ? o.activeUsers : []).find(u => String(u || '').trim().toLowerCase() === low) || low;
+      operatorStats.push({
+        name: String(orig).trim(),
+        rakCount: 0,
+        txCount: 0,
+        itemCount: 0,
+        activeMs: 0,
+        avgMsPerItem: null,
+        avgPerItemLabel: '–',
+        lastAt: '',
+        activeNow: true
+      });
+    }
+  });
+
+  operatorStats.sort((a, b) => {
+    if (b.txCount !== a.txCount) return b.txCount - a.txCount;
+    if (b.itemCount !== a.itemCount) return b.itemCount - a.itemCount;
+    if (b.rakCount !== a.rakCount) return b.rakCount - a.rakCount;
+    return String(a.name).localeCompare(String(b.name));
+  });
+
+  const paceBase = (typeof calcCountingPaceMetrics === 'function')
+    ? calcCountingPaceMetrics([{
+      itemCount: countedRows,
+      locCount: sessionRakSet.size,
+      tsList: sessionTsList,
+      cutOffAt,
+      fallbackEndAt
+    }])
+    : { activeMs: 0, activeLabel: '–', avgMsPerItem: null, avgMsPerLoc: null, avgPerItemLabel: '–', avgPerLocLabel: '–', hasMeasure: false };
+
+  return {
+    operatorStats,
+    pace: {
+      ...paceBase,
+      totalRaks: sessionRakSet.size,
+      totalTx,
+      countedItems: countedRows
+    }
+  };
+}
 
 function homeIsActivePage() {
   return !!document.getElementById('page-home')?.classList.contains('active');
@@ -373,6 +550,15 @@ async function homeCollectLocalActiveSessions() {
     const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
     const sheetName = appState.currentAccount ? appState.currentAccount.sheetName : '';
     const isShared = !!(typeof SH !== 'undefined' && SH && SH.sid === appState.sessionId);
+    const activeParts = isShared && SH && Array.isArray(SH.parts)
+      ? SH.parts.filter(p => p && (p.ago === undefined || Number(p.ago) < 90)).map(p => p.u || p.user || p).filter(Boolean)
+      : [];
+    const activity = computeHomeSessionActivity(appState.rows, {
+      fallbackOp: myUser,
+      cutOffAt: (appState.sessionDocConfig && appState.sessionDocConfig.cutOffAt) || '',
+      fallbackEndAt: new Date().toISOString(),
+      activeUsers: activeParts
+    });
     out.push({
       sessionId: appState.sessionId,
       sheetName,
@@ -380,10 +566,13 @@ async function homeCollectLocalActiveSessions() {
       status: isShared ? 'shared' : 'draft',
       mode: isShared ? 'shared' : 'solo',
       operator: myUser,
-      participants: isShared && SH && Array.isArray(SH.parts) && SH.parts.length ? SH.parts.map(p => p.user || p).filter(Boolean) : [myUser],
+      participants: isShared && SH && Array.isArray(SH.parts) && SH.parts.length ? SH.parts.map(p => p.u || p.user || p).filter(Boolean) : [myUser],
+      activeNow: activeParts.length,
+      operatorStats: activity.operatorStats,
+      pace: activity.pace,
       updatedAt: new Date().toISOString(),
       isLocalOnThisDevice: true,
-      stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, ira, needRecount: sm.recount || 0 }
+      stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, counted, ira, needRecount: sm.recount || 0 }
     });
   }
 
@@ -405,6 +594,14 @@ async function homeCollectLocalActiveSessions() {
           const accurate = (sm.match || 0) + (sm.minor || 0);
           const ira = counted > 0 ? Math.round((accurate / counted) * 1000) / 10 : 100;
           const sheetName = rec.payload.sheetName || '';
+          const recUpdatedIso = new Date(rec.updatedAt || Date.now()).toISOString();
+          let docCfg = {};
+          try { docCfg = rec.payload.docConfig ? (typeof rec.payload.docConfig === 'string' ? JSON.parse(rec.payload.docConfig) : rec.payload.docConfig) : {}; } catch (e) { reportLocalError('home_local_doccfg', e); }
+          const activity = computeHomeSessionActivity(rows, {
+            fallbackOp: recUser || myUser,
+            cutOffAt: docCfg.cutOffAt || '',
+            fallbackEndAt: recUpdatedIso
+          });
           out.push({
             sessionId: rec.sessionId,
             sheetName,
@@ -413,10 +610,12 @@ async function homeCollectLocalActiveSessions() {
             mode: 'solo',
             operator: recUser || myUser,
             participants: [recUser || myUser],
-            updatedAt: new Date(rec.updatedAt || Date.now()).toISOString(),
+            operatorStats: activity.operatorStats,
+            pace: activity.pace,
+            updatedAt: recUpdatedIso,
             isLocalOnly: !rec.synced,
             isLocalOnThisDevice: true,
-            stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, ira, needRecount: sm.recount || 0 }
+            stats: { match: sm.match || 0, over: sm.over || 0, short: sm.short || 0, total, counted, ira, needRecount: sm.recount || 0 }
           });
         } catch (e) {
           reportLocalError('home_local_unpack', e);
@@ -583,7 +782,12 @@ function homeMergeLiveSessions(localList, cloudList) {
       if (loc.mode === 'solo' && (loc.isLocalOnly || locDone >= prevDone)) {
         map.set(loc.sessionId, { ...prev, ...loc, warehouseName: prev.warehouseName || loc.warehouseName });
       } else {
-        map.set(loc.sessionId, { ...prev, isLocalOnThisDevice: true });
+        map.set(loc.sessionId, {
+          ...prev,
+          isLocalOnThisDevice: true,
+          operatorStats: (Array.isArray(prev.operatorStats) && prev.operatorStats.length) ? prev.operatorStats : (loc.operatorStats || []),
+          pace: (prev.pace && (prev.pace.hasMeasure || prev.pace.totalTx > 0)) ? prev.pace : (loc.pace || null)
+        });
       }
     }
   });
@@ -616,6 +820,7 @@ function renderHomeLiveList(sessions, opts) {
     return;
   }
   if (!sessions || !sessions.length) {
+    _homeLiveCache.lastMerged = [];
     const emptyDesc = isAdmin
       ? 'Saat operator mulai menghitung stok di gudang mana pun, progres barang per item akan muncul otomatis di sini.'
       : 'Belum ada tim atau draf STO yang aktif. Mulai dari menu Hitung di navigasi saat siap bertugas.';
@@ -628,7 +833,10 @@ function renderHomeLiveList(sessions, opts) {
     return;
   }
 
+  _homeLiveCache.lastMerged = sessions;
   const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+  const nextKeys = new Set();
+
   const rowsHtml = sessions.map(s => {
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
     const total = st.total || 0;
@@ -641,7 +849,11 @@ function renderHomeLiveList(sessions, opts) {
     const parts = Array.isArray(s.participants) && s.participants.length
       ? s.participants
       : (s.operator ? [s.operator] : ['Petugas']);
-    const whoTx = parts.join(', ');
+    const opStats = Array.isArray(s.operatorStats) ? s.operatorStats : [];
+    const pace = s.pace || null;
+    const whoTx = opStats.length > 1
+      ? `${opStats.length} petugas`
+      : parts.join(', ');
     const ts = resolveSessionTs(s);
     const timeTx = fmtShortTime(ts);
     const agoTx = shAgo(ts);
@@ -652,6 +864,99 @@ function renderHomeLiveList(sessions, opts) {
     const statHtml = isBlindMasked
       ? `Mode Blind aktif · Terhitung <b>${done}</b> dari <b>${total}</b> item`
       : `<b>${st.match || 0}</b> sesuai · <b>${diff}</b> selisih · Akurasi ${iraLabel(st.ira, done)}`;
+
+    const totalRaks = (pace && typeof pace.totalRaks === 'number')
+      ? pace.totalRaks
+      : opStats.reduce((m, o2) => Math.max(m, Number(o2.rakCount) || 0), 0);
+    const totalTx = (pace && typeof pace.totalTx === 'number')
+      ? pace.totalTx
+      : opStats.reduce((sum, o2) => sum + (Number(o2.txCount) || 0), 0);
+    const hasKpiStrip = totalTx > 0 || totalRaks > 0 || (pace && pace.hasMeasure && pace.avgPerItemLabel && pace.avgPerItemLabel !== '–');
+    const kpiStripHtml = hasKpiStrip
+      ? `<div class="home-live-kpis tnum">
+          ${(totalRaks > 0 || totalTx > 0) ? `<span class="home-live-kpi-item"><b>${totalRaks}</b> rak · <b>${totalTx}</b> transaksi</span>` : ''}
+          ${(pace && pace.hasMeasure && pace.avgPerItemLabel && pace.avgPerItemLabel !== '–')
+            ? `<span class="home-live-kpi-item is-pace">Rata-rata <b>~${escapeHtml(pace.avgPerItemLabel)}</b>/item${pace.activeLabel && pace.activeLabel !== '–' ? ` · Durasi ${escapeHtml(pace.activeLabel)}` : ''}</span>`
+            : ''}
+        </div>`
+      : '';
+
+    let opsHtml = '';
+    if (opStats.length) {
+      const isExpanded = _homeLiveExpandedOps.has(s.sessionId);
+      const limit = 6;
+      const visibleOps = (!isExpanded && opStats.length > limit) ? opStats.slice(0, limit) : opStats;
+      const maxActivity = Math.max(1, ...opStats.map(op => Number(op.txCount) || Number(op.itemCount) || 0));
+      const cardsHtml = visibleOps.map((op, idx) => {
+        const opName = String(op.name || 'Petugas');
+        const opKey = `${s.sessionId}::${opName.toLowerCase()}`;
+        nextKeys.add(opKey);
+        const rakCount = Number(op.rakCount) || 0;
+        const txCount = Number(op.txCount) || 0;
+        const itemCount = Number(op.itemCount) || 0;
+        const currSig = `${txCount}:${rakCount}:${itemCount}`;
+        const prevSig = _homeLivePrevOpCounts.get(opKey);
+        const isEntering = !_homeLiveAnimatedOps.has(opKey);
+        const isBumped = !isEntering && prevSig !== undefined && prevSig !== currSig;
+        _homeLiveAnimatedOps.add(opKey);
+        _homeLivePrevOpCounts.set(opKey, currSig);
+
+        const metricVal = txCount || itemCount || 0;
+        const barPct = metricVal > 0 ? Math.max(8, Math.min(100, Math.round((metricVal / maxActivity) * 100))) : 0;
+        const isMe = !!(myLow && opName.toLowerCase() === myLow);
+        const isLiveOp = !!op.activeNow;
+        const hasPace = !!(op.avgPerItemLabel && op.avgPerItemLabel !== '–');
+        const opTime = op.lastAt ? fmtShortTime(op.lastAt) : '';
+        const paceBadge = hasPace
+          ? `~${op.avgPerItemLabel}/item`
+          : (txCount >= 1 ? `${itemCount} item` : 'Siap hitung');
+        const subLeft = hasPace
+          ? `${itemCount} item${opTime ? ' · ' + opTime : ''}`
+          : (txCount >= 1 ? (opTime ? `Update ${opTime}` : '1 titik waktu') : (isLiveOp ? 'Online di sesi' : 'Belum hitung'));
+        const rowCls = [
+          'home-live-op-row',
+          isMe ? 'is-me' : '',
+          isLiveOp ? 'is-active-now' : '',
+          isEntering ? 'is-entering' : '',
+          isBumped ? 'is-bumped' : ''
+        ].filter(Boolean).join(' ');
+
+        return `<div class="${rowCls}" style="--op-delay:${Math.min(idx, 7) * 55}ms">
+          <div class="home-live-op-head">
+            <span class="home-live-op-name">
+              ${isLiveOp ? '<span class="home-live-op-dot" title="Sedang aktif" aria-hidden="true"></span>' : ''}
+              <span class="home-live-op-text">${escapeHtml(opName)}</span>
+              ${isMe ? '<span class="home-live-op-me">Anda</span>' : ''}
+            </span>
+            <span class="home-live-op-nums tnum"><b>${rakCount}</b> rak · <b>${txCount}</b> transaksi</span>
+          </div>
+          <div class="home-live-op-track" aria-hidden="true">
+            <div class="home-live-op-fill${metricVal > 0 ? ' is-live' : ''}${isMe ? ' is-me' : ''}" style="width:${barPct}%"></div>
+          </div>
+          <div class="home-live-op-sub tnum">
+            <span>${escapeHtml(subLeft)}</span>
+            <span class="home-live-op-pace${hasPace ? ' has-val' : ''}">${escapeHtml(paceBadge)}</span>
+          </div>
+        </div>`;
+      }).join('');
+
+      const toggleBtnHtml = opStats.length > limit
+        ? `<button type="button" class="home-live-ops-toggle" data-act="home-toggle-live-ops" data-sid="${escapeHtml(s.sessionId)}">${
+          isExpanded
+            ? 'Tampilkan lebih ringkas'
+            : `Lihat semua ${opStats.length} petugas (+${opStats.length - limit} lainnya)`
+        }</button>`
+        : '';
+
+      opsHtml = `<div class="home-live-ops">
+        <div class="home-live-ops-head">
+          <span class="home-live-ops-title"><span class="live-dot-mini" aria-hidden="true"></span>Aktivitas Per Petugas</span>
+          <span class="home-live-ops-legend">Rak · Transaksi · Rata-rata/item</span>
+        </div>
+        <div class="home-live-ops-grid${visibleOps.length === 1 ? ' is-single' : ''}">${cardsHtml}</div>
+        ${toggleBtnHtml}
+      </div>`;
+    }
 
     return `<div class="home-live-item">
       <div class="home-live-top">
@@ -666,6 +971,8 @@ function renderHomeLiveList(sessions, opts) {
         </div>
       </div>
       <div class="home-live-track" aria-hidden="true"><div class="home-live-fill${pct >= 100 ? ' done' : ''}" style="width:${pct}%"></div></div>
+      ${kpiStripHtml}
+      ${opsHtml}
       <div class="home-live-foot">
         <div class="home-live-stat">${statHtml}</div>
         <div class="home-live-acts">
@@ -677,6 +984,8 @@ function renderHomeLiveList(sessions, opts) {
       </div>
     </div>`;
   }).join('');
+  [..._homeLiveAnimatedOps].forEach(k => { if (!nextKeys.has(k)) _homeLiveAnimatedOps.delete(k); });
+  [..._homeLivePrevOpCounts.keys()].forEach(k => { if (!nextKeys.has(k)) _homeLivePrevOpCounts.delete(k); });
   box.innerHTML = `<div class="home-live-card">${rowsHtml}</div>`;
 }
 
