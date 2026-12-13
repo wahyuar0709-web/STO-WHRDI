@@ -3311,6 +3311,7 @@ function handleSharedAction(action, body, auth) {
     case 'sharedList': return handleSharedList(body);
     case 'sharedPull': return handleSharedPull(body, auth);
     case 'sharedPush': return handleSharedPush(body, auth);
+    case 'sharedReady': return handleSharedReady(body, auth);
     case 'sharedFinish': return handleSharedFinish(body, auth);
     case 'sharedAbort': return handleSharedAbort(body, auth);
   }
@@ -3393,22 +3394,70 @@ function shPresence(sessionId, touchUser) {
     }
   }
   if (!roster.length) return [];
-  const keys = roster.map(function (u) { return 'shpu_' + sessionId + '_' + String(u).toLowerCase(); });
-  const vals = cache.getAll(keys);
+  const puKeys = roster.map(function (u) { return 'shpu_' + sessionId + '_' + String(u).toLowerCase(); });
+  const doneKeys = roster.map(function (u) { return 'shdone_' + sessionId + '_' + String(u).toLowerCase(); });
+  const vals = cache.getAll(puKeys.concat(doneKeys));
   const out = [];
   const alive = [];
   roster.forEach(function (u, i) {
-    let ts = Number(vals[keys[i]]);
+    let ts = Number(vals[puKeys[i]]);
     if (!ts && touchLower && String(u).toLowerCase() === touchLower) ts = now;
     if (ts && (now - ts <= 3600000)) {
       alive.push(u);
-      out.push({ u: u, ago: Math.max(0, Math.round((now - ts) / 1000)) });
+      let dObj = null;
+      const dRaw = vals[doneKeys[i]];
+      if (dRaw) { try { dObj = JSON.parse(dRaw); } catch (e) { dObj = null; } }
+      out.push({
+        u: u,
+        ago: Math.max(0, Math.round((now - ts) / 1000)),
+        done: !!(dObj && dObj.done),
+        doneAt: (dObj && dObj.doneAt) ? String(dObj.doneAt) : '',
+        doneArea: (dObj && dObj.doneArea) ? String(dObj.doneArea) : ''
+      });
     }
   });
   if (touchUser && alive.length !== roster.length) {
     cache.put(rosterKey, JSON.stringify(alive), SH_CACHE_TTL);
   }
   return out;
+}
+
+function shClearPresenceCache(sessionId) {
+  try {
+    const cache = CacheService.getScriptCache();
+    const rosterKey = 'shparts_' + sessionId;
+    let roster = [];
+    try { roster = JSON.parse(cache.get(rosterKey) || '[]'); } catch (e) { roster = []; }
+    if (Array.isArray(roster)) {
+      roster.forEach(function (u) {
+        const uLow = String(u || '').toLowerCase();
+        if (!uLow) return;
+        try { cache.remove('shpu_' + sessionId + '_' + uLow); } catch (e) {}
+        try { cache.remove('shdone_' + sessionId + '_' + uLow); } catch (e) {}
+      });
+    }
+    cache.remove(rosterKey);
+  } catch (e) {}
+}
+
+function handleSharedReady(body, auth) {
+  if (!auth || !auth.username) {
+    return { ok: false, code: 'AUTH_EXPIRED', error: 'Sesi habis atau belum login.' };
+  }
+  const sessionId = String(body.sessionId || '');
+  const meta = shMeta(sessionId);
+  if (!meta) return { ok: false, code: 'NOT_FOUND', error: 'Sesi bersama tidak ditemukan' };
+  if (meta.status !== 'shared') {
+    return { ok: false, code: 'SESSION_CLOSED', error: 'Sesi bersama sudah ditutup atau selesai.' };
+  }
+  const cache = CacheService.getScriptCache();
+  const isDone = !!body.done;
+  const doneAt = isDone ? new Date().toISOString() : '';
+  const doneArea = sanitizeCell(String(body.area || '').trim().slice(0, 80));
+  const doneKey = 'shdone_' + sessionId + '_' + String(auth.username).toLowerCase();
+  cache.put(doneKey, JSON.stringify({ done: isDone, doneAt: doneAt, doneArea: doneArea }), SH_CACHE_TTL);
+  const participants = shPresence(sessionId, auth.username);
+  return { ok: true, done: isDone, doneAt: doneAt, doneArea: doneArea, participants: participants };
 }
 
 function parseTagTokensBackend(raw) {
@@ -3772,6 +3821,7 @@ function handleSharedAbort(body, auth) {
   } catch (e) {}
   CacheService.getScriptCache().remove('shmeta_' + sessionId);
   try { CacheService.getScriptCache().remove('shsum_' + sessionId); } catch (e) {}
+  shClearPresenceCache(sessionId);
   appendAuditLog(auth, 'sharedAbort', String(meta.sheetName || sessionId), 'sessionId=' + sessionId);
   return { ok: true };
 }
@@ -4262,6 +4312,7 @@ function handleSharedFinish(body, auth) {
   meta.docConfig = docCfg;
   CacheService.getScriptCache().put('shmeta_' + sessionId, JSON.stringify(meta), SH_CACHE_TTL);
   try { CacheService.getScriptCache().remove('shsum_' + sessionId); } catch (e) {}
+  shClearPresenceCache(sessionId);
 
   // Tulis hasil siap baca ke _Ringkasan_STO & _Hasil_STO
   const readableSynced = syncReadableSessionOutputs(sessionId, meta.sheetName, 'final', docCfg, finalRows, now, {

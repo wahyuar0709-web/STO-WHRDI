@@ -916,6 +916,21 @@ function dashFastToggleItem(itemKey) {
   };
   const lvl2Html = isOpen ? renderLevel2Html(it, opts) : '';
 
+  const allLvl2Trs = zRes.querySelectorAll('.dash-lvl2-tr');
+  for (let i = 0; i < allLvl2Trs.length; i++) allLvl2Trs[i].remove();
+  const allLvl2Panels = zRes.querySelectorAll('.dash-lvl2-panel');
+  for (let i = 0; i < allLvl2Panels.length; i++) allLvl2Panels[i].remove();
+  const prevOpenItems = zRes.querySelectorAll('[data-dash-item].is-open');
+  for (let i = 0; i < prevOpenItems.length; i++) {
+    const prevEl = prevOpenItems[i];
+    if (!prevEl || (prevEl.dataset && prevEl.dataset.dashItem === itemKey)) continue;
+    prevEl.classList.remove('is-open');
+    const pChev = prevEl.querySelector('.dash-chev');
+    if (pChev) pChev.classList.remove('is-open');
+    const pBtns = prevEl.querySelectorAll('[aria-expanded]');
+    for (let b = 0; b < pBtns.length; b++) pBtns[b].setAttribute('aria-expanded', 'false');
+  }
+
   if (deskRow) {
     deskRow.classList.toggle('is-open', isOpen);
     const chev = deskRow.querySelector('.dash-chev');
@@ -984,6 +999,24 @@ function dashFastToggleLoc(compositeKey) {
     activeScopeMode: (_dash.f && _dash.f.scopeMode) || 'latest',
     isBlind: dashIsBlindContext(_dash.warehouseKey)
   }) : '';
+
+  const prevOpenLocs = zRes.querySelectorAll('[data-dash-loc].is-open');
+  for (let i = 0; i < prevOpenLocs.length; i++) {
+    const prevLoc = prevOpenLocs[i];
+    if (!prevLoc || (prevLoc.dataset && prevLoc.dataset.dashLoc === compositeKey)) continue;
+    prevLoc.classList.remove('is-open');
+    const pChev = prevLoc.querySelector('.dash-chev');
+    if (pChev) pChev.classList.remove('is-open');
+    const pBtn = prevLoc.querySelector('.dash-lvl2-row-btn');
+    if (pBtn) pBtn.setAttribute('aria-expanded', 'false');
+    const pCh = prevLoc.children || [];
+    for (let c = pCh.length - 1; c >= 0; c--) {
+      const ch = pCh[c];
+      if (ch && ch.classList && (ch.classList.contains('dash-lvl3-list') || ch.classList.contains('dash-lvl3-empty'))) {
+        ch.remove();
+      }
+    }
+  }
 
   for (let i = 0; i < locNodes.length; i++) {
     const el = locNodes[i];
@@ -1082,14 +1115,17 @@ function dashHandleClick(el, kind) {
   } else if (kind === 'toggleItem') {
     const key = el.dataset.val || '';
     if (!key) return;
-    if (_dash.expandedItems.has(key)) _dash.expandedItems.delete(key);
-    else _dash.expandedItems.add(key);
+    const wasOpen = _dash.expandedItems.has(key);
+    _dash.expandedItems.clear();
+    _dash.expandedLocs.clear();
+    if (!wasOpen) _dash.expandedItems.add(key);
     if (!dashFastToggleItem(key)) renderDashboard();
   } else if (kind === 'toggleLoc') {
     const key = el.dataset.val || '';
     if (!key) return;
-    if (_dash.expandedLocs.has(key)) _dash.expandedLocs.delete(key);
-    else _dash.expandedLocs.add(key);
+    const wasOpen = _dash.expandedLocs.has(key);
+    _dash.expandedLocs.clear();
+    if (!wasOpen) _dash.expandedLocs.add(key);
     if (!dashFastToggleLoc(key)) renderDashboard();
   } else if (kind === 'collapseAll') {
     _dash.expandedItems.clear();
@@ -2577,9 +2613,9 @@ function renderDashboard(renderOpts) {
   const activeHeadSess = activeScopeSessions[0] || null;
   const hasAnyUnsynced = activeScopeSessions.some(s => s.hasLocalUnsynced) || kpi.unsyncedItems > 0;
   const scopeDesc = activeScopeMode === 'multi'
-    ? `Gabungan ${activeScopeSessions.length} sesi termuat`
+    ? `Menampilkan: Gabungan ${activeScopeSessions.length} sesi`
     : (activeHeadSess
-      ? `${activeHeadSess.status === 'shared' ? 'Sesi Bersama (Live)' : (activeHeadSess.status === 'draft' ? 'Draft' : 'Final')} · ${dashFmtDateOnly(activeHeadSess.dateKey)} · ${activeHeadSess.operator || '-'}`
+      ? `Menampilkan: ${activeScopeMode === 'latest' ? 'Sesi Terakhir' : 'Sesi Dipilih'} (${activeHeadSess.status === 'shared' ? 'Bersama Live' : (activeHeadSess.status === 'draft' ? 'Draft' : 'Final')}) · ${dashFmtDateOnly(activeHeadSess.dateKey)} · ${activeHeadSess.operator || '-'}`
       : 'Belum ada sesi aktif');
 
   const topActionsHtml = `
@@ -2641,7 +2677,7 @@ function renderDashboard(renderOpts) {
             <div class="dash-kpi-val tnum">${sessionIraVal !== null ? `<span class="dash-kpi-pct-num" data-target="${sessionIraVal}">${sessionIraVal}</span>%` : '–'} <span class="dash-kpi-den">· ${esc(sessStateChip)}</span></div>
           </div>
           <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill ${iraBarCls}" style="width:${sessionIraVal === null ? 0 : Math.min(100, sessionIraVal)}%"></div></div>
-          <div class="dash-kpi-sub">${kpi.needRecountItems ? `${kpi.needRecountItems} perlu ulang` : (sessionIraVal !== null ? 'Sesuai toleransi' : 'Belum ada hitungan')}${hasAnyUnsynced ? ' · <span class="dash-kpi-unsynced">Belum sinkron</span>' : ''}</div>
+          <div class="dash-kpi-sub">${kpi.needRecountItems ? `${kpi.needRecountItems} item perlu cek ulang` : (sessionIraVal !== null ? 'Sesuai batas wajar' : 'Belum ada hitungan')}${hasAnyUnsynced ? ' · <span class="dash-kpi-unsynced">Belum sinkron</span>' : ''}</div>
         </div>` : `
         <div class="dash-kpi-card">
           <div>
@@ -2649,7 +2685,7 @@ function renderDashboard(renderOpts) {
             <div class="dash-kpi-val dash-kpi-status ${sessStateCls}">${esc(sessStateChip)}</div>
           </div>
           <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill info" style="width:${Math.min(100, stoPct)}%"></div></div>
-          <div class="dash-kpi-sub">${hasAnyUnsynced ? '<span class="dash-kpi-unsynced">Belum sinkron</span>' : 'Mode Blind aktif · Data tersinkron'}</div>
+          <div class="dash-kpi-sub">${hasAnyUnsynced ? '<span class="dash-kpi-unsynced">Belum sinkron</span>' : 'Hitung Tertutup (Blind Count) aktif · Data tersinkron'}</div>
         </div>`}
     </div>`;
 
@@ -2887,15 +2923,15 @@ function renderDashboard(renderOpts) {
     : (_dash.sessions.length ? 'Tidak ada item yang cocok dengan filter saat ini.' : 'Belum ada sesi STO tersimpan untuk gudang ini.');
 
   const buildItemMetaPills = (it) => {
-    const pills = [];
-    if (it.unit && it.displayQty === null) pills.push(`<span class="dash-meta-pill">${esc(it.unit)}</span>`);
-    if (it.kategori) pills.push(`<span class="dash-meta-pill">${esc(it.kategori)}</span>`);
-    if (it.batchCount > 1) pills.push(`<span class="dash-meta-pill tnum">${it.batchCount} batch</span>`);
-    else if (it.batches[0]) pills.push(`<span class="dash-meta-pill">Batch ${esc(it.batches[0])}</span>`);
-    if (it.tags && it.tags.length) pills.push(`<span class="dash-meta-pill tnum">${it.tags.length} tag</span>`);
-    if (it.isNewItem) pills.push(`<span class="dash-meta-pill is-info">Item baru</span>`);
-    if (it.rakAddedCount) pills.push(`<span class="dash-meta-pill is-warn tnum">${it.rakAddedCount} temuan rak</span>`);
-    return pills.length ? `<div class="dash-meta-pills">${pills.join('')}</div>` : '';
+    const parts = [];
+    if (it.unit && it.displayQty === null) parts.push(`<span>${esc(it.unit)}</span>`);
+    if (it.kategori) parts.push(`<span>${esc(it.kategori)}</span>`);
+    if (it.batchCount > 1) parts.push(`<span class="tnum">${it.batchCount} batch</span>`);
+    else if (it.batches[0]) parts.push(`<span>Batch ${esc(it.batches[0])}</span>`);
+    if (it.tags && it.tags.length) parts.push(`<span class="tnum">${it.tags.length} tag</span>`);
+    if (it.isNewItem) parts.push(`<span class="is-info">Item baru</span>`);
+    if (it.rakAddedCount) parts.push(`<span class="is-warn tnum">${it.rakAddedCount} temuan rak</span>`);
+    return parts.length ? `<div class="dash-meta-inline">${parts.join(' · ')}</div>` : '';
   };
 
   const showSysCols = !isBlind;
@@ -2938,9 +2974,9 @@ function renderDashboard(renderOpts) {
             let diffCellHtml = `<span class="dash-num-empty">–</span>`;
             if (hasSys && it.netSelisih !== null) {
               const dVal = it.netSelisih;
-              const dSign = dVal > 0 ? '+' : '';
               const dCls = dVal === 0 ? 'is-zero-diff' : (dVal < 0 ? 'is-short' : 'is-over');
-              diffCellHtml = `<span class="dash-diff-badge tnum ${dCls}">${dSign}${fmtNumId(dVal)}</span>`;
+              const dText = dVal === 0 ? 'Sesuai' : (dVal > 0 ? 'Lebih ' : 'Kurang ') + fmtNumId(Math.abs(dVal));
+              diffCellHtml = `<span class="dash-diff-badge tnum ${dCls}">${dText}</span>`;
             }
             qtyCellsHtml = `
               <td class="num dash-col-num">${sysCellHtml}</td>
@@ -3001,7 +3037,7 @@ function renderDashboard(renderOpts) {
     const sysGridHtml = (!isBlind && it.hasUnmasked && it.totalSistem !== null)
       ? `<div class="dash-mcard-cell is-wide tnum">
           <span class="dash-mcard-clbl">Sistem &amp; Selisih</span>
-          <span class="dash-mcard-cval">Sis ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · Sel <span class="dash-sel-val ${it.netSelisih !== 0 ? 'is-diff' : ''}">${it.netSelisih > 0 ? '+' : ''}${fmtNumId(it.netSelisih)}</span>` : ''}</span>
+          <span class="dash-mcard-cval">Sistem ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · <span class="dash-sel-val ${it.netSelisih !== 0 ? 'is-diff' : ''}">${esc(formatVariancePlain(it.netSelisih, it.unit, it.netSelisih === 0 ? 'match' : 'diff'))}</span>` : ''}</span>
         </div>`
       : '';
 

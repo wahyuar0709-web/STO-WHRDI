@@ -5,7 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>RDI-STO — Hitung Stok Gudang</title>
 <meta name="description" content="Aplikasi Stock Take Opname Gudang RDI-STO — dukungan offline & sinkronisasi Google Sheets.">
-<meta name="theme-color" content="#0A5DB0">
+<meta name="theme-color" content="#1D6CE0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
@@ -24,7 +24,7 @@
 <script defer src="js/features/sampling.js"></script>
 <script defer src="js/features/reports-upload.js"></script>
 <script defer src="js/features/mutations.js"></script>
-<script defer src="js/features/dashboard.js?v=5.2.0-r3"></script>
+<script defer src="js/features/dashboard.js?v=5.3.0-r1"></script>
 <script defer src="js/features/app.js"></script>
 <script defer src="js/core/events.js"></script>
 </head>
@@ -55,7 +55,7 @@
           <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
         </div>
         <div id="login-title" style="font-size:20px;font-weight:800;color:var(--tx)">RDI-STO</div>
-        <div style="font-size:12.5px;color:var(--tx3);margin-top:2px">Login untuk mulai Stock Take Opname</div>
+        <div style="font-size:12.5px;color:var(--tx3);margin-top:3px">Masuk untuk mulai Hitung Stok (STO)</div>
       </div>
       <div id="login-cloud-wrap" style="display:none;margin-bottom:14px">
         <label class="settings-label" for="login-cloud-url">Google Apps Script URL</label>
@@ -93,7 +93,7 @@
       <svg class="ic" viewBox="0 0 24 24"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/><path d="M18 7l-3 3"/><path d="M6 17l3-3"/></svg>
       <span>Mutasi</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-sampling" title="Hitung STO">
+    <button type="button" class="bnav-item" data-page="page-sampling" title="Hitung Stok (STO)">
       <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9z"/><path d="M8.5 11h7M8.5 14.5h7M8.5 18h4"/></svg>
       <span>Hitung</span>
     </button>
@@ -101,16 +101,12 @@
       <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l4 2"/></svg>
       <span>Riwayat</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-dashboard" title="Dasbor Operasional">
+    <button type="button" class="bnav-item" data-page="page-dashboard" title="Dasbor Stok">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M21 19H3"/></svg>
       <span>Dasbor</span>
     </button>
     <div class="rail-sep" aria-hidden="true"></div>
     <div class="rail-group-label" aria-hidden="true">Kelola &amp; Sistem</div>
-    <button type="button" class="bnav-item bnav-rail-only admin-only-flex" data-page="page-upload" title="Upload Data Barang">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
-      <span>Upload</span>
-    </button>
     <button type="button" class="bnav-item bnav-rail-only" data-page="page-accounts" title="Pilih &amp; Kelola Gudang">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
       <span>Gudang</span>
@@ -246,8 +242,8 @@
               <button type="button" class="list-row" data-page="page-dashboard">
                 <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M4 19V10M10 19V5M16 19v-7M21 19H3"/></svg></div>
                 <div class="list-row-tx">
-                  <div class="t">Dashboard Operasional STO</div>
-                  <div class="s">Item aktual fisik, distribusi lokasi, &amp; riwayat hitung</div>
+                  <div class="t">Dasbor Stok</div>
+                  <div class="s">Stok fisik aktual, sebaran lokasi, &amp; riwayat hitung</div>
                 </div>
                 <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
               </button>
@@ -345,8 +341,16 @@
       <div id="cloud-test-result" style="margin-top:10px"></div>
 
       <div class="admin-only">
-        <div class="section-label">Template Data Barang</div>
+        <div class="section-label">Data &amp; Template Barang</div>
         <div class="list-card">
+          <button type="button" class="list-row" data-page="page-upload">
+            <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg></div>
+            <div class="list-row-tx">
+              <div class="t">Upload Data Barang</div>
+              <div class="s">Tambah atau perbarui master stok dari file Excel</div>
+            </div>
+            <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
+          </button>
           <button type="button" class="list-row" data-act="download-template">
             <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M12 4v11"/><path d="M7.5 11.5 12 16l4.5-4.5"/><path d="M4 19h16"/></svg></div>
             <div class="list-row-tx">
@@ -445,7 +449,7 @@
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/></svg></div>
           <div class="list-row-tx"><div class="t">Versi Aplikasi</div></div>
-          <div class="list-row-val" id="about-app-version">5.2.0</div>
+          <div class="list-row-val" id="about-app-version">5.3.0</div>
         </div>
         <div class="list-row" style="cursor:default">
           <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><path d="M7 18a4.2 4.2 0 0 1-.6-8.35A5.5 5.5 0 0 1 17 8.7 4 4 0 0 1 16.2 18H7Z"/></svg></div>
@@ -532,8 +536,8 @@
 
     <!-- PAGE: UPLOAD -->
     <div id="page-upload" class="page">
-      <div class="topbar subpage-topbar topbar-root">
-        <button type="button" class="btn-back" data-page="page-home">
+      <div class="topbar subpage-topbar">
+        <button type="button" class="btn-back" data-page="page-settings">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
         <div class="page-title">Upload Data Barang</div>
@@ -541,7 +545,6 @@
       <div id="upload-admin-note" style="margin-bottom:10px"></div>
 
       <div class="acc-bar" id="upload-account-bar">
-        <div class="acc-bar-dot" style="background:var(--blue)"></div>
         <div class="acc-bar-info">
           <div class="acc-bar-name">Pilih Gudang</div>
           <div class="acc-bar-sheet" id="upload-acc-sheet">-</div>
@@ -619,7 +622,6 @@
         <div class="page-title">Riwayat STO</div>
       </div>
       <div id="history-account-bar" class="acc-bar">
-        <div class="acc-bar-dot" style="background:var(--blue)"></div>
         <div class="acc-bar-info"><div class="acc-bar-name" id="history-acc-name">Belum pilih gudang</div></div>
         <button type="button" class="btn btn-secondary btn-sm" style="width:auto;flex-shrink:0" data-page="page-dashboard">Dasbor Stok</button>
       </div>
@@ -634,12 +636,11 @@
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
       </div>
-      <div class="page-title">Sampling STO</div>
+      <div class="page-title">Hitung Stok (STO)</div>
 
       <div id="sampling-steps" class="smp-steps"></div>
       <div class="section-label" id="sampling-step1-label">Langkah 1 · Gudang yang dihitung</div>
       <div class="acc-bar" id="sampling-account-bar">
-        <div class="acc-bar-dot" style="background:var(--green)"></div>
         <div class="acc-bar-info">
           <div class="acc-bar-name">-</div>
           <div class="acc-bar-sheet" id="sampling-acc-sheet">-</div>
@@ -675,7 +676,7 @@
             <label class="smp-mode-opt">
               <input type="radio" name="sampling-mode" value="zone" data-change="sampling-mode">
               <span class="smp-mode-opt-tx">
-                <b>Per Area / Lokasi (Cycle Count)</b>
+                <b>Per Area / Rak (Cycle Count)</b>
                 <small>Fokus hanya pada rak atau area tertentu</small>
               </span>
             </label>
@@ -734,7 +735,7 @@
               </div>
               <div id="sampling-shared-desc" class="smp-choice-desc">Orang pertama membuka sesi, rekan lain menekan <b>Gabung</b> agar hitungan langsung tergabung otomatis.</div>
               <div id="sampling-shared-random-note" style="display:none;font-size:12px;font-weight:700;color:var(--warn)">
-                Sesi Bersama hanya tersedia untuk mode Semua Item (Full Count).
+                Hitung Bersama Tim hanya tersedia untuk mode Semua Item (Full Count).
               </div>
               <button type="button" id="btn-start-shared" class="btn btn-secondary" data-act="shared-start-join">
                 <svg class="ic" viewBox="0 0 24 24"><circle cx="9" cy="8" r="3"/><path d="M2 19c0-3 3-5 7-5s7 2 7 5"/><path d="M16 4.5c1.5.3 2.5 1.5 2.5 3S17.5 10.2 16 10.5"/><path d="M22 19c0-2.5-1.5-4-3.5-4.7"/></svg>Mulai Sesi Bersama (Tim)
@@ -766,7 +767,7 @@
             </div>
             <div class="smp-stat" id="smp-ira-card">
               <div class="smp-stat-ic" style="background:var(--warn-lt);color:var(--warn)"><svg class="ic" viewBox="0 0 24 24"><path d="M12 3.5 21.5 20h-19L12 3.5Z"/><path d="M12 10v4"/><circle cx="12" cy="16.7" r="0.6" fill="currentColor" stroke="none"/></svg></div>
-              <div class="smp-stat-label">IRA / Perlu Ulang</div>
+              <div class="smp-stat-label">Akurasi (IRA) / Cek Ulang</div>
               <div class="smp-stat-value" id="smp-ira" style="font-size:17px">100% / 0</div>
             </div>
           </div>

@@ -1,6 +1,6 @@
 // ====== APP INFO & OBSERVABILITY ======
 const APP_NAME = 'RDI-STO';
-const APP_VERSION = '5.2.0';
+const APP_VERSION = '5.3.0';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
 function generateMutationId() {
@@ -265,7 +265,7 @@ function setDarkMode(on, persist = true) {
   const desc = document.getElementById('dark-mode-desc');
   if (desc) desc.textContent = on ? 'Aktif — tampilan gelap sedang dipakai' : 'Tampilan gelap untuk mata lebih nyaman';
   const themeColor = document.querySelector('meta[name="theme-color"]');
-  if (themeColor) themeColor.content = on ? '#0E131D' : '#0A5DB0';
+  if (themeColor) themeColor.content = on ? '#0B111B' : '#1D6CE0';
   const sunSvg = '<svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg>';
   const moonSvg = '<svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg>';
   const hdrBtn = document.getElementById('hdr-theme-btn');
@@ -623,6 +623,14 @@ function isBlindLiveSession(status, docConfig) {
   const dc = (docConfig && typeof docConfig === 'object') ? docConfig : null;
   if (dc && dc.blindCount !== undefined && dc.blindCount !== null) return !!dc.blindCount;
   return !!(typeof appState !== 'undefined' && appState.config && appState.config.blindCount);
+}
+function formatVariancePlain(selisih, unit, statusKey) {
+  if (selisih === null || selisih === undefined || selisih === '' || !isFinite(Number(selisih))) return '–';
+  const n = Number(selisih);
+  const u = unit ? ' ' + String(unit).trim() : '';
+  if (Math.abs(n) < 1e-9 || statusKey === 'match') return 'Sesuai';
+  const fmt = typeof fmtNumId === 'function' ? fmtNumId(Math.abs(n)) : Number(Math.abs(n)).toLocaleString('id-ID');
+  return (n > 0 ? 'Lebih ' : 'Kurang ') + fmt + u;
 }
 function sanitizeExcelCell(val) {
   if (typeof val !== 'string') return val;

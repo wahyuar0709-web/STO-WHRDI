@@ -842,7 +842,7 @@ async function main() {
           canVoidOwn,
           canVoidOther,
           adminCanVoidOther,
-          detailHasBlindHint: detailHtml.includes('mode buta'),
+          detailHasBlindHint: detailHtml.includes('Hitung Tertutup / Blind Count'),
           detailLeaksMasterNum: detailHtml.includes('Master ERP:')
         };
       })()
@@ -1077,11 +1077,11 @@ async function main() {
   });
 
   // ====== TEST 18: PWA, VERSION SYNC, STATIC ASSET COMPLETENESS & EXPORT SYMBOLS ======
-  await test('PWA assets, version sync (5.2.0), sw.js APP_SHELL, and PDF/Excel export functions exist & match', () => {
+  await test('PWA assets, version sync (5.3.0), sw.js APP_SHELL, and PDF/Excel export functions exist & match', () => {
     const pkg = JSON.parse(readRel('package.json'));
     const html = readRel('index.html');
     const swSrc = readRel('sw.js');
-    assert.strictEqual(pkg.version, '5.2.0');
+    assert.strictEqual(pkg.version, '5.3.0');
     const manifest = JSON.parse(readRel('manifest.json'));
     const { ctx } = createAppSandbox();
 
@@ -3892,10 +3892,13 @@ async function main() {
     assert.strictEqual(audit.items[0].notFoundAtLoc, false);
 
     ctx.renderStoAuditReport('sd-body', vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' }, {});
-    const rptHtml = ensureEl('sd-body').innerHTML;
-    assert.ok(rptHtml.includes('Ringkasan Evaluasi per Barang (SKU)'));
-    assert.ok(rptHtml.includes('B-01, B-02'));
-    assert.ok(rptHtml.includes('Master tanpa batch (digabung ke rincian batch)'));
+    const rptCollapsedHtml = ensureEl('sd-body').innerHTML;
+    assert.ok(rptCollapsedHtml.includes('Ringkasan Evaluasi per Barang (SKU)'));
+    assert.ok(rptCollapsedHtml.includes('B-01, B-02'));
+    assert.ok(!rptCollapsedHtml.includes('Master tanpa batch (digabung ke rincian batch)'), 'Rincian baris tidak boleh muncul ganda sebelum barang diklik');
+    ctx.toggleStoReportSku('sd-body', audit.itemSummaries[0].key);
+    const rptExpandedHtml = ensureEl('sd-body').innerHTML;
+    assert.ok(rptExpandedHtml.includes('Master tanpa batch (digabung ke rincian batch)'), 'Saat SKU diklik, rincian batch/rak terbuka di dalam baris SKU');
 
     await ctx.exportPdf(vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' });
     assert.ok(pdfTexts.some(t => t.includes('1. Ringkasan Evaluasi per Barang (SKU)')));
@@ -4088,13 +4091,17 @@ async function main() {
     assert.strictEqual(uploadAndOpRes.oldDeleted, true);
   });
 
-  await test('Reg-23 (Navbar UI/UX & Active Parent Mapping): grouped sidebar, upload item, rail user card sync, and subpage parent active highlight', () => {
+  await test('Reg-23 (Navbar UI/UX & Active Parent Mapping): grouped sidebar without upload item, upload inside settings, rail user card sync, and subpage parent active highlight', () => {
     const html = readRel('index.html');
     const css = readRel('styles/app.css');
+    const navMatch = html.match(/<nav class="bottom-nav"[\s\S]*?<\/nav>/);
+    const settingsMatch = html.match(/<div id="page-settings"[\s\S]*?<div id="page-admin-users"/);
+    const uploadMatch = html.match(/<div id="page-upload"[\s\S]*?<div id="upload-admin-note"/);
     assert.ok(html.includes('class="rail-group-label"'), 'Sidebar wajib memiliki label grup Kelola & Sistem');
-    assert.ok(/<button[^>]*class="bnav-item bnav-rail-only admin-only-flex"[^>]*data-page="page-upload"/.test(html), 'Sidebar Admin wajib memiliki tombol Upload');
+    assert.ok(navMatch && !/data-page="page-upload"/.test(navMatch[0]), 'Navbar Admin tidak boleh menampilkan tombol Upload');
+    assert.ok(settingsMatch && /data-page="page-upload"/.test(settingsMatch[0]), 'Menu Pengaturan wajib memuat tombol Upload Data Barang untuk Admin');
+    assert.ok(uploadMatch && !uploadMatch[0].includes('topbar-root') && uploadMatch[0].includes('data-page="page-settings"'), 'Subpage Upload wajib memiliki tombol Kembali ke Pengaturan');
     assert.ok(html.includes('id="rail-user-btn"') && html.includes('data-page="page-settings"'), 'Sidebar footer wajib memiliki kartu akun pengguna');
-    assert.ok(html.includes('class="topbar subpage-topbar topbar-root"'), 'Subpage utama wajib memakai topbar-root ringkas');
     assert.ok(css.includes('.topbar.subpage-topbar.topbar-root .btn-back{display:none}'), 'Desktop >=768px wajib menyembunyikan tombol Kembali redundan pada halaman root');
 
     const { ctx, ensureEl } = createAppSandbox();
@@ -4102,9 +4109,6 @@ async function main() {
     bnavHome.dataset.page = 'page-home';
     const bnavSettings = ensureEl('__bnav_settings', 'button');
     bnavSettings.dataset.page = 'page-settings';
-    const bnavUpload = ensureEl('__bnav_upload', 'button');
-    bnavUpload.dataset.page = 'page-upload';
-    const bnavList = [bnavHome, bnavSettings, bnavUpload];
 
     const res = vm.runInContext(`
       (() => {
@@ -4112,8 +4116,7 @@ async function main() {
         document.querySelectorAll = (sel) => {
           if (sel === '.bnav-item') return [
             document.getElementById('__bnav_home'),
-            document.getElementById('__bnav_settings'),
-            document.getElementById('__bnav_upload')
+            document.getElementById('__bnav_settings')
           ];
           return origQsa(sel);
         };
@@ -4128,15 +4131,15 @@ async function main() {
         const settingsActiveOnSub = document.getElementById('__bnav_settings').classList.contains('active');
         const userCardActiveOnSub = document.getElementById('rail-user-btn').classList.contains('active');
         showPage('page-upload');
-        const uploadActive = document.getElementById('__bnav_upload').classList.contains('active');
         const settingsActiveOnUpload = document.getElementById('__bnav_settings').classList.contains('active');
+        const userCardActiveOnUpload = document.getElementById('rail-user-btn').classList.contains('active');
         setDarkMode(true);
         const darkLabel = document.getElementById('rail-theme-btn').getAttribute('aria-label');
         setDarkMode(false);
         const lightLabel = document.getElementById('rail-theme-btn').getAttribute('aria-label');
         if (typeof stopSamplingVisibilityRefresh === 'function') stopSamplingVisibilityRefresh();
         if (typeof stopHomeLivePoll === 'function') stopHomeLivePoll();
-        return { userAfterAdmin, settingsActiveOnSub, userCardActiveOnSub, uploadActive, settingsActiveOnUpload, darkLabel, lightLabel };
+        return { userAfterAdmin, settingsActiveOnSub, userCardActiveOnSub, settingsActiveOnUpload, userCardActiveOnUpload, darkLabel, lightLabel };
       })()
     `, ctx);
 
@@ -4145,10 +4148,198 @@ async function main() {
     assert.strictEqual(res.userAfterAdmin.rl, 'Admin');
     assert.strictEqual(res.settingsActiveOnSub, true);
     assert.strictEqual(res.userCardActiveOnSub, true);
-    assert.strictEqual(res.uploadActive, true);
-    assert.strictEqual(res.settingsActiveOnUpload, false);
+    assert.strictEqual(res.settingsActiveOnUpload, true);
+    assert.strictEqual(res.userCardActiveOnUpload, true);
     assert.strictEqual(res.darkLabel, 'Pindah ke Mode Terang');
     assert.strictEqual(res.lightLabel, 'Pindah ke Mode Malam');
+  });
+
+  await test('Reg-24 (End-to-End UX, Smart Importer 3-Step, SKU-First Audit Drawer & Shared Team Readiness): verify plain labels, drawer expand/search, and sharedReady sync', async () => {
+    const html = readRel('index.html');
+    const css = readRel('styles/app.css');
+    assert.ok(!html.includes('acc-bar-dot'), 'index.html tidak boleh memakai decorative bar dot');
+    assert.ok(!css.includes('.home-wh-card::before'), 'app.css tidak boleh memakai decorative corner blob');
+    assert.ok(html.includes('Hitung Stok (STO)'), 'Navbar & menu utama harus memakai istilah jelas Hitung Stok (STO)');
+    assert.ok(html.includes('Dasbor Stok'), 'Menu dasbor harus memakai label Dasbor Stok');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const validDiv = ensureEl('upload-validation', 'div');
+    const upBtn = ensureEl('upload-btn', 'button');
+    const mw = ensureEl('upload-mode-wrap', 'div');
+
+    // 1. formatVariancePlain helper checks
+    assert.strictEqual(ctx.formatVariancePlain(0, 'Pcs', 'match'), 'Sesuai');
+    assert.strictEqual(ctx.formatVariancePlain(5, 'Pcs', 'diff'), 'Lebih 5 Pcs');
+    assert.strictEqual(ctx.formatVariancePlain(-3, 'Kg', 'recount'), 'Kurang 3 Kg');
+    assert.strictEqual(ctx.formatVariancePlain(null, 'Pcs', 'pending'), '–');
+
+    // 2. Smart Importer 3-step simplification: auto-collapse when complete, auto-open when missing required field
+    vm.runInContext(`
+      _smartImport = {
+        fileName: 'Master_3Step.xlsx',
+        sheetName: 'Sheet1',
+        headerRowIndex: 0,
+        rawHeaders: ['Kode', 'Nama', 'Batch', 'Lokasi', 'Stok', 'Satuan'],
+        rawRows: [
+          { Kode: 'SKU-1', Nama: 'Baut M8', Batch: 'B01', Lokasi: 'R-A1', Stok: 10, Satuan: 'Pcs' },
+          { Kode: 'SKU-1', Nama: 'Baut M8', Batch: 'B02', Lokasi: 'R-A1', Stok: 15, Satuan: 'Pcs' }
+        ],
+        mapping: { 'Material Code': 'Kode', 'Material Name': 'Nama', Batch: 'Batch', Lokasi: 'Lokasi', 'Stok Inventory': 'Stok', Unit: 'Satuan' },
+        options: { headerRowIndex: 0, sumByCode: false, defaultLokasi: '', defaultUnit: 'Pcs', includeZero: true, skipTotalSummary: true },
+        diagnostics: { hasServCodes: false },
+        presets: [],
+        activePresetId: ''
+      };
+      refreshSmartImportView();
+    `, ctx);
+    const completeHtml = validDiv.innerHTML;
+    assert.ok(completeHtml.includes('smap-step-num">1') && completeHtml.includes('smap-step-num">2') && completeHtml.includes('smap-step-num">3'));
+    assert.ok(completeHtml.includes('data-opt="sumByCode"'), 'Opsi gabungkan batch harus langsung terlihat di Langkah 2');
+    assert.ok(!completeHtml.includes('<details class="smap-adv" open>'), 'Mapping lanjutan tertutup otomatis bila kolom wajib sudah lengkap');
+
+    vm.runInContext(`
+      _smartImport.mapping['Lokasi'] = '';
+      refreshSmartImportView();
+    `, ctx);
+    assert.ok(validDiv.innerHTML.includes('<details class="smap-adv" open>'), 'Mapping lanjutan terbuka otomatis bila kolom wajib belum terpetakan');
+    vm.runInContext(`_smartImport = null; appState.excelData = null;`, ctx);
+    assert.ok(upBtn && mw);
+
+    // 3. SKU-first Audit Report expand/collapse + search child auto-expand + single-table contract
+    const skuRows = [
+      { 'Material Code': 'SKU-10', 'Material Name': 'Bearing SKF', Batch: 'B-X1', Lokasi: 'RAK-01', Unit: 'Pcs', stokSistem: 10, stokFisik: 10 },
+      { 'Material Code': 'SKU-10', 'Material Name': 'Bearing SKF', Batch: 'B-X2', Lokasi: 'RAK-02', Unit: 'Pcs', stokSistem: 5, stokFisik: 7, tagNo: 'TAG-SPECIAL' },
+      { 'Material Code': 'SKU-20', 'Material Name': 'Seal O-Ring', Batch: 'B-Y1', Lokasi: 'RAK-03', Unit: 'Pcs', stokSistem: 20, stokFisik: 20 }
+    ];
+    vm.runInContext(`appState.rows = ${JSON.stringify(skuRows)}; invalidateGroups();`, ctx);
+    ctx.renderStoAuditReport('sd-body', vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Utama', sheetName: 'Gudang_Utama', status: 'final', operator: 'budi' }, {});
+    const initRpt = ensureEl('sd-body').innerHTML;
+    assert.ok(initRpt.includes('Ringkasan Evaluasi per Barang (SKU)'));
+    assert.ok(!initRpt.includes('Rincian Item per Batch &amp; Lokasi'), 'Tabel baris duplikat bawah tidak boleh dirender lagi');
+    assert.ok(!initRpt.includes('sto-sku-detail-row'), 'Sebelum diklik, drawer anak belum terbuka');
+
+    const sku10Key = vm.runInContext(`buildStoAuditData(appState.rows, { status: 'final' }).itemSummaries.find(s => s.kode === 'SKU-10').key`, ctx);
+    const sku20Key = vm.runInContext(`buildStoAuditData(appState.rows, { status: 'final' }).itemSummaries.find(s => s.kode === 'SKU-20').key`, ctx);
+    ctx.toggleStoReportSku('sd-body', sku10Key);
+    const openedRpt = ensureEl('sd-body').innerHTML;
+    assert.ok(openedRpt.includes('sto-sku-detail-row'), 'Klik SKU wajib membuka drawer rincian batch/rak');
+    assert.ok(openedRpt.includes('Lebih 2 Pcs'), 'Selisih di laporan wajib memakai bahasa awam Lebih/Kurang');
+    ctx.toggleStoReportSku('sd-body', sku20Key);
+    const switchedRpt = ensureEl('sd-body').innerHTML;
+    assert.ok(switchedRpt.includes('Rincian Batch &amp; Lokasi untuk <b>SKU-20</b>') && !switchedRpt.includes('Rincian Batch &amp; Lokasi untuk <b>SKU-10</b>'), 'Membuka SKU lain wajib melipat kembali SKU sebelumnya');
+
+    ctx.toggleStoReportSku('sd-body', sku20Key);
+    assert.ok(!ensureEl('sd-body').innerHTML.includes('sto-sku-detail-row'), 'Klik ulang SKU wajib menutup drawer');
+
+    // Dashboard accordion behavior check (toggleItem & toggleLoc)
+    const dashAccRes = vm.runInContext(`
+      (() => {
+        _dash.expandedItems = new Set();
+        _dash.expandedLocs = new Set();
+        dashHandleClick({ dataset: { val: 'SKU-A||Pcs' } }, 'toggleItem');
+        dashHandleClick({ dataset: { val: 'SKU-A||Pcs||R1' } }, 'toggleLoc');
+        const afterA = { items: [..._dash.expandedItems], locs: [..._dash.expandedLocs] };
+        dashHandleClick({ dataset: { val: 'SKU-B||Pcs' } }, 'toggleItem');
+        const afterB = { items: [..._dash.expandedItems], locs: [..._dash.expandedLocs] };
+        dashHandleClick({ dataset: { val: 'SKU-B||Pcs||R1' } }, 'toggleLoc');
+        dashHandleClick({ dataset: { val: 'SKU-B||Pcs||R2' } }, 'toggleLoc');
+        const afterLoc2 = [..._dash.expandedLocs];
+        dashHandleClick({ dataset: { val: 'SKU-B||Pcs' } }, 'toggleItem');
+        const afterCollapse = [..._dash.expandedItems];
+        return JSON.stringify({ afterA, afterB, afterLoc2, afterCollapse });
+      })()
+    `, ctx);
+    const dashAccParsed = JSON.parse(dashAccRes);
+    assert.deepStrictEqual(dashAccParsed.afterA, { items: ['SKU-A||Pcs'], locs: ['SKU-A||Pcs||R1'] });
+    assert.deepStrictEqual(dashAccParsed.afterB, { items: ['SKU-B||Pcs'], locs: [] }, 'Membuka item lain di Dasbor wajib otomatis melipat item dan lokasi sebelumnya');
+    assert.deepStrictEqual(dashAccParsed.afterLoc2, ['SKU-B||Pcs||R2'], 'Membuka lokasi lain di Dasbor wajib otomatis melipat lokasi sebelumnya');
+    assert.deepStrictEqual(dashAccParsed.afterCollapse, []);
+
+    // Search matching child tag auto-expands SKU drawer and adds highlight
+    ctx.updateStoReportState('sd-body', { query: 'TAG-SPECIAL' });
+    const searchRpt = ensureEl('sd-body').innerHTML;
+    assert.ok(searchRpt.includes('is-search-hit') && searchRpt.includes('sto-sku-detail-row'), 'Pencarian No Tag anak harus membuka drawer SKU otomatis dan memberi sorotan');
+    assert.ok(!searchRpt.includes('SKU-20'), 'SKU lain yang tidak cocok pencarian harus tersaring');
+
+    // 4. Shared Session Team Readiness (Backend Code.gs + Client sampling.js)
+    const { gasCtx } = createGasHarness({
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'], ['admin', 'h', 's', 'admin', true, '2026-01-01'], ['budi', 'h', 's', 'operator', true, '2026-01-01']],
+      _Accounts: [['id', 'name', 'sheetName', 'createdAt', 'createdBy'], ['acc-1', 'Gudang 1', 'Gudang_1', '2026-12-10T00:00:00Z', 'admin']],
+      Gudang_1: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Unit', 'Supplier', 'Batch', 'Lokasi', 'Tanggal Kedatangan', 'Stok Inventory'],
+        ['SKU-1', 'Baut', '', 'Pcs', 'PT A', 'B1', 'RAK-1', '', 10]
+      ]
+    });
+    const authAdmin = { username: 'admin', role: 'admin' };
+    const authOp = { username: 'budi', role: 'operator' };
+    const stStart = gasCtx.handleSharedAction('sharedStart', { sheetName: 'Gudang_1' }, authAdmin);
+    assert.strictEqual(stStart.ok, true);
+    gasCtx.handleSharedAction('sharedPull', { sessionId: stStart.sessionId, since: 0 }, authAdmin);
+    const opReady = gasCtx.handleSharedAction('sharedReady', { sessionId: stStart.sessionId, done: true, area: 'RAK-1' }, authOp);
+    assert.strictEqual(opReady.ok, true);
+    assert.strictEqual(opReady.done, true);
+    const budiPart = opReady.participants.find(p => p.u === 'budi');
+    assert.ok(budiPart && budiPart.done === true && budiPart.doneArea === 'RAK-1', 'shPresence harus mengembalikan done=true dan doneArea untuk petugas yang menandai selesai');
+
+    // Finish clears readiness cache safely
+    const finRes = gasCtx.handleSharedAction('sharedFinish', { sessionId: stStart.sessionId, seq: 0 }, authAdmin);
+    assert.strictEqual(finRes.ok, true);
+    const afterFinReady = gasCtx.handleSharedAction('sharedReady', { sessionId: stStart.sessionId, done: true }, authOp);
+    assert.strictEqual(afterFinReady.ok, false);
+    assert.strictEqual(afterFinReady.code, 'SESSION_CLOSED');
+
+    // Client toggleSharedReady + shRenderBar
+    const shBar = ensureEl('sh-bar', 'div');
+    const { ctx: clientCtx, ensureEl: cEl } = createAppSandbox({
+      fetch: async (_url, opts) => {
+        const body = JSON.parse(opts.body);
+        if (body.action === 'sharedReady') {
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              done: body.done,
+              participants: [
+                { u: 'admin', ago: 1, done: false },
+                { u: 'budi', ago: 1, done: body.done, doneArea: body.area || '' }
+              ]
+            })
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+    });
+    const shBarClient = cEl('sh-bar', 'div');
+    await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+        appState.config.cloudSyncUrl = CLOUD_URL;
+        appState.shared = true;
+        SH = {
+          sid: 'SH-READY-1',
+          creator: 'admin',
+          status: 'shared',
+          queue: new Map(),
+          entries: new Map(),
+          parts: [
+            { u: 'admin', ago: 1, done: false },
+            { u: 'budi', ago: 1, done: false }
+          ],
+          myDone: false,
+          readyBusy: false,
+          lastSync: Date.now()
+        };
+        shRenderBar();
+      })()
+    `, clientCtx);
+    assert.ok(shBarClient.innerHTML.includes('0 dari 2 petugas selesai'));
+    assert.ok(shBarClient.innerHTML.includes('Tandai Bagian Saya Selesai'));
+    await clientCtx.toggleSharedReady();
+    assert.ok(shBarClient.innerHTML.includes('1 dari 2 petugas selesai'));
+    assert.ok(shBarClient.innerHTML.includes('Sudah Selesai ✓ (Batalkan)'));
+    assert.ok(shBarClient.innerHTML.includes('budi ✓'));
+    vm.runInContext(`shStop();`, clientCtx);
+    assert.ok(shBar);
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

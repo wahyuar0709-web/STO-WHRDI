@@ -1703,7 +1703,7 @@ function updateSamplingStatsUi(rows) {
   }
   const iraEl = document.getElementById('smp-ira');
   const prevIra = iraEl ? iraEl.textContent : '';
-  const nextIra = blind ? `Mode Buta / ${needRecount}` : `${iraLabel(ira, counted)} / ${needRecount}`;
+  const nextIra = blind ? `Tertutup (Blind) / ${needRecount}` : `${iraLabel(ira, counted)} / ${needRecount}`;
   const iraCard = document.getElementById('smp-ira-card');
   if (iraEl) {
     iraEl.textContent = nextIra;
@@ -1824,7 +1824,8 @@ function statusPillHtml(c) {
       : `<span class="status-pill" style="color:var(--blue)">Tercatat</span>`;
   }
   const meta = VARIANCE_META[c.status];
-  const pctTx = c.variancePercent === null ? '' : ` (${c.selisih > 0 ? '+' + c.selisih : c.selisih}${c.status !== 'match' && c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})`;
+  const plainDiff = c.variancePercent === null ? '' : (c.selisih === 0 ? '' : (c.selisih > 0 ? 'Lebih ' : 'Kurang ') + fmtNumId(Math.abs(c.selisih)));
+  const pctTx = c.variancePercent === null ? '' : (plainDiff ? ` (${plainDiff}${c.variancePercent !== -100 ? ', ' + c.variancePercent.toFixed(1) + '%' : ''})` : '');
   return `<span class="status-pill" style="color:${meta.color}">${meta.label}${pctTx}</span>`;
 }
 function statusColor(c) { return isSessionBlind() ? (c.needRecount ? 'var(--warn)' : 'var(--blue)') : VARIANCE_META[c.status].color; }
@@ -3093,7 +3094,7 @@ function renderItemDetailPanel(i) {
           <div class="lbl">Batch</div>
           <input type="text" id="smp-batch-${i}" aria-label="Batch barang" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" data-input="item-field" data-change="item-field-commit" data-idx="${i}" data-field="Batch">
         </div>
-        <div class="smp-info-chip"><div class="lbl">${(!isSessionBlind() && r.stokMaster !== undefined && Number(r.mutCount || 0) > 0) ? 'Proyeksi Sistem' : 'Qty Sistem'}</div><div class="val">${isSessionBlind() ? '••• (mode buta)' : r.stokSistem + ' ' + escapeHtml(r['Unit'] || '')}</div></div>
+        <div class="smp-info-chip"><div class="lbl">${(!isSessionBlind() && r.stokMaster !== undefined && Number(r.mutCount || 0) > 0) ? 'Proyeksi Sistem' : 'Qty Sistem'}</div><div class="val">${isSessionBlind() ? '••• (Hitung Tertutup / Blind Count)' : r.stokSistem + ' ' + escapeHtml(r['Unit'] || '')}</div></div>
       </div>
 
       ${(() => {
@@ -3971,7 +3972,7 @@ async function shPoll() {
   SH.polling = false;
   if (d && d.ok) {
     SH.lastSync = Date.now();
-    if (d.participants) SH.parts = d.participants;
+    if (d.participants) { SH.parts = d.participants; shSyncMyDoneFromParts(SH.parts); }
     if (d.creator) SH.creator = d.creator;
     if (d.finishedAt) SH.finTs = d.finishedAt;
     const changed = (d.entries && d.entries.length) ? shMerge(d.entries) : false;
@@ -4194,21 +4195,70 @@ function shUpdateFinishBtn() {
   }
 }
 
+function shSyncMyDoneFromParts(parts) {
+  if (!SH) return;
+  const meLow = String(shMe() || '').toLowerCase();
+  if (!meLow || !Array.isArray(parts)) return;
+  const mine = parts.find(p => String(p.u || '').toLowerCase() === meLow);
+  if (mine) SH.myDone = !!mine.done;
+}
+
+async function toggleSharedReady() {
+  if (!SH || SH.status !== 'shared' || SH.readyBusy) return;
+  const nextDone = !SH.myDone;
+  SH.readyBusy = true;
+  shRenderBar();
+  try {
+    const area = ($id('smp-filter-lokasi')?.value || '').trim();
+    const d = await callApi('sharedReady', { sessionId: SH.sid, done: nextDone, area }, { timeout: 20000 });
+    if (!SH) return;
+    if (d && d.authExpired) return;
+    if (!d || !d.ok) {
+      showToast((d && d.error) || 'Gagal memperbarui status selesai. Cek koneksi internet.', 'error');
+      return;
+    }
+    SH.myDone = !!d.done;
+    if (Array.isArray(d.participants)) SH.parts = d.participants;
+    playTxSound(SH.myDone ? 'done' : 'info', 'sh-ready');
+    showToast(SH.myDone
+      ? 'Bagian Anda ditandai selesai — tim & admin dapat melihat status siap Anda.'
+      : 'Tanda selesai dibatalkan — lanjutkan menghitung.', SH.myDone ? 'success' : 'info');
+  } catch (e) {
+    reportLocalError('sh_ready', e);
+    showToast('Gagal menghubungi server. Status selesai belum berubah.', 'error');
+  } finally {
+    if (SH) {
+      SH.readyBusy = false;
+      shRenderBar();
+    }
+  }
+}
+
 function shRenderBar() {
   const el = $id('sh-bar');
   if (!el) return;
   shUpdateFinishBtn();
   if (!SH) { el.innerHTML = ''; el.style.display = 'none'; return; }
   el.style.display = 'block';
-  const act = (SH.parts || []).filter(p => p.ago < 120);
+  const parts = Array.isArray(SH.parts) ? SH.parts : [];
+  const act = parts.filter(p => p.ago < 120);
   const q = SH.queue.size;
   const dirtyHint = SH.dirty ? ' · pembaruan tim siap (ketuk luar kolom)' : '';
   const st = SH.status === 'final' ? '🔒 Sesi sudah diselesaikan'
     : (navigator.onLine === false ? `⚠ Offline — ${q || 'hitungan'} dikirim saat sinyal kembali`
     : (q ? `⏳ ${q} hitungan menunggu kirim` : (SH.lastSync ? `✓ Tersinkron ${new Date(SH.lastSync).toLocaleTimeString('id-ID')}` : 'Menghubungkan…'))) + dirtyHint;
   const crLow = String(SH.creator || '').toLowerCase();
-  const chips = (SH.parts || []).map(p => `<span class="sh-chip${p.ago < 120 ? ' on' : ''}">${escapeHtml(p.u)}${String(p.u || '').toLowerCase() === crLow ? ' ★' : ''}</span>`).join('');
-  el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}`;
+  const meLow = String(shMe() || '').toLowerCase();
+  const hasMe = parts.some(p => String(p.u || '').toLowerCase() === meLow);
+  const totalParts = Math.max(1, parts.length + (hasMe || !meLow ? 0 : 1));
+  const doneCount = parts.filter(p => p.done).length + (!hasMe && SH.myDone ? 1 : 0);
+  const chips = parts.map(p => `<span class="sh-chip${p.ago < 120 ? ' on' : ''}${p.done ? ' is-done' : ''}">${escapeHtml(p.u)}${String(p.u || '').toLowerCase() === crLow ? ' ★' : ''}${p.done ? ' ✓' : ''}</span>`).join('');
+  const readyRow = SH.status === 'shared' ? `
+    <div class="sh-ready-row">
+      <span class="sh-ready-meta">${doneCount} dari ${totalParts} petugas selesai</span>
+      <button type="button" class="btn btn-secondary btn-sm sh-ready-btn${SH.myDone ? ' is-done' : ''}" data-act="toggle-shared-ready"${SH.readyBusy ? ' disabled' : ''}>${SH.readyBusy ? 'Menyimpan...' : (SH.myDone ? 'Sudah Selesai ✓ (Batalkan)' : 'Tandai Bagian Saya Selesai')}</button>
+    </div>` : '';
+  el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}${readyRow}`;
 }
 
 function shBannerPendingNote(sid) {
@@ -4305,6 +4355,8 @@ async function resumeSharedOffline(sid, silent) {
     since: rec.since || 0,
     status: 'shared',
     parts: [],
+    myDone: false,
+    readyBusy: false,
     pollT: null,
     pushT: null,
     lastSync: rec.updatedAt || 0,
@@ -4466,13 +4518,14 @@ async function sharedStartOrJoin(knownSid, triggerBtn) {
     shStop();
     SH = { sid, creator, master: items.map(shCleanBaselineRow),
       docConfig: pulledDocCfg,
-      entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
+      entries: new Map(), queue: new Map(), since: 0, status: 'shared', parts: [], myDone: false, readyBusy: false, pollT: null, pushT: null, lastSync: 0, lastOk: 0, fail: 0 };
     shLoadQueue();
     appState.shared = true;
     appState.sessionId = sid;
     walkReset();
     walkMode = true;
     SH.parts = d2.participants || [];
+    shSyncMyDoneFromParts(SH.parts);
     SH.creator = d2.creator || SH.creator;
     if (!SH.docConfig) SH.docConfig = { tolerancePercent: getTol(appState.config.tolerancePercent), blindCount: !!appState.config.blindCount, cutOffAt: sharedCutOff, periodId: sharedPeriodId, samplingType: 'shared' };
     else if (!SH.docConfig.periodId && sharedPeriodId) SH.docConfig.periodId = sharedPeriodId;
@@ -4593,7 +4646,11 @@ async function sharedFinish(btn) {
     const sm = sessionSummary(appState.rows, shTol);
     const unverifiedRecount = sm.diffs.filter(x => x.c.needRecount && !((x.view && x.view.recounted) || (x.r && x.r.recounted))).length;
     const bigQtyCount = (appState.rows || []).filter(r => hasStokValue(r.stokFisik) && Number(r.stokFisik) >= 1000000).length;
-    const act = (SH.parts || []).filter(p => p.ago < 120 && p.u !== me).map(p => p.u);
+    const parts = Array.isArray(SH.parts) ? SH.parts : [];
+    const totalParts = Math.max(1, parts.length);
+    const doneParts = parts.filter(p => p.done).length;
+    const notDoneOthers = parts.filter(p => String(p.u || '').toLowerCase() !== me.toLowerCase() && !p.done).map(p => p.u);
+    const act = parts.filter(p => p.ago < 120 && p.u !== me).map(p => p.u);
     const hasSrvBaseline = !!(SH.docConfig && SH.docConfig.hasBaseline);
     const warnLine = (n, txt) => n > 0 ? `<div style="color:var(--warn);font-weight:700">${n} ${txt}</div>` : '';
     const html = `
@@ -4601,13 +4658,16 @@ async function sharedFinish(btn) {
         <div class="smp-stat"><div class="smp-stat-label">Total Item</div><div class="smp-stat-value">${sm.total}</div></div>
         <div class="smp-stat"><div class="smp-stat-label">Terisi</div><div class="smp-stat-value">${sm.counted}</div></div>
       </div>
+      <div style="margin-bottom:8px;padding:8px 10px;border-radius:var(--r-sm);background:var(--surface2);border:1px solid var(--bdr);font-size:12.5px">
+        <b>Kesiapan Tim:</b> ${doneParts} dari ${totalParts} petugas sudah menandai selesai${notDoneOthers.length ? `<div style="color:var(--warn);font-weight:700;margin-top:3px">Belum menandai selesai: ${escapeHtml(notDoneOthers.join(', '))}</div>` : ' · Semua petugas siap'}
+      </div>
       ${masterDrift ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${hasSrvBaseline ? 'Catatan cut-off: Master gudang berubah sejak sesi dimulai. Penutupan memakai baseline saat sesi dimulai.' : 'Catatan cut-off: Master gudang berubah sejak sesi dimulai dan ukuran master melebihi batas snapshot; penutupan akan memakai master terbaru di server.'}</div>` : ''}
       ${act.length ? `<div style="color:var(--warn);font-weight:700;margin-bottom:6px">${escapeHtml(act.join(', '))} masih aktif. Hitungan mereka yang belum terkirim tidak ikut.</div>` : ''}
       ${warnLine(sm.pending, 'item belum dihitung (tercatat "belum dihitung" di laporan)')}
       ${warnLine(sm.needRecount, 'item perlu hitung ulang')}
       ${warnLine(unverifiedRecount, 'item wajib hitung ulang belum ditandai "Terverifikasi Hitung Ulang"')}
       ${warnLine(bigQtyCount, 'item berjumlah sangat besar (>= 1.000.000) — pastikan bukan salah scan barcode')}
-      <div style="margin-top:6px">IRA sementara: <b>${iraLabel(sm.ira, sm.counted)}</b></div>
+      <div style="margin-top:6px">Akurasi Stok (IRA) sementara: <b>${iraLabel(sm.ira, sm.counted)}</b></div>
       <div style="margin-top:8px;color:var(--tx3);font-size:12px">Menutup sesi untuk SEMUA HP. Hasil gabungan semua operator masuk satu laporan.</div>`;
     const choice = await confirmDialog({ title: 'Selesaikan STO bersama?', html, okText: 'Ya, Selesai', cancelText: 'Kembali Hitung',
       extraText: sm.pending > 0 ? `Lihat ${sm.pending} yang belum dihitung` : '' });

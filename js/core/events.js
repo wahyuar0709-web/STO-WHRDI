@@ -125,6 +125,9 @@ function handleDelegatedAction(actEl, evt) {
     case 'sto-rpt-click':
       handleStoReportClick(actEl, actEl.dataset.patch || '');
       return true;
+    case 'sto-rpt-toggle-sku':
+      toggleStoReportSku(actEl.dataset.cid || '', actEl.dataset.key || '');
+      return true;
 
     // Dashboard
     case 'dash-click':
@@ -197,6 +200,9 @@ function handleDelegatedAction(actEl, evt) {
       return true;
     case 'shared-abort':
       shAbortSession(actEl.dataset.sid);
+      return true;
+    case 'toggle-shared-ready':
+      toggleSharedReady();
       return true;
     case 'toggle-walk-mode': toggleWalkMode(); return true;
     case 'toggle-smp-tools': toggleSmpMobileTools(); return true;

@@ -148,7 +148,7 @@ function showPage(pageId) {
   }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById(pageId)?.classList.add('active');
-  const NAV_PARENT = { 'page-admin-users': 'page-settings' };
+  const NAV_PARENT = { 'page-admin-users': 'page-settings', 'page-upload': 'page-settings' };
   const navPage = NAV_PARENT[pageId] || pageId;
   document.querySelectorAll('.bnav-item').forEach(b => {
     const active = b.dataset.page === navPage;
@@ -1156,11 +1156,8 @@ async function renderHomeMutasiSlot(force) {
             Buku Mutasi · <span class="tnum" style="color:var(--blue)">${escapeHtml(periodTx)}</span>
             ${pendingCount > 0 ? `<span class="mut-chip-pend" style="margin-left:6px">${pendingCount} belum sinkron</span>` : ''}
           </div>
-          <div class="home-mut-pills tnum">
-            <span>+${fmtNumId(t.inQty)} Masuk</span>
-            <span>-${fmtNumId(t.outQty)} Keluar</span>
-            <span>${fmtNumId(t.moveQty)} Pindah</span>
-            <span>-${fmtNumId(t.rejectQty)} Rusak</span>
+          <div class="home-mut-meta tnum">
+            <span class="is-in">+${fmtNumId(t.inQty)} Masuk</span> · <span class="is-out">-${fmtNumId(t.outQty)} Keluar</span> · <span>${fmtNumId(t.moveQty)} Pindah</span> · <span class="is-adj">-${fmtNumId(t.rejectQty)} Rusak</span>
           </div>
         </div>
         <div style="display:flex;gap:6px;flex-wrap:wrap">
@@ -1414,8 +1411,7 @@ function renderAccountsList() {
         </button>` : ''}
       </div>
       <div class="acc-tile-status">
-        <div class="acc-tile-dot" style="background:${isSelected ? 'var(--green)' : 'var(--tx3)'}"></div>
-        <span>${isSelected ? 'Gudang aktif' : 'Ketuk untuk aktifkan'}</span>
+        <span class="acc-tile-state${isSelected ? ' is-active' : ''}">${isSelected ? 'Gudang aktif' : 'Ketuk untuk aktifkan'}</span>
       </div>
     </div>`;
   }).join('');
