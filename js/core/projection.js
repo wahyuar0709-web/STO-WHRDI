@@ -102,7 +102,7 @@ function isMutationActive(m) {
 
 function cleanMultilineText(val) {
   if (val === undefined || val === null) return '';
-  return String(val).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+  return String(val).replace(/[\uFEFF\u00A0\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
 }
 
 function normalizeUnitLabel(rawUnit) {

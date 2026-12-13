@@ -4711,6 +4711,123 @@ async function main() {
     assert.ok(validDiv && upBtn && mw);
   });
 
+  await test('Reg-27 (Omitted Batch/Tgl/Lokasi Columns E2E): Excel without Batch, Tanggal Kedatangan & Lokasi passes worker, fallback, Smart Importer, Code.gs, SW & UI', async () => {
+    const XLSX = require(path.join(ROOT, 'xlsx.min.js'));
+
+    // 1. Real .xlsx buffer with BOM in header & NO Batch, Tanggal Kedatangan, or Lokasi columns
+    const wbStd = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wbStd, XLSX.utils.aoa_to_sheet([
+      ['\uFEFFMaterial Code', 'Material Name', 'Stok Inventory', 'Unit'],
+      ['SKU-A1', 'Baut Stainless', 25, 'Pcs'],
+      ['SKU-A2', 'Mur Baja', 0, 'Pcs']
+    ]), 'Master');
+    const bufStd = XLSX.write(wbStd, { type: 'buffer', bookType: 'xlsx' });
+    const abStd = new Uint8Array(bufStd).buffer;
+
+    const workerCtx = vm.createContext({
+      XLSX,
+      importScripts: () => {},
+      postMessage: () => {},
+      Date, Math, Number, String, Boolean, Array, Object, Set, Map, RegExp, Error, isNaN, isFinite, console
+    });
+    workerCtx.self = workerCtx;
+    vm.runInContext(readRel('xlsx-worker.js'), workerCtx, { filename: 'xlsx-worker.js' });
+    const workerRes = workerCtx.parseAndValidateExcelBuffer(abStd);
+
+    assert.strictEqual(workerRes.mode, 'standard');
+    assert.deepStrictEqual(Array.from(workerRes.missing), []);
+    assert.strictEqual(workerRes.summary.problems.length, 0);
+    assert.strictEqual(workerRes.summary.hasTglCol, false);
+    assert.strictEqual(workerRes.summary.hasBatchCol, false);
+    assert.strictEqual(workerRes.summary.hasLokCol, false);
+    assert.strictEqual(workerRes.data[0]['Batch'], '');
+    assert.strictEqual(workerRes.data[0]['Lokasi'], '');
+    assert.strictEqual(workerRes.data[0]['Tanggal Kedatangan'], '');
+
+    // 2. Fallback parser + Smart Importer clearing defaultLokasi
+    const { ctx, ensureEl } = createAppSandbox();
+    ctx.XLSX = XLSX;
+    ctx.__abStd = abStd;
+    ensureEl('upload-validation', 'div');
+    ensureEl('upload-btn', 'button');
+    ensureEl('upload-mode-wrap', 'div');
+
+    const feRes = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        const fb = parseExcelSyncFallback(__abStd);
+        renderUploadPreviewAndGaps('Tanpa_Batch_Lok_Tgl.xlsx', fb.data, fb.summary);
+        const stdReady = Array.isArray(appState.excelData) ? appState.excelData.length : 0;
+        const stdBtnOn = document.getElementById('upload-btn').style.display !== 'none' && !document.getElementById('upload-btn').disabled;
+
+        // Smart Importer path: non-standard headers omitting Batch, Tanggal Kedatangan, & Lokasi
+        const inf = inferSmartColumnMapping(['Kode', 'Nama', 'Qty', 'Satuan'], [
+          { Kode: 'ERP-01', Nama: 'Seal Karet', Qty: '15', Satuan: 'Pcs' }
+        ]);
+        _smartImport = {
+          fileName: 'ERP_Tanpa_Batch_Lok_Tgl.xlsx',
+          headerRowIndex: 0,
+          rawHeaders: inf.headers,
+          rawRows: [{ Kode: 'ERP-01', Nama: 'Seal Karet', Qty: '15', Satuan: 'Pcs' }],
+          mapping: inf.mapping,
+          diagnostics: inf,
+          presets: [],
+          activePresetId: '',
+          options: { leafOnly: false, excludeServ: false, cleanMultiline: true, normalizeUnits: true, defaultLokasi: 'GUDANG-UTAMA', defaultQty: 0, sumByCode: false }
+        };
+        refreshSmartImportView();
+        onSmartDefaultChange('defaultLokasi', '');
+        const smartRows = Array.isArray(appState.excelData) ? appState.excelData : [];
+        const smartHtml = document.getElementById('upload-validation').innerHTML;
+        const smartBtnOn = document.getElementById('upload-btn').style.display !== 'none' && !document.getElementById('upload-btn').disabled;
+        _smartImport = null;
+        return {
+          fbMode: fb.mode,
+          fbProblems: fb.summary.problems.length,
+          stdReady,
+          stdBtnOn,
+          smartCount: smartRows.length,
+          smartLok: smartRows[0] ? smartRows[0]['Lokasi'] : null,
+          smartBatch: smartRows[0] ? smartRows[0]['Batch'] : null,
+          smartTgl: smartRows[0] ? smartRows[0]['Tanggal Kedatangan'] : null,
+          smartHasError: smartHtml.includes('error-box'),
+          smartBtnOn
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(feRes.fbMode, 'standard');
+    assert.strictEqual(feRes.fbProblems, 0);
+    assert.strictEqual(feRes.stdReady, 2);
+    assert.strictEqual(feRes.stdBtnOn, true);
+    assert.strictEqual(feRes.smartCount, 1);
+    assert.strictEqual(feRes.smartLok, '');
+    assert.strictEqual(feRes.smartBatch, '');
+    assert.strictEqual(feRes.smartTgl, '');
+    assert.strictEqual(feRes.smartHasError, false);
+    assert.strictEqual(feRes.smartBtnOn, true);
+
+    // 3. Backend Code.gs handleUpsertMaster on an empty/headerless sheet with omitted Batch, Tanggal Kedatangan & Lokasi keys
+    const { gasCtx, ss } = createGasHarness({
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'], ['admin', 'h', 's', 'admin', true, '2026-01-01']],
+      Gudang_Blank: [['']]
+    });
+    const authAdmin = { username: 'admin', role: 'admin' };
+    const minimalRows = [
+      { 'Material Code': 'SKU-A1', 'Material Name': 'Baut Stainless', 'Stok Inventory': 25, Unit: 'Pcs' },
+      { 'Material Code': 'SKU-A2', 'Material Name': 'Mur Baja', 'Stok Inventory': 0, Unit: 'Pcs' }
+    ];
+    const upBlank = gasCtx.handleUpsertMaster({ sheetName: 'Gudang_Blank', mode: 'upsert', rows: minimalRows }, authAdmin);
+    assert.strictEqual(upBlank.ok, true, 'handleUpsertMaster wajib sukses pada sheet kosong/tanpa header saat Batch/Tgl/Lokasi tidak dikirim');
+    assert.strictEqual(ss.getSheetByName('Gudang_Blank').getDataRange().getValues().length, 3);
+
+    // 4. SW Network-First for xlsx-worker.js & index.html marks Lokasi optional
+    const swSrc = readRel('sw.js');
+    const htmlSrc = readRel('index.html');
+    assert.ok(swSrc.includes("url.pathname.endsWith('/xlsx-worker.js')"), 'sw.js wajib melayani xlsx-worker.js dengan Network-First');
+    assert.ok(!htmlSrc.includes('<span class="template-col required">Lokasi</span>'), 'index.html tidak boleh menandai Lokasi sebagai kolom wajib');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

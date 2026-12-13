@@ -102,7 +102,7 @@ function aoaToHeaderAndObjects(aoa) {
   const rawHdr = Array.isArray(aoa[hIdx]) ? aoa[hIdx] : [];
   const seen = new Map();
   const colNames = rawHdr.map((h, ci) => {
-    let base = String(h === undefined || h === null ? '' : h).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    let base = String(h === undefined || h === null ? '' : h).replace(/[\uFEFF\u00A0\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     if (!base) base = 'Kolom_' + (ci + 1);
     const cnt = seen.get(base) || 0;
     seen.set(base, cnt + 1);
@@ -205,22 +205,22 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
 
     const supStr = String(row['Supplier'] ?? '').trim();
     if (!supStr) {
-      if (typeof row['Supplier'] === 'string') row['Supplier'] = '';
+      row['Supplier'] = '';
       missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
     const batchStr = String(row['Batch'] ?? '').trim();
     if (!batchStr) {
-      if (typeof row['Batch'] === 'string') row['Batch'] = '';
+      row['Batch'] = '';
       missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
     const lokCellStr = String(row['Lokasi'] ?? '').trim();
     if (!lokCellStr) {
-      if (typeof row['Lokasi'] === 'string') row['Lokasi'] = '';
+      row['Lokasi'] = '';
       missingLokRows.push({ n, code: codeStr, name: nameStr, lok: '-' });
     }
     const spekStr = String(row['Spesifikasi'] ?? '').trim();
     if (!spekStr) {
-      if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = '';
+      row['Spesifikasi'] = '';
       missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
 
@@ -262,6 +262,8 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
   }
 
   return {
+    mode: 'standard',
+    headerRowIndex: extracted.headerRowIndex,
     header,
     data,
     missing: [],

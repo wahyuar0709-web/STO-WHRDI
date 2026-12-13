@@ -1085,7 +1085,12 @@ function handleUpsertMaster(body, auth) {
   const ss = getSS();
   const sh = getOrCreateSheet(sheetName, MASTER_HEADERS);
   let existing = sh.getDataRange().getValues();
-  let headers = existing.length ? existing[0].slice() : MASTER_HEADERS.slice();
+  const hasAnyHeader = existing.length && existing[0].some(c => String(c === undefined || c === null ? '' : c).trim() !== '');
+  let headers = hasAnyHeader ? existing[0].map(c => String(c === undefined || c === null ? '' : c).trim()) : MASTER_HEADERS.slice();
+  if (!hasAnyHeader) {
+    styleHeaderRow(sh, headers);
+    existing = [headers.slice()];
+  }
   const hasKategoriInUpload = rows.some(r => r && r['Kategori'] !== undefined && String(r['Kategori']).trim() !== '');
   if (hasKategoriInUpload && headers.indexOf('Kategori') === -1) {
     headers.push('Kategori');
@@ -1102,7 +1107,7 @@ function handleUpsertMaster(body, auth) {
   const mode = (body.mode === 'replace') ? 'replace' : 'upsert';
   const trimCols = { 'Material Code': true, 'Batch': true, 'Lokasi': true, 'Unit': true, 'Kategori': true };
   const mapRow = (r) => headers.map(h => {
-    const raw = r[h] !== undefined ? r[h] : '';
+    const raw = (h && r[h] !== undefined) ? r[h] : '';
     const cleaned = (trimCols[h] && typeof raw === 'string') ? raw.trim() : raw;
     return sanitizeCell(cleaned);
   });

@@ -1758,7 +1758,7 @@ function parseExcelSyncFallback(arrayBuffer) {
   const rawHdr = Array.isArray(aoa[hIdx]) ? aoa[hIdx] : [];
   const seenHdr = new Map();
   const header = rawHdr.map((h, ci) => {
-    let base = String(h === undefined || h === null ? '' : h).replace(/[\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
+    let base = String(h === undefined || h === null ? '' : h).replace(/[\uFEFF\u00A0\r\n\t]+/g, ' ').replace(/\s{2,}/g, ' ').trim();
     if (!base) base = 'Kolom_' + (ci + 1);
     const cnt = seenHdr.get(base) || 0;
     seenHdr.set(base, cnt + 1);
@@ -1833,13 +1833,13 @@ function buildMasterValidationSummary(data, header) {
       }
     }
     const supStr = String(row['Supplier'] ?? '').trim();
-    if (!supStr) { if (typeof row['Supplier'] === 'string') row['Supplier'] = ''; missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    if (!supStr) { row['Supplier'] = ''; missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
     const batchStr = String(row['Batch'] ?? '').trim();
-    if (!batchStr) { if (typeof row['Batch'] === 'string') row['Batch'] = ''; missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    if (!batchStr) { row['Batch'] = ''; missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
     const lokCellStr = String(row['Lokasi'] ?? '').trim();
-    if (!lokCellStr) { if (typeof row['Lokasi'] === 'string') row['Lokasi'] = ''; missingLokRows.push({ n, code: codeStr, name: nameStr, lok: '-' }); }
+    if (!lokCellStr) { row['Lokasi'] = ''; missingLokRows.push({ n, code: codeStr, name: nameStr, lok: '-' }); }
     const spekStr = String(row['Spesifikasi'] ?? '').trim();
-    if (!spekStr) { if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = ''; missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    if (!spekStr) { row['Spesifikasi'] = ''; missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
     const why = [];
     ['Material Code', 'Material Name', 'Unit'].forEach(c => {
       if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
@@ -2001,7 +2001,7 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
     addColOrRowGap('Tanggal Kedatangan belum terisi', hasTglCol, missingDateRows,
       'Kolom "Tanggal Kedatangan" tidak dipetakan. Umur stok barang akan tampil kosong sampai dilengkapi.',
       'Baris berikut belum memiliki Tanggal Kedatangan:', 'std');
-    addColOrRowGap('Lokasi / Rak belum terisi', hasLokCol !== false, missingLokRows,
+    addColOrRowGap('Lokasi / Rak belum terisi', hasLokCol, missingLokRows,
       'Kolom "Lokasi" tidak dipetakan. Barang akan dicatat tanpa lokasi dan dapat dilengkapi saat hitung STO.',
       'Baris berikut belum memiliki Lokasi (tetap bisa diupload — bisa diisi saat hitung di lapangan):', 'std');
     addColOrRowGap('Supplier belum terisi', hasSupCol, missingSupRows,
@@ -2071,7 +2071,7 @@ function refreshSmartImportView() {
 
   const missingStock = !st.mapping['Stok Inventory'];
   const missingLokasi = !st.mapping['Lokasi'];
-  const hasMissingReq = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'].some(col => !st.mapping[col]);
+  const hasMissingReq = ['Material Code', 'Material Name', 'Unit'].some(col => !st.mapping[col]);
   const esc = escapeHtml;
 
   const presetOpts = `<option value="">-- Pilih Preset Tersimpan (${st.presets.length}) --</option>` +
@@ -2188,15 +2188,19 @@ function onSmartDefaultChange(field, val) {
   if (!_smartImport) return;
   if (field === 'defaultLokasi') _smartImport.options.defaultLokasi = String(val ?? '').trim();
   else if (field === 'defaultQty') _smartImport.options.defaultQty = (val === '' || isNaN(Number(val))) ? 0 : Math.max(0, Number(val));
-  const { rows: rawNorm } = buildNormalizedMasterRows(_smartImport.rawRows, _smartImport.mapping, _smartImport.options);
-  const useSum = !!_smartImport.options.sumByCode && typeof aggregateMasterRowsByCode === 'function';
-  const normalized = useSum ? aggregateMasterRowsByCode(rawNorm).rows : rawNorm;
-  appState.excelData = normalized.length ? normalized : null;
-  const upBtn = document.getElementById('upload-btn');
-  if (upBtn && normalized.length) {
-    upBtn.dataset.defaultLabel = `Simpan Data Barang (${normalized.length} Baris)`;
-    const span = upBtn.querySelector('span');
-    if (span) span.textContent = upBtn.dataset.defaultLabel;
+  const activeEl = document.activeElement;
+  const activeId = activeEl && activeEl.id;
+  const selStart = (activeEl && typeof activeEl.selectionStart === 'number') ? activeEl.selectionStart : null;
+  const selEnd = (activeEl && typeof activeEl.selectionEnd === 'number') ? activeEl.selectionEnd : null;
+  refreshSmartImportView();
+  if (activeId) {
+    const nextEl = document.getElementById(activeId);
+    if (nextEl) {
+      nextEl.focus({ preventScroll: true });
+      if (selStart !== null && typeof nextEl.setSelectionRange === 'function') {
+        try { nextEl.setSelectionRange(selStart, selEnd ?? selStart); } catch (e) { reportLocalError('smart_def_focus', e); }
+      }
+    }
   }
 }
 

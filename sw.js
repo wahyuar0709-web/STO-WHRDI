@@ -79,8 +79,8 @@ self.addEventListener('fetch', (event) => {
     return;
   }
 
-  // Same-origin app code & stylesheets (/js/, /styles/): Network-First with offline cache fallback
-  if (url.pathname.startsWith('/js/') || url.pathname.startsWith('/styles/')) {
+  // Same-origin app code, worker & stylesheets (/js/, /xlsx-worker.js, /styles/): Network-First with offline cache fallback
+  if (url.pathname.startsWith('/js/') || url.pathname.endsWith('/xlsx-worker.js') || url.pathname.startsWith('/styles/')) {
     event.respondWith(
       fetch(req, { cache: 'no-cache' })
         .then((res) => {
