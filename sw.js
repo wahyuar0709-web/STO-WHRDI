@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sto-app-v5.3.0'; // rev: 5.3.0-r2
+const CACHE_NAME = 'sto-app-v5.3.0'; // rev: 5.3.0-r4
 const APP_SHELL = [
   './',
   './index.html',

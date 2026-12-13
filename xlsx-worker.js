@@ -2,7 +2,7 @@
 // Offline-ready Excel parser & validator worker for RDI-STO
 importScripts('xlsx.min.js');
 
-const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
+const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'];
 
 function parseSafeDate(v) {
   if (v === '' || v === null || v === undefined) return null;
@@ -172,8 +172,9 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
   const hasTglCol = header.includes('Tanggal Kedatangan');
   const hasSupCol = header.includes('Supplier');
   const hasBatchCol = header.includes('Batch');
+  const hasLokCol = header.includes('Lokasi');
   const hasSpekCol = header.includes('Spesifikasi');
-  const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingSpekRows = [];
+  const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingLokRows = [], missingSpekRows = [];
   const problems = [], zeroRows = [], dupRows = [];
   const seenComposite = new Map();
   const skuSet = new Set(), locSet = new Set();
@@ -212,6 +213,11 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
       if (typeof row['Batch'] === 'string') row['Batch'] = '';
       missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
+    const lokCellStr = String(row['Lokasi'] ?? '').trim();
+    if (!lokCellStr) {
+      if (typeof row['Lokasi'] === 'string') row['Lokasi'] = '';
+      missingLokRows.push({ n, code: codeStr, name: nameStr, lok: '-' });
+    }
     const spekStr = String(row['Spesifikasi'] ?? '').trim();
     if (!spekStr) {
       if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = '';
@@ -219,16 +225,23 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
     }
 
     const why = [];
-    for (let cIdx = 0; cIdx < 4; cIdx++) {
-      const c = ['Material Code', 'Material Name', 'Lokasi', 'Unit'][cIdx];
+    for (let cIdx = 0; cIdx < 3; cIdx++) {
+      const c = ['Material Code', 'Material Name', 'Unit'][cIdx];
       if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
     }
     const stok = row['Stok Inventory'];
     const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
-    if (stokStr === '' || isNaN(Number(stokStr))) why.push('Stok Inventory bukan angka');
-    else if (Number(stokStr) < 0) why.push('Stok Inventory negatif');
+    let sn = stokStr === '' ? NaN : Number(stokStr);
+    if (isNaN(sn) && stokStr !== '') {
+      const cleanedComma = stokStr.includes(',') && !stokStr.includes('.')
+        ? Number(stokStr.replace(',', '.'))
+        : Number(stokStr.replace(/\./g, '').replace(',', '.'));
+      if (!isNaN(cleanedComma)) sn = cleanedComma;
+    }
+    if (stokStr === '' || isNaN(sn)) why.push('Stok Inventory bukan angka');
+    else if (sn < 0) why.push('Stok Inventory negatif');
     else {
-      const sn = Number(stokStr);
+      row['Stok Inventory'] = sn;
       totalStok += sn;
       if (sn === 0) zeroRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
@@ -241,7 +254,7 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
     if (codeLow) {
       const ck = codeLow + '\u0001' + batchLow + '\u0001' + lokLow;
       if (seenComposite.has(ck)) {
-        dupRows.push({ first: seenComposite.get(ck), dup: n, label: `${row['Material Code']} · ${row['Lokasi'] || '-'}${row['Batch'] ? ' · ' + row['Batch'] : ''}` });
+        dupRows.push({ first: seenComposite.get(ck), dup: n, label: `${row['Material Code']} · ${row['Lokasi'] || '(Tanpa Lokasi)'}${row['Batch'] ? ' · ' + row['Batch'] : ''}` });
       }
       seenComposite.set(ck, n);
     }
@@ -257,11 +270,13 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
       hasTglCol,
       hasSupCol,
       hasBatchCol,
+      hasLokCol,
       hasSpekCol,
       missingDateRows,
       invalidDateRows,
       missingSupRows,
       missingBatchRows,
+      missingLokRows,
       missingSpekRows,
       problems,
       zeroRows,

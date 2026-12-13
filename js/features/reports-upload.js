@@ -499,19 +499,40 @@ function buildStoAuditData(rows, meta) {
     const lkLabel = rakLabel(lkKey);
 
     let ops = [];
+    let records = [];
     let cleanNote = String(r.calcNote || '').trim();
     if (Array.isArray(r.operators) && r.operators.length) {
-      ops = r.operators.map(x => ({ op: x.op || '', qty: Number(x.qty) || 0, ts: x.ts || '' })).filter(x => x.op);
+      const activeOps = r.operators.filter(x => x && !x.del && x.op);
+      ops = activeOps.map(x => ({ op: x.op || '', qty: Number(x.qty) || 0, ts: x.ts || '', tagNo: String(x.tagNo || '').trim(), note: String(x.note || '').trim() }));
+      records = ops.map(x => ({ ...x, method: 'Sesi Bersama' }));
       const parsed = parseSharedOpsFromNote(cleanNote);
       if (cleanNote.startsWith('Sesi bersama:')) cleanNote = parsed.cleanNote;
     } else if (cleanNote.startsWith('Sesi bersama:')) {
       const parsed = parseSharedOpsFromNote(cleanNote);
       ops = parsed.ops;
       cleanNote = parsed.cleanNote;
+      if (ops.length > 1) records = ops.map(x => ({ op: x.op || '', qty: Number(x.qty) || 0, ts: x.ts || '', tagNo: '', note: '', method: 'Sesi Bersama' }));
     } else if (r.countedBy) {
       ops = [{ op: String(r.countedBy).trim(), qty: own ? fis : null, ts: r.countedAt || '' }];
     } else if (own && fallbackOp) {
       ops = [{ op: fallbackOp, qty: fis, ts: r.countedAt || fallbackTs }];
+    }
+    if (!records.length && own && Array.isArray(r.countRecords) && r.countRecords.length) {
+      const validCr = r.countRecords.filter(cr => cr && cr.qty !== undefined && cr.qty !== null && !isNaN(Number(cr.qty)));
+      const crSum = validCr.reduce((s, cr) => s + (Number(cr.qty) || 0), 0);
+      if (validCr.length && Math.abs(crSum - (fis || 0)) <= 1e-6) {
+        records = validCr.map(cr => ({
+          op: String(cr.op || r.countedBy || fallbackOp || '').trim(),
+          qty: Number(cr.qty) || 0,
+          ts: cr.ts || r.countedAt || fallbackTs || '',
+          tagNo: String(cr.tagNo || '').trim(),
+          note: String(cr.note || '').trim(),
+          method: cr.method || 'Mode Jalan'
+        }));
+        if (!ops.length || (ops.length === 1 && records.length > 1)) {
+          ops = records.map(x => ({ op: x.op || fallbackOp || '-', qty: x.qty, ts: x.ts }));
+        }
+      }
     }
 
     const explicitTsList = [];
@@ -639,6 +660,7 @@ function buildStoAuditData(rows, meta) {
       recountedBy: String(r.recountedBy ?? ''),
       reasonCode: String(r.reasonCode ?? ''),
       ops,
+      records,
       opNames,
       countedAt,
       calcNote: cleanNote,
@@ -931,22 +953,68 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
   if (!q || !Array.isArray(items) || !items.length) return '';
   const qToks = q.split(/[\s,;]+/).filter(Boolean);
   if (!qToks.length) return '';
-  const matches = items.filter(it => {
-    if (!it || !it.tagNo) return false;
-    const tLow = String(it.tagNo).toLowerCase();
-    return qToks.every(t => tLow.includes(t));
+
+  // Hitung jumlah item dengan Kode + Batch + Lokasi sama untuk memberi label urutan (#1/2)
+  const binCounts = new Map();
+  const binSeen = new Map();
+  items.forEach(it => {
+    if (!it) return;
+    const bk = `${String(it.kode || '').trim().toLowerCase()}\u0001${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || it.lokasi || '').trim().toLowerCase()}`;
+    binCounts.set(bk, (binCounts.get(bk) || 0) + 1);
   });
-  if (!matches.length) return '';
+
+  // Pecah sub-entri per-tag bila 1 baris gabungan (mis. Sesi Bersama) memiliki >1 tag berbeda
+  const expanded = [];
+  items.forEach(it => {
+    if (!it) return;
+    const bk = `${String(it.kode || '').trim().toLowerCase()}\u0001${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || it.lokasi || '').trim().toLowerCase()}`;
+    const binTotal = binCounts.get(bk) || 1;
+    const binPos = (binSeen.get(bk) || 0) + 1;
+    binSeen.set(bk, binPos);
+
+    const recs = Array.isArray(it.records) ? it.records.filter(rec => rec && rec.tagNo) : [];
+    const matchedRecs = recs.length > 1
+      ? recs.filter(rec => {
+        const rt = String(rec.tagNo || '').toLowerCase();
+        return qToks.every(t => rt.includes(t));
+      })
+      : [];
+    if (matchedRecs.length) {
+      matchedRecs.forEach((rec) => {
+        const recIdx = recs.indexOf(rec) + 1;
+        expanded.push({
+          ...it,
+          tagNo: rec.tagNo,
+          fisik: Number(rec.qty) || 0,
+          hasValue: true,
+          opNames: rec.op ? [rec.op] : it.opNames,
+          subItemLabel: `Item #${recIdx}/${recs.length}`
+        });
+      });
+      return;
+    }
+
+    if (!it.tagNo) return;
+    const tLow = String(it.tagNo).toLowerCase();
+    if (qToks.every(t => tLow.includes(t))) {
+      expanded.push({
+        ...it,
+        subItemLabel: binTotal > 1 ? `Item #${binPos}/${binTotal}` : ''
+      });
+    }
+  });
+
+  if (!expanded.length) return '';
   const esc = escapeHtml;
   const showSessionBtn = !!(opts && opts.showSessionBtn);
-  const shown = matches.slice(0, 20);
+  const shown = expanded.slice(0, 20);
   const rowsHtml = shown.map(it => {
     const unitTx = it.unit ? ' ' + esc(it.unit) : '';
     const fisTx = it.hasValue ? `${fmtNumId(it.fisik)}${unitTx}` : 'Belum diisi';
     const sisTx = it.blindMasked ? 'Tertutup (Blind)' : `${fmtNumId(it.sistem)}${unitTx}`;
     const opTx = it.opNames && it.opNames.length ? it.opNames.join(', ') : (it.sessionOperator || '');
     const metaParts = [
-      `<span class="smp-tag-loc-pill">${esc(it.lokasi || '-')}</span>`,
+      `<span class="smp-tag-loc-pill">${esc(it.lokasi || '(Tanpa Lokasi)')}</span>`,
       it.lokasiAsal && it.lokasiAsal !== it.lokasi ? `<span>(asal ${esc(it.lokasiAsal)})</span>` : '',
       it.batch ? `<span>Batch: <b>${esc(it.batch)}</b></span>` : '',
       `<span>Sistem: <b>${sisTx}</b></span>`,
@@ -957,6 +1025,7 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
       <div class="smp-tag-row-main">
         <div class="smp-tag-row-top">
           <span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>
+          ${it.subItemLabel ? `<span class="sto-child-part-badge">${esc(it.subItemLabel)}</span>` : ''}
           <span class="smp-tag-row-code">${esc(it.kode || '-')}</span>
         </div>
         <div class="smp-tag-row-name">${esc(it.nama || '-')}</div>
@@ -972,8 +1041,8 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
   }).join('');
   return `<div class="sto-tag-spotlight" role="region" aria-label="Ringkasan kecocokan No Tag STO">
     <div class="sto-tag-spotlight-head">
-      <span>🏷 Detail No Tag STO cocok dengan "${esc(String(rawQuery).trim().toUpperCase())}" (${matches.length})</span>
-      ${matches.length > shown.length ? `<span class="sto-tag-more">Menampilkan ${shown.length} dari ${matches.length}</span>` : ''}
+      <span>🏷 Detail No Tag STO cocok dengan "${esc(String(rawQuery).trim().toUpperCase())}" (${expanded.length})</span>
+      ${expanded.length > shown.length ? `<span class="sto-tag-more">Menampilkan ${shown.length} dari ${expanded.length}</span>` : ''}
     </div>
     <div>${rowsHtml}</div>
   </div>`;
@@ -1152,22 +1221,74 @@ function paintStoAuditReport(containerId) {
   };
 
   const renderChildTableHtml = (s, kids) => {
+    const binTotals = new Map();
+    const binSeen = new Map();
+    kids.forEach(it => {
+      const bk = `${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || '').trim().toLowerCase()}`;
+      binTotals.set(bk, (binTotals.get(bk) || 0) + 1);
+    });
+    let totalDetailLines = 0;
     const childRows = kids.map(it => {
+      const bk = `${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || '').trim().toLowerCase()}`;
+      const binTot = binTotals.get(bk) || 1;
+      const binPos = (binSeen.get(bk) || 0) + 1;
+      binSeen.set(bk, binPos);
       const unitTx = it.unit ? ' ' + esc(it.unit) : '';
       const selTx = (blindMask || !it.hasValue || it.selisih === null)
         ? (blindMask && it.hasValue ? 'Tertutup' : '–')
         : formatVariancePlain(it.selisih, it.unit, it.statusKey);
       const pctTx = (blindMask || !it.hasValue || it.variancePercent === null || it.statusKey === 'match') ? '' : `${it.variancePercent.toFixed(1)}%`;
-      const bParts = [];
-      bParts.push(it.batch ? `<b>${esc(it.batch)}</b>` : '<span style="color:var(--tx3)">Tanpa Batch</span>');
-      if (it.tagNo) bParts.push(`<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>`);
-      if (it.batchAsal && it.batchAsal !== it.batch) bParts.push(`Asal: ${esc(it.batchAsal)}`);
-      if (it.ageDays !== null) bParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
       const noteParts = [];
       if (it.recounted) noteParts.push(`✓ Hitung ulang${it.recountedBy ? ' (' + esc(it.recountedBy) + ')' : ''}`);
       if (it.reasonCode) noteParts.push(`Alasan: ${esc(it.reasonCode)}`);
       if (it.calcNote) noteParts.push(esc(it.calcNote));
       const rowHit = q && it.hay.includes(q);
+      const recs = (Array.isArray(it.records) && it.records.length > 1) ? it.records : null;
+
+      if (recs) {
+        totalDetailLines += recs.length;
+        const rSpan = recs.length;
+        return recs.map((rec, rIdx) => {
+          const recBatchParts = [];
+          if (binTot > 1) recBatchParts.push(`<span class="sto-child-part-badge">Baris #${binPos}/${binTot} · Item #${rIdx + 1}</span>`);
+          else recBatchParts.push(`<span class="sto-child-part-badge">Item #${rIdx + 1}/${rSpan}</span>`);
+          recBatchParts.push(it.batch ? `<b>${esc(it.batch)}</b>` : '<span style="color:var(--tx3)">Tanpa Batch</span>');
+          if (rec.tagNo) recBatchParts.push(`<span class="wk-tag-badge">🏷 ${esc(rec.tagNo)}</span>`);
+          else if (rIdx === 0 && it.tagNo) recBatchParts.push(`<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>`);
+          if (rIdx === 0 && it.batchAsal && it.batchAsal !== it.batch) recBatchParts.push(`Asal: ${esc(it.batchAsal)}`);
+          if (rIdx === 0 && it.ageDays !== null) recBatchParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
+          const recOpTime = rec.ts ? fmtShortTime(rec.ts) : '';
+          const recMethodTx = rec.method ? esc(rec.method) : '';
+          const recNoteTx = rec.note ? `<div class="sto-rpt-sub">${esc(rec.note)}</div>` : '';
+          const trCls = [rIdx > 0 ? 'sto-child-split-sub' : ''].filter(Boolean).join(' ');
+          return `<tr${trCls ? ` class="${trCls}"` : ''}${rowHit ? ' style="background:var(--warn-lt)"' : ''}>
+            <td>${recBatchParts.join('<div class="sto-rpt-sub">')}${recBatchParts.length > 1 ? '</div>' : ''}</td>
+            ${rIdx === 0 ? `<td rowspan="${rSpan}">${renderLocCell(it)}</td>` : ''}
+            <td>
+              <div style="font-weight:700;color:var(--tx)">${esc(rec.op || '-')}</div>
+              ${(recOpTime || recMethodTx) ? `<div class="sto-rpt-sub">${[recOpTime, recMethodTx].filter(Boolean).join(' · ')}</div>` : ''}
+            </td>
+            ${rIdx === 0 ? `<td class="num" rowspan="${rSpan}">${blindMask ? '<span style="color:var(--tx3)">Tertutup</span>' : `${fmtNumId(it.sistem)}${unitTx}`}</td>` : ''}
+            <td class="num" style="font-weight:800">
+              <div>${fmtNumId(rec.qty)}${unitTx}</div>
+              ${rIdx === 0 ? `<div class="sto-rpt-sub">Total: ${fmtNumId(it.fisik)}${unitTx}</div>` : ''}
+            </td>
+            ${rIdx === 0 ? `<td class="num" rowspan="${rSpan}" style="font-weight:800;color:${it.statusColor}"><div>${esc(selTx)}</div>${pctTx ? `<div class="sto-rpt-sub">${esc(pctTx)}</div>` : ''}</td>` : ''}
+            <td>
+              ${rIdx === 0 ? `<div class="sto-rpt-status-tx" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>${noteParts.length ? `<div class="sto-rpt-sub">${noteParts.join(' · ')}</div>` : ''}` : ''}
+              ${recNoteTx}
+            </td>
+          </tr>`;
+        }).join('');
+      }
+
+      totalDetailLines += 1;
+      const bParts = [];
+      if (binTot > 1) bParts.push(`<span class="sto-child-part-badge">Item #${binPos}/${binTot}</span>`);
+      bParts.push(it.batch ? `<b>${esc(it.batch)}</b>` : '<span style="color:var(--tx3)">Tanpa Batch</span>');
+      if (it.tagNo) bParts.push(`<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>`);
+      if (it.batchAsal && it.batchAsal !== it.batch) bParts.push(`Asal: ${esc(it.batchAsal)}`);
+      if (it.ageDays !== null) bParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
       return `<tr${rowHit ? ' style="background:var(--warn-lt)"' : ''}>
         <td>${bParts.join('<div class="sto-rpt-sub">')}${bParts.length > 1 ? '</div>' : ''}</td>
         <td>${renderLocCell(it)}</td>
@@ -1184,9 +1305,12 @@ function paintStoAuditReport(containerId) {
         </td>
       </tr>`;
     }).join('');
+    const countLabel = totalDetailLines > kids.length
+      ? `${kids.length} baris · ${totalDetailLines} rincian item`
+      : `${kids.length} baris`;
     return `<div class="sto-sku-drawer">
       <div class="sto-sku-drawer-head">
-        <span>Rincian Batch &amp; Lokasi untuk <b>${esc(s.kode || s.nama)}</b> (${kids.length} baris)</span>
+        <span>Rincian Batch &amp; Lokasi untuk <b>${esc(s.kode || s.nama)}</b> (${countLabel})</span>
       </div>
       <table class="sto-sku-child-table">
         <thead>
@@ -1205,36 +1329,61 @@ function paintStoAuditReport(containerId) {
     </div>`;
   };
 
-  const renderChildMobCardsHtml = (kids) => kids.map(it => {
-    const selTx = (blindMask || !it.hasValue || it.selisih === null)
-      ? (blindMask && it.hasValue ? 'Tertutup' : '–')
-      : formatVariancePlain(it.selisih, it.unit, it.statusKey);
-    const opsTx = it.ops.length > 1
-      ? it.ops.map(o => `${o.op}${o.qty !== null ? ' ' + fmtNumId(o.qty) : ''}`).join(' + ')
-      : (it.opNames.join(', ') || (it.hasValue ? meta.operator : 'Belum dihitung'));
-    const timeTx = it.countedAt ? fmtShortTime(it.countedAt) : '';
-    const flags = [];
-    if (it.lokasiAsal && it.lokasiAsal !== it.lokasi) flags.push(`Pindah dari ${it.lokasiAsal}`);
-    if (it.rakAdded) flags.push(it.batchless ? 'Rincian batch fisik' : 'Temuan lokasi baru');
-    if (it.isNewItem) flags.push('Item baru');
-    if (it.isBatchlessMasterCovered) flags.push('Master tanpa batch (digabung ke rincian batch)');
-    const extraTx = [it.recounted ? '✓ Hitung ulang' : '', it.reasonCode ? 'Alasan: ' + it.reasonCode : '', it.calcNote || ''].filter(Boolean).join(' · ');
-    return `<div class="sto-sum-mchild">
-      <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
-        <div>
-          <div style="font-weight:700;color:var(--tx)">${esc(it.lokasi)}${it.batch ? ' · Batch ' + esc(it.batch) : ' · Tanpa Batch'}</div>
-          ${it.tagNo ? `<div style="margin-top:3px"><span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span></div>` : ''}
-          ${flags.length ? `<div class="sto-rpt-sub">${esc(flags.join(' · '))}</div>` : ''}
-          <div class="sto-rpt-sub">${esc(opsTx)}${timeTx ? ' · ' + esc(timeTx) : ''} · ${blindMask ? 'Sistem <strong>Tertutup</strong>' : `Sistem <strong>${fmtNumId(it.sistem)}</strong>`} → Fisik <strong>${it.hasValue ? fmtNumId(it.fisik) : '–'}</strong></div>
-          ${extraTx ? `<div class="sto-rpt-sub">${esc(extraTx)}</div>` : ''}
+  const renderChildMobCardsHtml = (kids) => {
+    const binTotals = new Map();
+    const binSeen = new Map();
+    kids.forEach(it => {
+      const bk = `${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || '').trim().toLowerCase()}`;
+      binTotals.set(bk, (binTotals.get(bk) || 0) + 1);
+    });
+    return kids.map(it => {
+      const bk = `${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || '').trim().toLowerCase()}`;
+      const binTot = binTotals.get(bk) || 1;
+      const binPos = (binSeen.get(bk) || 0) + 1;
+      binSeen.set(bk, binPos);
+      const unitTx = it.unit ? ' ' + esc(it.unit) : '';
+      const selTx = (blindMask || !it.hasValue || it.selisih === null)
+        ? (blindMask && it.hasValue ? 'Tertutup' : '–')
+        : formatVariancePlain(it.selisih, it.unit, it.statusKey);
+      const opsTx = it.ops.length > 1
+        ? it.ops.map(o => `${o.op}${o.qty !== null ? ' ' + fmtNumId(o.qty) : ''}`).join(' + ')
+        : (it.opNames.join(', ') || (it.hasValue ? meta.operator : 'Belum dihitung'));
+      const timeTx = it.countedAt ? fmtShortTime(it.countedAt) : '';
+      const flags = [];
+      if (it.lokasiAsal && it.lokasiAsal !== it.lokasi) flags.push(`Pindah dari ${it.lokasiAsal}`);
+      if (it.rakAdded) flags.push(it.batchless ? 'Rincian batch fisik' : 'Temuan lokasi baru');
+      if (it.isNewItem) flags.push('Item baru');
+      if (it.isBatchlessMasterCovered) flags.push('Master tanpa batch (digabung ke rincian batch)');
+      const extraTx = [it.recounted ? '✓ Hitung ulang' : '', it.reasonCode ? 'Alasan: ' + it.reasonCode : '', it.calcNote || ''].filter(Boolean).join(' · ');
+      const recs = (Array.isArray(it.records) && it.records.length > 1) ? it.records : null;
+      const recsMobHtml = recs ? `<div class="sto-sum-mchild-recs">${recs.map((rec, rIdx) => {
+        const lbl = [
+          `#${rIdx + 1}`,
+          rec.tagNo ? `Tag ${rec.tagNo}` : '',
+          rec.op || '-',
+          rec.ts ? fmtShortTime(rec.ts) : ''
+        ].filter(Boolean).join(' · ');
+        return `<div class="sto-sum-mchild-rec"><span>${esc(lbl)}</span><strong>${fmtNumId(rec.qty)}${unitTx}</strong></div>`;
+      }).join('')}</div>` : '';
+      const ordBadge = binTot > 1 ? `<span class="sto-child-part-badge">Item #${binPos}/${binTot}</span>` : '';
+      return `<div class="sto-sum-mchild">
+        <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
+          <div style="min-width:0;flex:1">
+            <div style="font-weight:700;color:var(--tx)">${ordBadge}${esc(it.lokasi)}${it.batch ? ' · Batch ' + esc(it.batch) : ' · Tanpa Batch'}</div>
+            ${it.tagNo ? `<div style="margin-top:3px"><span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span></div>` : ''}
+            ${flags.length ? `<div class="sto-rpt-sub">${esc(flags.join(' · '))}</div>` : ''}
+            <div class="sto-rpt-sub">${esc(opsTx)}${timeTx ? ' · ' + esc(timeTx) : ''} · ${blindMask ? 'Sistem <strong>Tertutup</strong>' : `Sistem <strong>${fmtNumId(it.sistem)}</strong>`} → ${recs ? 'Total Fisik' : 'Fisik'} <strong>${it.hasValue ? fmtNumId(it.fisik) : '–'}</strong></div>
+            ${recsMobHtml}
+            ${extraTx ? `<div class="sto-rpt-sub">${esc(extraTx)}</div>` : ''}
+          </div>
+          <div style="text-align:right;flex-shrink:0">
+            <div style="font-weight:800;color:${it.statusColor}">${esc(selTx)}</div>
+            <div class="sto-rpt-status-tx" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>
+          </div>
         </div>
-        <div style="text-align:right;flex-shrink:0">
-          <div style="font-weight:800;color:${it.statusColor}">${esc(selTx)}</div>
-          <div class="sto-rpt-status-tx" style="color:${it.statusColor}">${esc(it.statusLabel)}</div>
-        </div>
-      </div>
-    </div>`;
-  }).join('');
+      </div>`;
+    }).join('');
+  };
 
   const rptTagSpotlightHtml = buildTagSpotlightHtml(filtered, state.query, { showSessionBtn: false });
 
@@ -1554,7 +1703,7 @@ async function downloadTemplate() {
   }
 }
 
-const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'];
+const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'];
 
 function resetUploadState() {
   appState.excelData = null;
@@ -1655,8 +1804,9 @@ function buildMasterValidationSummary(data, header) {
   const hasTglCol = hdrSet.has('Tanggal Kedatangan');
   const hasSupCol = hdrSet.has('Supplier');
   const hasBatchCol = hdrSet.has('Batch');
+  const hasLokCol = hdrSet.has('Lokasi');
   const hasSpekCol = hdrSet.has('Spesifikasi');
-  const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingSpekRows = [];
+  const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingLokRows = [], missingSpekRows = [];
   const problems = [], zeroRows = [], dupRows = [];
   const seenComposite = new Map();
   const skuSet = new Set(), locSet = new Set();
@@ -1686,18 +1836,25 @@ function buildMasterValidationSummary(data, header) {
     if (!supStr) { if (typeof row['Supplier'] === 'string') row['Supplier'] = ''; missingSupRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
     const batchStr = String(row['Batch'] ?? '').trim();
     if (!batchStr) { if (typeof row['Batch'] === 'string') row['Batch'] = ''; missingBatchRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
+    const lokCellStr = String(row['Lokasi'] ?? '').trim();
+    if (!lokCellStr) { if (typeof row['Lokasi'] === 'string') row['Lokasi'] = ''; missingLokRows.push({ n, code: codeStr, name: nameStr, lok: '-' }); }
     const spekStr = String(row['Spesifikasi'] ?? '').trim();
     if (!spekStr) { if (typeof row['Spesifikasi'] === 'string') row['Spesifikasi'] = ''; missingSpekRows.push({ n, code: codeStr, name: nameStr, lok: lokStr }); }
     const why = [];
-    ['Material Code', 'Material Name', 'Lokasi', 'Unit'].forEach(c => {
+    ['Material Code', 'Material Name', 'Unit'].forEach(c => {
       if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
     });
     const stok = row['Stok Inventory'];
     const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
-    if (stokStr === '' || isNaN(Number(stokStr))) why.push('Stok Inventory bukan angka');
-    else if (Number(stokStr) < 0) why.push('Stok Inventory negatif');
+    let sn = stokStr === '' ? NaN : Number(stokStr);
+    if (isNaN(sn) && stokStr !== '' && typeof parseLocaleNumberString === 'function') {
+      const parsedNum = parseLocaleNumberString(stokStr);
+      if (isFinite(parsedNum)) sn = parsedNum;
+    }
+    if (stokStr === '' || isNaN(sn)) why.push('Stok Inventory bukan angka');
+    else if (sn < 0) why.push('Stok Inventory negatif');
     else {
-      const sn = Number(stokStr);
+      row['Stok Inventory'] = sn;
       totalStok += sn;
       if (sn === 0) zeroRows.push({ n, code: codeStr, name: nameStr, lok: lokStr });
     }
@@ -1708,15 +1865,15 @@ function buildMasterValidationSummary(data, header) {
     if (lokLow) locSet.add(lokLow);
     if (codeLow) {
       const ck = codeLow + '\u0001' + batchLow + '\u0001' + lokLow;
-      if (seenComposite.has(ck)) dupRows.push({ first: seenComposite.get(ck), dup: n, label: `${row['Material Code']} · ${row['Lokasi'] || '-'}${row['Batch'] ? ' · ' + row['Batch'] : ''}` });
+      if (seenComposite.has(ck)) dupRows.push({ first: seenComposite.get(ck), dup: n, label: `${row['Material Code']} · ${row['Lokasi'] || '(Tanpa Lokasi)'}${row['Batch'] ? ' · ' + row['Batch'] : ''}` });
       seenComposite.set(ck, n);
     }
     if (why.length) problems.push({ n, why: why.join(', ') });
   });
 
   return {
-    hasTglCol, hasSupCol, hasBatchCol, hasSpekCol,
-    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingSpekRows,
+    hasTglCol, hasSupCol, hasBatchCol, hasLokCol, hasSpekCol,
+    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingLokRows, missingSpekRows,
     problems, zeroRows, dupRows,
     skuCount: skuSet.size, locCount: locSet.size, totalStok
   };
@@ -1770,8 +1927,8 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
   const validDiv = document.getElementById('upload-validation');
   if (!validDiv) return;
   const {
-    hasTglCol, hasSupCol, hasBatchCol, hasSpekCol,
-    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingSpekRows,
+    hasTglCol, hasSupCol, hasBatchCol, hasLokCol, hasSpekCol,
+    missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingLokRows = [], missingSpekRows,
     problems, zeroRows, dupRows, skuCount, locCount, totalStok
   } = summary;
 
@@ -1782,7 +1939,7 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
   const prev = data.slice(0, 5).map(r => `<tr>
     <td class="code">${escapeHtml(r['Material Code'])}</td><td>${escapeHtml(r['Material Name'])}</td>
     <td>${escapeHtml(r['Kategori'] || '-')}</td>
-    <td>${escapeHtml(r['Lokasi'])}</td><td>${prevCell(r['Batch'])}</td>
+    <td>${prevCell(r['Lokasi'])}</td><td>${prevCell(r['Batch'])}</td>
     <td>${prevCell(r['Tanggal Kedatangan'])}</td><td>${prevCell(r['Supplier'])}</td>
     <td class="num">${escapeHtml(r['Stok Inventory'])}</td><td>${escapeHtml(r['Unit'])}</td></tr>`).join('');
   const table = `<div class="data-table-scroll" style="margin:12px 0"><table class="data-table">
@@ -1844,6 +2001,9 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
     addColOrRowGap('Tanggal Kedatangan belum terisi', hasTglCol, missingDateRows,
       'Kolom "Tanggal Kedatangan" tidak dipetakan. Umur stok barang akan tampil kosong sampai dilengkapi.',
       'Baris berikut belum memiliki Tanggal Kedatangan:', 'std');
+    addColOrRowGap('Lokasi / Rak belum terisi', hasLokCol !== false, missingLokRows,
+      'Kolom "Lokasi" tidak dipetakan. Barang akan dicatat tanpa lokasi dan dapat dilengkapi saat hitung STO.',
+      'Baris berikut belum memiliki Lokasi (tetap bisa diupload — bisa diisi saat hitung di lapangan):', 'std');
     addColOrRowGap('Supplier belum terisi', hasSupCol, missingSupRows,
       'Kolom "Supplier" tidak dipetakan.', 'Baris berikut belum memiliki nama Supplier:', 'std');
     addColOrRowGap('Batch belum terisi', hasBatchCol, missingBatchRows,
@@ -1852,8 +2012,8 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
       'Kolom "Spesifikasi" tidak dipetakan.', 'Baris berikut belum memiliki Spesifikasi:', 'std');
     if (dupRows.length) {
       gapCards.push(`<div class="upload-gap-item">
-        <div class="upload-gap-item-head"><span>Duplikat Kode + Batch + Lokasi</span><span class="upload-gap-count">${dupRows.length} baris</span></div>
-        <div class="upload-gap-desc">Kombinasi sama ditemukan lebih dari sekali — baris paling bawah yang akan dipakai saat simpan:</div>
+        <div class="upload-gap-item-head"><span>Kode + Batch + Lokasi muncul lebih dari 1 baris</span><span class="upload-gap-count">${dupRows.length} baris</span></div>
+        <div class="upload-gap-desc">Seluruh baris tetap disimpan terpisah saat upload agar detail QTY tiap item/palet tetap terlihat:</div>
         ${renderRowBullets(dupRows, 'dup')}
       </div>`);
     }
@@ -1911,7 +2071,7 @@ function refreshSmartImportView() {
 
   const missingStock = !st.mapping['Stok Inventory'];
   const missingLokasi = !st.mapping['Lokasi'];
-  const hasMissingReq = ['Material Code', 'Material Name', 'Lokasi', 'Stok Inventory', 'Unit'].some(col => !st.mapping[col]);
+  const hasMissingReq = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'].some(col => !st.mapping[col]);
   const esc = escapeHtml;
 
   const presetOpts = `<option value="">-- Pilih Preset Tersimpan (${st.presets.length}) --</option>` +
@@ -2026,7 +2186,7 @@ function onSmartOptionChange(optKey, checked) {
 
 function onSmartDefaultChange(field, val) {
   if (!_smartImport) return;
-  if (field === 'defaultLokasi') _smartImport.options.defaultLokasi = val || 'GUDANG-UTAMA';
+  if (field === 'defaultLokasi') _smartImport.options.defaultLokasi = String(val ?? '').trim();
   else if (field === 'defaultQty') _smartImport.options.defaultQty = (val === '' || isNaN(Number(val))) ? 0 : Math.max(0, Number(val));
   const { rows: rawNorm } = buildNormalizedMasterRows(_smartImport.rawRows, _smartImport.mapping, _smartImport.options);
   const useSum = !!_smartImport.options.sumByCode && typeof aggregateMasterRowsByCode === 'function';
@@ -2401,6 +2561,15 @@ function buildStoExportRows(rows, exportMeta) {
     let unitFirst = true;
     if (wg) { unitFirst = !seen.has(g.key); seen.add(g.key); }
     let cara = r.calcNote || (isBatchlessMasterCovered ? 'Master tanpa batch (digabung ke rincian batch)' : (hasValue && !own ? 'Tidak ditemukan di lokasi ini' : '-'));
+    const expOps = (Array.isArray(r.operators) && r.operators.filter(o => o && !o.del).length > 1)
+      ? r.operators.filter(o => o && !o.del).map((o, oIdx) => `#${oIdx + 1} ${o.op || '-'}: ${o.qty}${o.tagNo ? ' [' + o.tagNo + ']' : ''}`)
+      : ((own && Array.isArray(r.countRecords) && r.countRecords.length > 1 && Math.abs(r.countRecords.reduce((s, x) => s + (Number(x.qty) || 0), 0) - fis) <= 1e-6)
+        ? r.countRecords.map((cr, cIdx) => `#${cIdx + 1} ${cr.op || '-'}: ${cr.qty}${cr.tagNo ? ' [' + cr.tagNo + ']' : ''}`)
+        : []);
+    if (expOps.length) {
+      const splitNote = 'Rincian per item: ' + expOps.join(' + ');
+      cara = cara === '-' ? splitNote : (cara + ' | ' + splitNote);
+    }
     if (!blindMask && wg && g.counted && unitFirst) {
       cara += (cara === '-' ? '' : ' | ') + (g.batchless ? `Total barang: fisik ${g.fisik} / sistem ${g.sistem}` : `Total kode+batch: fisik ${g.fisik} / sistem ${g.sistem}`);
     }

@@ -1651,6 +1651,8 @@ body.dark .sto-rpt-pace-hint{color:var(--tx3)}
 .sto-sku-child-table td{padding:8px 10px;border-bottom:1px solid var(--divider);color:var(--tx);vertical-align:top}
 .sto-sku-child-table tbody tr:last-child td{border-bottom:none}
 .sto-sku-child-table th.num,.sto-sku-child-table td.num{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap}
+.sto-sku-child-table tr.sto-child-split-sub td{background:rgba(29,108,224,.025)}
+.sto-child-part-badge{display:inline-flex;align-items:center;padding:1px 6px;border-radius:var(--r-xs);background:var(--blue-lt);color:var(--blue);font-size:10.5px;font-weight:800;margin-right:4px}
 .sto-sum-batch-list{font-size:11.5px;color:var(--tx3);margin-top:2px;overflow-wrap:anywhere}
 .sto-sum-mcard{border-top:1px solid var(--divider)}
 .sto-sum-mcard:first-child{border-top:none}
@@ -1665,6 +1667,9 @@ body.dark .sto-rpt-pace-hint{color:var(--tx3)}
 .sto-sum-mright{text-align:right;flex-shrink:0;font-variant-numeric:tabular-nums}
 .sto-sum-mdrawer{padding:10px 14px 12px 42px;background:var(--surface2);border-top:1px solid var(--divider);display:flex;flex-direction:column;gap:8px}
 .sto-sum-mchild{background:var(--card);border:1px solid var(--bdr);border-radius:var(--r-sm);padding:9px 11px;font-size:12px}
+.sto-sum-mchild-recs{margin-top:6px;padding-top:6px;border-top:1px dashed var(--bdr);display:flex;flex-direction:column;gap:4px}
+.sto-sum-mchild-rec{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--tx2)}
+.sto-sum-mchild-rec strong{color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
 .sto-sum-foot{padding:10px 14px;background:var(--surface2);border-top:1px solid var(--divider);font-size:12px;color:var(--tx3);display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 
 /* ===== DASHBOARD ANALITIK STO ===== */
@@ -2679,11 +2684,19 @@ body.dark .dash-diff-badge.is-over{border-color:rgba(251,191,36,.35)}
 .dash-lvl2-loc-name{font-weight:800;font-size:13.5px;color:var(--tx)}
 .dash-lvl2-recs{font-size:11.5px;color:var(--tx3);font-weight:600}
 .dash-lvl2-batch{font-size:12px;color:var(--tx2);margin-top:2px;font-weight:600}
+.dash-lvl2-items{margin-top:5px;padding:5px 8px;border-radius:var(--r-xs);background:var(--surface2);border:1px solid var(--divider);display:flex;flex-direction:column;gap:3px}
+.dash-lvl2-item-line{display:flex;align-items:baseline;justify-content:space-between;gap:10px;font-size:12px;line-height:1.35}
+.dash-lvl2-item-meta{color:var(--tx2);min-width:0;flex:1;overflow-wrap:anywhere}
+.dash-lvl2-item-qty{font-weight:800;color:var(--tx);flex-shrink:0;white-space:nowrap}
+.dash-lvl2-item-qty.is-idle{color:var(--tx3);font-weight:600}
 .dash-lvl2-meta{font-size:12px;color:var(--tx3);margin-top:2px;overflow-wrap:anywhere}
 .dash-flag-inline{color:var(--warn);font-weight:700}
 .dash-lvl2-loc-qty{font-size:14.5px;font-weight:800;color:var(--tx);flex-shrink:0;text-align:right}
 .dash-lvl2-loc-qty.is-zero{color:var(--blue-dk)}
 .dash-lvl2-loc-qty.is-idle{color:var(--tx3);font-weight:600}
+.wk-sub-recs{margin-top:5px;padding:5px 8px;border-radius:var(--r-xs);background:var(--surface2);border:1px solid var(--divider);display:flex;flex-direction:column;gap:3px}
+.wk-sub-rec{display:flex;align-items:baseline;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--tx2)}
+.wk-sub-rec strong{color:var(--tx);font-variant-numeric:tabular-nums;white-space:nowrap}
 
 .dash-lvl3-list{
   background:var(--surface2);border-top:1px solid var(--divider);

@@ -4198,7 +4198,7 @@ async function main() {
     assert.ok(!completeHtml.includes('<details class="smap-adv" open>'), 'Mapping lanjutan tertutup otomatis bila kolom wajib sudah lengkap');
 
     vm.runInContext(`
-      _smartImport.mapping['Lokasi'] = '';
+      _smartImport.mapping['Unit'] = '';
       refreshSmartImportView();
     `, ctx);
     assert.ok(validDiv.innerHTML.includes('<details class="smap-adv" open>'), 'Mapping lanjutan terbuka otomatis bila kolom wajib belum terpetakan');
@@ -4340,6 +4340,375 @@ async function main() {
     assert.ok(shBarClient.innerHTML.includes('budi ✓'));
     vm.runInContext(`shStop();`, clientCtx);
     assert.ok(shBar);
+  });
+
+  await test('Reg-25 (Separated Per-Item QTY): Master Upload, Solo/Shared Mode Jalan, Walk Log, Dashboard Lvl2, & Audit Drawer preserve same Code+Batch+Lokasi items', async () => {
+    // 1. Backend Code.gs: replace (single & staged) + upsert preserve duplicate Code+Batch+Lokasi rows
+    const { gasCtx, ss } = createGasHarness({
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'], ['admin', 'h', 's', 'admin', true, '2026-01-01'], ['budi', 'h', 's', 'operator', true, '2026-01-01']],
+      _Accounts: [['id', 'name', 'sheetName', 'createdAt', 'createdBy'], ['acc-sep', 'Gudang Sep', 'Gudang_Sep', '2026-12-10T00:00:00Z', 'admin']],
+      Gudang_Sep: [['Material Code', 'Material Name', 'Spesifikasi', 'Unit', 'Supplier', 'Batch', 'Lokasi', 'Tanggal Kedatangan', 'Stok Inventory']]
+    });
+    const authAdmin = { username: 'admin', role: 'admin' };
+    const dupPayload = [
+      { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', 'Stok Inventory': 40 },
+      { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', 'Stok Inventory': 60 }
+    ];
+    const rSingle = gasCtx.handleUpsertMaster({ sheetName: 'Gudang_Sep', mode: 'replace', rows: dupPayload }, authAdmin);
+    assert.strictEqual(rSingle.ok, true);
+    const liveSingle = ss.getSheetByName('Gudang_Sep').getDataRange().getValues();
+    assert.strictEqual(liveSingle.length, 3, 'Single replace wajib mempertahankan 2 baris dengan Kode+Batch+Lokasi sama');
+    assert.strictEqual(liveSingle[1][8], 40);
+    assert.strictEqual(liveSingle[2][8], 60);
+
+    // Staged replace across chunks
+    const sChunk1 = gasCtx.handleUpsertMaster({
+      sheetName: 'Gudang_Sep', mode: 'replace', uploadId: 'upl-sep', chunkIndex: 0, totalChunks: 2, finalizeReplace: false,
+      rows: [dupPayload[0]]
+    }, authAdmin);
+    assert.strictEqual(sChunk1.ok, true);
+    const sChunk2 = gasCtx.handleUpsertMaster({
+      sheetName: 'Gudang_Sep', mode: 'replace', uploadId: 'upl-sep', chunkIndex: 1, totalChunks: 2, finalizeReplace: true,
+      rows: [dupPayload[1]]
+    }, authAdmin);
+    assert.strictEqual(sChunk2.ok, true);
+    const liveStaged = ss.getSheetByName('Gudang_Sep').getDataRange().getValues();
+    assert.strictEqual(liveStaged.length, 3, 'Staged replace wajib mempertahankan 2 baris dengan Kode+Batch+Lokasi sama');
+    assert.strictEqual(liveStaged[1][8], 40);
+    assert.strictEqual(liveStaged[2][8], 60);
+
+    // Upsert updates 1-to-1 and appends extra 3rd item with same Code+Batch+Lokasi
+    const rUpsert = gasCtx.handleUpsertMaster({
+      sheetName: 'Gudang_Sep', mode: 'upsert',
+      rows: [
+        { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', 'Stok Inventory': 45 },
+        { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', 'Stok Inventory': 55 },
+        { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', 'Stok Inventory': 20 }
+      ]
+    }, authAdmin);
+    assert.strictEqual(rUpsert.ok, true);
+    const liveUpsert = ss.getSheetByName('Gudang_Sep').getDataRange().getValues();
+    assert.strictEqual(liveUpsert.length, 4, 'Upsert wajib memperbarui 1-per-1 dan menambah item ke-3');
+    assert.deepStrictEqual([liveUpsert[1][8], liveUpsert[2][8], liveUpsert[3][8]], [45, 55, 20]);
+
+    // 2. Client Solo Mode Jalan + Walk Log + Dashboard Level 2 + Audit Report Drawer
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('wk-q', 'input');
+    ensureEl('wk-batch', 'input');
+    ensureEl('wk-lok', 'input');
+    ensureEl('wk-qty', 'input');
+    ensureEl('wk-tag', 'input');
+    ensureEl('wk-bhint', 'div');
+    ensureEl('wk-entry', 'div');
+    ensureEl('wk-status', 'div');
+    ensureEl('wk-log', 'div');
+    ensureEl('sampling-list', 'div');
+    ensureEl('sd-body', 'div');
+
+    // Mock confirmDialog so 3rd extra pallet at already-counted rack auto-confirms separated row
+    const soloRes = await vm.runInContext(`
+      (async () => {
+        confirmDialog = async () => 'ok';
+        appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+        appState.sessionDocConfig = { status: 'draft', tolerancePercent: 2, blindCount: false };
+        appState.rows = [
+          { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', stokSistem: 40, stokFisik: '' },
+          { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Baja', Lokasi: 'RAK-A1', Batch: 'B-99', Unit: 'Pcs', stokSistem: 60, stokFisik: '' }
+        ];
+        invalidateGroups();
+        walkMode = true;
+
+        // Input 1 -> fills first uncounted row (40)
+        walkSel = { code: 'PAL-01', name: 'Pallet Baja', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-99';
+        document.getElementById('wk-lok').value = 'RAK-A1';
+        document.getElementById('wk-qty').value = '40';
+        document.getElementById('wk-tag').value = 'TAG-01';
+        await walkSave();
+
+        // Input 2 -> fills second uncounted row (60)
+        walkSel = { code: 'PAL-01', name: 'Pallet Baja', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-99';
+        document.getElementById('wk-lok').value = 'RAK-A1';
+        document.getElementById('wk-qty').value = '60';
+        document.getElementById('wk-tag').value = 'TAG-02';
+        await walkSave();
+
+        // Input 3 -> same Code+Batch+Lokasi already counted -> adds separated 3rd row (25)
+        walkSel = { code: 'PAL-01', name: 'Pallet Baja', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-99';
+        document.getElementById('wk-lok').value = 'RAK-A1';
+        document.getElementById('wk-qty').value = '25';
+        document.getElementById('wk-tag').value = 'TAG-03';
+        await walkSave();
+
+        const qtysBeforeSlice = appState.rows.map(r => r.stokFisik);
+        renderWalkLog();
+        const wkHtml = document.getElementById('wk-log').innerHTML;
+
+        // Reset to 2 rows (40 & 60) to verify exact 100% IRA & Dashboard Level 2 + Audit Drawer
+        appState.rows = appState.rows.slice(0, 2);
+        invalidateGroups();
+        const units = evalUnits(appState.rows, 2);
+        const ira = computeIRA(appState.rows, 2, units);
+        const auditItems = buildStoAuditData(appState.rows, { warehouseName: 'Gudang Sep', sheetName: 'Gudang_Sep', status: 'final', operator: 'budi' }).items;
+        const model = dashBuildOperationalModel(auditItems.map((it, idx) => ({ ...it, _rawRow: appState.rows[idx], sessionId: 'S-SEP-1', sessionStatus: 'final' })), { blindContext: false });
+        const item = model.items[0];
+        const lvl2Html = renderLevel2Html(item, { blind: false, useSelisih: false, useCountPct: false });
+
+        renderStoAuditReport('sd-body', appState.rows, { warehouseName: 'Gudang Sep', sheetName: 'Gudang_Sep', status: 'final' }, {});
+        const skuKey = buildStoAuditData(appState.rows, { status: 'final' }).itemSummaries[0].key;
+        toggleStoReportSku('sd-body', skuKey);
+        const rptHtml = document.getElementById('sd-body').innerHTML;
+
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return {
+          qtysBeforeSlice,
+          wkHtml,
+          ira,
+          detailCount: item.locations[0].detailEntries.length,
+          detailQtys: item.locations[0].detailEntries.map(d => d.qty),
+          lvl2Html,
+          rptHtml
+        };
+      })()
+    `, ctx);
+
+    assert.deepStrictEqual(Array.from(soloRes.qtysBeforeSlice), [40, 60, 25], 'Mode Jalan wajib menyimpan 3 baris terpisah (40, 60, 25)');
+    assert.ok(soloRes.wkHtml.includes('Item #1/3') && soloRes.wkHtml.includes('Item #2/3') && soloRes.wkHtml.includes('Item #3/3'), 'Log Mode Jalan wajib menampilkan label urutan Item #1/3 s.d #3/3');
+    assert.ok(soloRes.wkHtml.includes('value="40"') && soloRes.wkHtml.includes('value="60"') && soloRes.wkHtml.includes('value="25"'), 'Log Mode Jalan wajib menampilkan setiap QTY item secara terpisah');
+    assert.strictEqual(soloRes.ira.ira, 100, 'IRA gabungan untuk Kode+Batch+Lokasi yang sama tetap 100%');
+    assert.strictEqual(soloRes.detailCount, 2, 'Dashboard Level 2 menyimpan 2 rincian item terpisah');
+    assert.deepStrictEqual(Array.from(soloRes.detailQtys), [40, 60]);
+    assert.ok(soloRes.lvl2Html.includes('dash-lvl2-items') && soloRes.lvl2Html.includes('40 Pcs') && soloRes.lvl2Html.includes('60 Pcs'), 'Dashboard Level 2 wajib menampilkan rincian QTY per item');
+    assert.ok(soloRes.rptHtml.includes('Item #1/2') && soloRes.rptHtml.includes('Item #2/2') && soloRes.rptHtml.includes('40 Pcs') && soloRes.rptHtml.includes('60 Pcs'), 'Drawer Laporan STO wajib menampilkan tiap baris item terpisah');
+
+    // 3. Shared Mode Jalan: same operator adds 2 pallets (40 + 60) at identical Code+Batch+Lokasi
+    const { ctx: shCtx, ensureEl: shEl } = createAppSandbox({
+      fetch: async (_url, opts) => {
+        const b = JSON.parse(opts.body);
+        if (b.action === 'sharedPush') return { ok: true, json: async () => ({ ok: true, seq: 1 }) };
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+    });
+    shEl('wk-batch', 'input');
+    shEl('wk-lok', 'input');
+    shEl('wk-qty', 'input');
+    shEl('wk-tag', 'input');
+    shEl('wk-status', 'div');
+    shEl('wk-log', 'div');
+    shEl('sd-body', 'div');
+
+    const shRes = await vm.runInContext(`
+      (async () => {
+        confirmDialog = async () => 'ok';
+        appState.auth = { token: 'tok', username: 'budi', role: 'operator' };
+        appState.config.cloudSyncUrl = CLOUD_URL;
+        appState.shared = true;
+        appState.sessionDocConfig = { status: 'shared', tolerancePercent: 2, blindCount: false };
+        const masterRows = [
+          { 'Material Code': 'PAL-02', 'Material Name': 'Pallet Kayu', Lokasi: 'RAK-B1', Batch: 'B-10', Unit: 'Pcs', stokSistem: 100, stokFisik: '' }
+        ];
+        appState.rows = masterRows.map(x => ({ ...x }));
+        invalidateGroups();
+        SH = {
+          sid: 'SH-SEP-1',
+          creator: 'admin',
+          status: 'shared',
+          master: masterRows,
+          queue: new Map(),
+          entries: new Map(),
+          annotations: new Map(),
+          parts: [{ u: 'budi', ago: 1, done: false }],
+          myDone: false,
+          readyBusy: false,
+          lastSync: Date.now()
+        };
+        walkMode = true;
+        walkSel = { code: 'PAL-02', name: 'Pallet Kayu', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-10';
+        document.getElementById('wk-lok').value = 'RAK-B1';
+        document.getElementById('wk-qty').value = '40';
+        document.getElementById('wk-tag').value = 'T-S1';
+        await walkSave();
+
+        walkSel = { code: 'PAL-02', name: 'Pallet Kayu', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-10';
+        document.getElementById('wk-lok').value = 'RAK-B1';
+        document.getElementById('wk-qty').value = '60';
+        document.getElementById('wk-tag').value = 'T-S2';
+        await walkSave();
+
+        const row = appState.rows[0];
+        renderStoAuditReport('sd-body', appState.rows, { warehouseName: 'Gudang Sep', sheetName: 'Gudang_Sep', status: 'shared' }, {});
+        const skuKey = buildStoAuditData(appState.rows, { status: 'shared' }).itemSummaries[0].key;
+        toggleStoReportSku('sd-body', skuKey);
+        const rptSplitHtml = document.getElementById('sd-body').innerHTML;
+        shStop();
+        return {
+          stokFisik: row.stokFisik,
+          opCount: (row.operators || []).length,
+          opQtys: (row.operators || []).map(o => o.qty),
+          rptSplitHtml
+        };
+      })()
+    `, shCtx);
+
+    assert.strictEqual(shRes.stokFisik, 100);
+    assert.strictEqual(shRes.opCount, 2, 'Petugas yang sama menghitung 2 kali di titik sama wajib tersimpan sebagai 2 entri operator terpisah');
+    assert.deepStrictEqual(Array.from(shRes.opQtys), [40, 60]);
+    assert.ok(shRes.rptSplitHtml.includes('sto-child-split-sub') && shRes.rptSplitHtml.includes('40 Pcs') && shRes.rptSplitHtml.includes('60 Pcs'), 'Drawer Laporan STO wajib memecah rincian sub-entri operator');
+  });
+
+  await test('Reg-26 (Optional Lokasi/Batch/Tgl Upload & Per-Item Tag Tracking): allow blank Lokasi+Batch+Tanggal Kedatangan on upload and track individual items by No Tag STO', async () => {
+    // 1. Backend Code.gs allows blank Tanggal Kedatangan, Batch, and Lokasi in handleValidateStructure & handleUpsertMaster
+    const { gasCtx, ss } = createGasHarness({
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'], ['admin', 'h', 's', 'admin', true, '2026-01-01']],
+      _Accounts: [['id', 'name', 'sheetName', 'createdAt', 'createdBy'], ['acc-opt', 'Gudang Opt', 'Gudang_Opt', '2026-12-10T00:00:00Z', 'admin']],
+      Gudang_Opt: [['Material Code', 'Material Name', 'Spesifikasi', 'Unit', 'Supplier', 'Batch', 'Lokasi', 'Tanggal Kedatangan', 'Stok Inventory']]
+    });
+    const authAdmin = { username: 'admin', role: 'admin' };
+    const blankLocPayload = [
+      { 'Material Code': 'ITEM-1', 'Material Name': 'Kabel NYA', Unit: 'Meter', Batch: '', Lokasi: '', 'Tanggal Kedatangan': '', 'Stok Inventory': 40 },
+      { 'Material Code': 'ITEM-1', 'Material Name': 'Kabel NYA', Unit: 'Meter', Batch: '', Lokasi: '', 'Tanggal Kedatangan': '', 'Stok Inventory': 60 }
+    ];
+    const valRes = gasCtx.handleValidateStructure({ sheetName: 'Gudang_Opt', rows: blankLocPayload });
+    assert.strictEqual(valRes.ok, true, 'handleValidateStructure wajib menerima Lokasi, Batch, & Tanggal Kedatangan kosong');
+    const upRes = gasCtx.handleUpsertMaster({ sheetName: 'Gudang_Opt', mode: 'replace', rows: blankLocPayload }, authAdmin);
+    assert.strictEqual(upRes.ok, true, 'handleUpsertMaster wajib sukses meski Lokasi, Batch, & Tanggal Kedatangan kosong');
+    const liveOpt = ss.getSheetByName('Gudang_Opt').getDataRange().getValues();
+    assert.strictEqual(liveOpt.length, 3);
+
+    // 2. Frontend Upload Validation & Smart Importer allow empty Lokasi, Batch, and Tanggal Kedatangan
+    const { ctx, ensureEl } = createAppSandbox();
+    const validDiv = ensureEl('upload-validation', 'div');
+    const upBtn = ensureEl('upload-btn', 'button');
+    const mw = ensureEl('upload-mode-wrap', 'div');
+    ensureEl('sampling-list', 'div');
+    ensureEl('smp-tag-search', 'input');
+    ensureEl('smp-tag-clear', 'button');
+    ensureEl('smp-tag-result', 'div');
+    ensureEl('smp-tag-count-btn', 'button');
+
+    const uploadRes = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        const hdr = ['Material Code', 'Material Name', 'Unit', 'Batch', 'Lokasi', 'Tanggal Kedatangan', 'Stok Inventory'];
+        const rows = ${JSON.stringify(blankLocPayload)};
+        const sum = buildMasterValidationSummary(rows, hdr);
+        renderUploadPreviewAndGaps('Master_Tanpa_Lokasi.xlsx', rows, sum);
+        const btnShown = document.getElementById('upload-btn').style.display !== 'none' && !document.getElementById('upload-btn').disabled;
+        const excelReady = Array.isArray(appState.excelData) ? appState.excelData.length : 0;
+
+        // Also test Smart Importer when Lokasi column is mapped to an all-blank column
+        _smartImport = {
+          fileName: 'ERP_Kosong_Lokasi.xlsx',
+          headerRowIndex: 0,
+          rawHeaders: ['Kode', 'Nama', 'Satuan', 'Batch', 'Rak', 'TglDatang', 'Stok'],
+          rawRows: [
+            { Kode: 'ITEM-1', Nama: 'Kabel NYA', Satuan: 'Meter', Batch: '', Rak: '', TglDatang: '', Stok: '40' },
+            { Kode: 'ITEM-1', Nama: 'Kabel NYA', Satuan: 'Meter', Batch: '', Rak: '', TglDatang: '', Stok: '60' }
+          ],
+          mapping: { 'Material Code': 'Kode', 'Material Name': 'Nama', Unit: 'Satuan', Batch: 'Batch', Lokasi: 'Rak', 'Tanggal Kedatangan': 'TglDatang', 'Stok Inventory': 'Stok' },
+          options: { headerRowIndex: 0, sumByCode: false, defaultLokasi: 'GUDANG-UTAMA', defaultQty: 0, cleanMultiline: true, normalizeUnits: true },
+          diagnostics: { hasServCodes: false },
+          presets: [],
+          activePresetId: ''
+        };
+        refreshSmartImportView();
+        const smartHtml = document.getElementById('upload-validation').innerHTML;
+        const smartReady = Array.isArray(appState.excelData) ? appState.excelData.length : 0;
+        _smartImport = null;
+        return {
+          problems: sum.problems.length,
+          missingLok: sum.missingLokRows.length,
+          missingBatch: sum.missingBatchRows.length,
+          missingDate: sum.missingDateRows.length,
+          previewHtml: document.getElementById('upload-validation').innerHTML,
+          btnShown,
+          excelReady,
+          smartHtml,
+          smartReady
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(uploadRes.problems, 0, 'Lokasi, Batch, dan Tanggal Kedatangan kosong tidak boleh dianggap error upload');
+    assert.strictEqual(uploadRes.missingLok, 2);
+    assert.strictEqual(uploadRes.missingBatch, 2);
+    assert.strictEqual(uploadRes.missingDate, 2);
+    assert.strictEqual(uploadRes.btnShown, true, 'Tombol Upload wajib aktif saat Lokasi/Batch/Tgl kosong');
+    assert.strictEqual(uploadRes.excelReady, 2);
+    assert.strictEqual(uploadRes.smartReady, 2);
+    assert.ok(!uploadRes.smartHtml.includes('error-box'), 'Smart Importer wajib mengizinkan upload tanpa error-box');
+
+    // 3. Per-item No Tag STO tracking: splitItemTagRow (Mode Daftar), findRowsByTagQuery, refreshTagLookupUi, & buildTagSpotlightHtml
+    const tagTrackRes = vm.runInContext(`
+      (() => {
+        appState.shared = false;
+        appState.sessionDocConfig = { status: 'draft', tolerancePercent: 2, blindCount: false };
+        appState.rows = [
+          { 'Material Code': 'PAL-01', 'Material Name': 'Pallet Besi', Lokasi: 'RAK-01', Batch: 'B-01', Unit: 'Pcs', stokSistem: 100, stokFisik: 40, tagNo: 'TAG-P1' }
+        ];
+        invalidateGroups();
+        invalidateTagIndex();
+        splitItemTagRow(0);
+        appState.rows[1].tagNo = 'TAG-P2';
+        appState.rows[1].stokFisik = 60;
+        invalidateTagIndex();
+
+        renderSamplingList();
+        const smpHtml = document.getElementById('sampling-list').innerHTML;
+
+        const qSolo = findRowsByTagQuery(appState.rows, 'TAG-P1', false);
+        onTagLookupInput('TAG-P1');
+        const lookupSoloHtml = document.getElementById('smp-tag-result').innerHTML;
+
+        // Shared merged row with 2 tagged operator records (40 & 60) -> searching TAG-S1 must track 40 (not 100!)
+        const sharedLikeRows = [
+          {
+            'Material Code': 'PAL-02', 'Material Name': 'Pallet Kayu', Lokasi: 'RAK-02', Batch: 'B-02', Unit: 'Pcs',
+            stokSistem: 100, stokFisik: 100, tagNo: 'TAG-S1, TAG-S2',
+            operators: [
+              { op: 'budi', qty: 40, tagNo: 'TAG-S1', ts: '2026-12-13T05:00:00Z' },
+              { op: 'budi', qty: 60, tagNo: 'TAG-S2', ts: '2026-12-13T05:05:00Z' }
+            ]
+          }
+        ];
+        appState.rows = sharedLikeRows;
+        invalidateTagIndex();
+        const qShared = findRowsByTagQuery(sharedLikeRows, 'TAG-S1', false);
+        onTagLookupInput('TAG-S1');
+        const lookupSharedHtml = document.getElementById('smp-tag-result').innerHTML;
+
+        const auditItems = buildStoAuditData(sharedLikeRows, { status: 'shared' }).items;
+        const spotlightHtml = buildTagSpotlightHtml(auditItems, 'TAG-S1', { showSessionBtn: true });
+
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return {
+          splitRowCount: smpHtml.includes('split-item-row'),
+          qSoloLen: qSolo.length,
+          qSoloItemLabel: qSolo[0] && qSolo[0].itemLabel,
+          lookupSoloHtml,
+          qSharedSubQty: qShared[0] && qShared[0].subQty,
+          lookupSharedHtml,
+          spotlightHtml
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(tagTrackRes.splitRowCount, true, 'Mode Daftar wajib menyediakan tombol + Tambah Tag / Palet Lain');
+    assert.strictEqual(tagTrackRes.qSoloLen, 1);
+    assert.strictEqual(tagTrackRes.qSoloItemLabel, 'Item #1/2');
+    assert.ok(tagTrackRes.lookupSoloHtml.includes('TAG-P1') && tagTrackRes.lookupSoloHtml.includes('40 Pcs') && tagTrackRes.lookupSoloHtml.includes('Item #1/2'));
+    assert.strictEqual(tagTrackRes.qSharedSubQty, 40, 'Pelacakan No Tag STO di entri gabungan wajib mengembalikan qty item TAG-S1 (40), bukan gabungan (100)');
+    assert.ok(tagTrackRes.lookupSharedHtml.includes('40 Pcs') && !tagTrackRes.lookupSharedHtml.includes('>100 Pcs<'));
+    assert.ok(tagTrackRes.spotlightHtml.includes('TAG-S1') && tagTrackRes.spotlightHtml.includes('<div class="smp-tag-qty">40 Pcs</div>') && !tagTrackRes.spotlightHtml.includes('<div class="smp-tag-qty">100 Pcs</div>'), 'Tag Spotlight Dasbor/Laporan wajib menampilkan rincian qty item per No Tag STO');
+    assert.ok(validDiv && upBtn && mw);
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

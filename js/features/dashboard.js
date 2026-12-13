@@ -1669,6 +1669,7 @@ function dashBuildOperationalModel(flatRows, opts) {
         lastCountedAt: '',
         batchMap: new Map(),
         batches: [],
+        detailEntries: [],
         countRecords: [],
         primarySessionId: row.sessionId || ''
       };
@@ -1722,6 +1723,35 @@ function dashBuildOperationalModel(flatRows, opts) {
 
     // Batch breakdown within Location (Scenario I) — skip blank master placeholders covered by counted batches
     if (!cov.isBatchlessMasterCovered) {
+      if (cov.countRecords.length) {
+        cov.countRecords.forEach((rec, recIdx) => {
+          locNode.detailEntries.push({
+            batch: rec.batch || cov.batch || '',
+            op: rec.op || '',
+            qty: Number(rec.qty) || 0,
+            hasCount: true,
+            tagNo: rec.tagNo || '',
+            note: rec.note || '',
+            method: rec.method || '',
+            ts: rec.ts || '',
+            sistem: recIdx === 0 ? cov.sistem : null,
+            isUnsynced: !!rec.isUnsynced
+          });
+        });
+      } else {
+        locNode.detailEntries.push({
+          batch: cov.batch || '',
+          op: '',
+          qty: null,
+          hasCount: false,
+          tagNo: cov.tagNo || '',
+          note: '',
+          method: '',
+          ts: '',
+          sistem: cov.sistem,
+          isUnsynced: !!cov.isUnsynced
+        });
+      }
       const bKey = dashNorm(cov.batch) || '__nobatch__';
       let bNode = locNode.batchMap.get(bKey);
       if (!bNode) {
@@ -2139,9 +2169,23 @@ function renderLevel2Html(it, opts) {
           if (loc.hasUnsynced) flags.push('Belum sinkron');
           const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.batchlessCovered ? 'Dihitung di batch/rak lain' : (loc.locCountedRows > 0 ? '-' : 'Belum ada operator'));
           const timeTx = loc.lastCountedAt ? (fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
-          const batchLines = loc.batches.length > 1 || (loc.batches.length === 1 && loc.batches[0].batch)
+          const detList = Array.isArray(loc.detailEntries) ? loc.detailEntries : [];
+          const showSplitItems = detList.length > 1;
+          const batchLines = (!showSplitItems && (loc.batches.length > 1 || (loc.batches.length === 1 && loc.batches[0].batch)))
             ? loc.batches.map(b => `${b.batch ? `Batch ${esc(b.batch)}` : 'Tanpa Batch'}: ${b.hasCount ? fmtNumId(b.qty) : 'Belum'}`).join(' · ')
             : '';
+          const unitSuffix = it.unit ? ' ' + esc(it.unit) : '';
+          const splitItemsHtml = showSplitItems ? `<div class="dash-lvl2-items tnum">${detList.map((det, dIdx) => {
+            const detParts = [
+              `#${dIdx + 1}`,
+              det.batch ? `Batch ${esc(det.batch)}` : 'Tanpa Batch',
+              det.tagNo ? `Tag ${esc(det.tagNo)}` : '',
+              det.op ? esc(det.op) : '',
+              (!isBlind && loc.locTotalRows > 1 && det.sistem !== null && det.sistem !== undefined) ? `Sistem ${fmtNumId(det.sistem)}` : ''
+            ].filter(Boolean).join(' · ');
+            const detQty = det.hasCount ? `${fmtNumId(det.qty)}${unitSuffix}` : 'Belum';
+            return `<div class="dash-lvl2-item-line"><span class="dash-lvl2-item-meta">${detParts}</span><span class="dash-lvl2-item-qty${det.hasCount ? '' : ' is-idle'}">${detQty}</span></div>`;
+          }).join('')}</div>` : '';
           const metaLine = [
             esc(opTx),
             timeTx ? esc(timeTx) : '',
@@ -2158,6 +2202,7 @@ function renderLevel2Html(it, opts) {
                   <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
                   <span class="dash-lvl2-recs tnum">${recCount} catatan</span>
                 </div>
+                ${splitItemsHtml}
                 ${batchLines ? `<div class="dash-lvl2-batch tnum">${batchLines}</div>` : ''}
                 <div class="dash-lvl2-meta tnum">${metaLine}</div>
               </div>
@@ -3266,8 +3311,11 @@ async function dashExportExcel() {
   exportItems.forEach(it => {
     it.locations.forEach(loc => {
       lNo++;
-      const recsTxt = (loc.countRecords || []).map(r => `${r.op}: ${r.qty}${r.ts ? ' @ ' + fmtShortTime(r.ts) : ''}${r.note ? ' (' + r.note + ')' : ''}`).join(' | ') || 'Belum dihitung';
-      const batchTxt = (loc.batches || []).filter(b => b.batch).map(b => `${b.batch}: ${b.hasCount ? b.qty : 'Belum'}`).join('; ') || '-';
+      const recsTxt = (loc.countRecords || []).map((r, rIdx) => `#${rIdx + 1} ${r.op}: ${r.qty}${r.tagNo ? ' [Tag ' + r.tagNo + ']' : ''}${r.ts ? ' @ ' + fmtShortTime(r.ts) : ''}${r.note ? ' (' + r.note + ')' : ''}`).join(' | ') || 'Belum dihitung';
+      const detEntries = Array.isArray(loc.detailEntries) ? loc.detailEntries : [];
+      const batchTxt = detEntries.length > 1
+        ? detEntries.map((d, dIdx) => `#${dIdx + 1} ${d.batch || 'Tanpa Batch'}: ${d.hasCount ? d.qty : 'Belum'}`).join('; ')
+        : ((loc.batches || []).filter(b => b.batch).map(b => `${b.batch}: ${b.hasCount ? b.qty : 'Belum'}`).join('; ') || '-');
       const locSel = (!blindCtx && loc.locTotalSistem !== null && loc.displayQty !== null) ? (loc.displayQty - loc.locTotalSistem) : '-';
       locAoaRaw.push([
         lNo,
@@ -3396,7 +3444,10 @@ async function dashExportPdf() {
     doc.setTextColor(15, 30, 51);
 
     const rowBlind = blindCtx || !!it.blindMasked;
-    const statusTail = [it.statusLabel, it.tagNo ? `Tag ${it.tagNo}` : '', it.batch ? `Batch ${it.batch}` : ''].filter(Boolean).join(' · ');
+    const splitTail = (Array.isArray(it.records) && it.records.length > 1)
+      ? 'Rincian: ' + it.records.map((rec, rIdx) => `#${rIdx + 1} ${rec.op || '-'}=${rec.qty}${rec.tagNo ? '[' + rec.tagNo + ']' : ''}`).join(' + ')
+      : '';
+    const statusTail = [it.statusLabel, it.tagNo ? `Tag ${it.tagNo}` : '', it.batch ? `Batch ${it.batch}` : '', splitTail].filter(Boolean).join(' · ');
     const vals = blindCtx
       ? [
           String(idx + 1),

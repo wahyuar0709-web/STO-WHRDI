@@ -358,7 +358,7 @@ function buildNormalizedMasterRows(rawObjects, mapping, options = {}) {
   const hasQtyCol = !!map['Stok Inventory'];
   const hasLokCol = !!map['Lokasi'];
   const defaultQty = (opts.defaultQty !== undefined && opts.defaultQty !== '') ? Number(opts.defaultQty) : 0;
-  const defaultLokasi = String(opts.defaultLokasi || 'GUDANG-UTAMA').trim() || 'GUDANG-UTAMA';
+  const defaultLokasi = (opts.defaultLokasi !== undefined && opts.defaultLokasi !== null) ? String(opts.defaultLokasi).trim() : 'GUDANG-UTAMA';
 
   const stats = {
     rawCount: list.length,

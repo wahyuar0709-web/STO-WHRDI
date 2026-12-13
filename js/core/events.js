@@ -243,6 +243,7 @@ function handleDelegatedAction(actEl, evt) {
     case 'toggle-row-recounted': toggleRowRecounted(Number(actEl.dataset.idx)); return true;
     case 'toggle-item-group': toggleItemGroup(Number(actEl.dataset.idx)); return true;
     case 'add-new-batch': addNewBatchForGroup(Number(actEl.dataset.idx)); return true;
+    case 'split-item-row': splitItemTagRow(Number(actEl.dataset.idx)); return true;
     case 'save-item-now': saveItemNow(Number(actEl.dataset.idx)); return true;
     case 'toggle-detail': toggleDetail(Number(actEl.dataset.idx)); return true;
 

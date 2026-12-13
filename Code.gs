@@ -943,9 +943,9 @@ function handleValidateStructure(body) {
 
   const errors = [];
   const warnings = [];
-  const reqTextCols = ['Material Code', 'Material Name', 'Lokasi', 'Unit'];
+  const reqTextCols = ['Material Code', 'Material Name', 'Unit'];
 
-  // Cek setiap kolom wajib (nilai 0 valid utk Stok Inventory & kode/lokasi numerik)
+  // Cek setiap kolom wajib (nilai 0 valid utk Stok Inventory; Lokasi, Batch, & Tanggal Kedatangan boleh kosong)
   rows.forEach((row, idx) => {
     reqTextCols.forEach(col => {
       const val = row[col];
@@ -1156,22 +1156,11 @@ function handleUpsertMaster(body, auth) {
     }
     const allObjects = stagedRowsObj.concat(rows);
     const removedCount = Math.max(0, existing.length - 1);
-    const deduped = [];
-    const seenReplace = {};
-    allObjects.forEach(r => {
-      const rowArr = headers.map(h => {
-        const raw = r[h] !== undefined ? r[h] : '';
-        const cleaned = (trimCols[h] && typeof raw === 'string') ? raw.trim() : raw;
-        return sanitizeCell(cleaned);
-      });
-      const k = masterCompositeKey(r['Material Code'], r['Batch'], r['Lokasi']);
-      if (k && seenReplace.hasOwnProperty(k)) {
-        deduped[seenReplace[k]] = rowArr;
-      } else {
-        if (k) seenReplace[k] = deduped.length;
-        deduped.push(rowArr);
-      }
-    });
+    const deduped = allObjects.map(r => headers.map(h => {
+      const raw = r[h] !== undefined ? r[h] : '';
+      const cleaned = (trimCols[h] && typeof raw === 'string') ? raw.trim() : raw;
+      return sanitizeCell(cleaned);
+    }));
     styleHeaderRow(sh, headers);
     const maxDataSpan = Math.max(removedCount, deduped.length, 1);
     if (removedCount > 0) {
@@ -1214,18 +1203,7 @@ function handleUpsertMaster(body, auth) {
 
   if (mode === 'replace') {
     const removedCount = Math.max(0, existing.length - 1);
-    const deduped = [];
-    const seenReplace = {};
-    rows.forEach(r => {
-      const rowArr = mapRow(r);
-      const k = masterCompositeKey(r['Material Code'], r['Batch'], r['Lokasi']);
-      if (k && seenReplace.hasOwnProperty(k)) {
-        deduped[seenReplace[k]] = rowArr;
-      } else {
-        if (k) seenReplace[k] = deduped.length;
-        deduped.push(rowArr);
-      }
-    });
+    const deduped = rows.map(r => mapRow(r));
     // Aman untuk semua ukuran sheet (termasuk bila sebelumnya hanya 1 baris data — tidak pernah crash deleteRows)
     styleHeaderRow(sh, headers);
     const maxDataSpan = Math.max(removedCount, deduped.length, 1);
@@ -1278,23 +1256,18 @@ function handleUpsertMaster(body, auth) {
   }
 
   const toAppend = [];
-  const pendingIndexByKey = {};
   let updatedCount = 0;
   let dirtyExisting = false;
 
   rows.forEach(r => {
     const rowArr = mapRow(r);
     const k = masterCompositeKey(r['Material Code'], r['Batch'], r['Lokasi']);
-    if (k && indicesByKey.hasOwnProperty(k)) {
-      indicesByKey[k].forEach(idx => {
-        existing[idx] = rowArr;
-        dirtyExisting = true;
-        updatedCount++;
-      });
-    } else if (k && pendingIndexByKey.hasOwnProperty(k)) {
-      toAppend[pendingIndexByKey[k]] = rowArr;
+    if (k && indicesByKey.hasOwnProperty(k) && indicesByKey[k].length) {
+      const idx = indicesByKey[k].shift();
+      existing[idx] = rowArr;
+      dirtyExisting = true;
+      updatedCount++;
     } else {
-      if (k) pendingIndexByKey[k] = toAppend.length;
       toAppend.push(rowArr);
     }
   });
