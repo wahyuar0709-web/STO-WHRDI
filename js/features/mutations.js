@@ -97,6 +97,10 @@ async function loadMutasiMasterFallback(sheetName) {
 }
 
 async function enterMutasiPage(opts) {
+  if (!appState.auth || appState.auth.role !== 'admin') {
+    if (typeof showPage === 'function') showPage('page-home');
+    return;
+  }
   const o = opts || {};
   const acc = appState.currentAccount;
   const root = document.getElementById('mut-root');

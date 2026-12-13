@@ -276,8 +276,12 @@ function setDarkMode(on, persist = true) {
   }
   const railBtn = document.getElementById('rail-theme-btn');
   if (railBtn) {
-    railBtn.innerHTML = `${on ? sunSvg : moonSvg}<span class="rail-theme-label">${on ? 'Mode Terang' : 'Mode Malam'}</span>`;
+    const label = on ? 'Mode Terang' : 'Mode Malam';
+    const tip = on ? 'Pindah ke Mode Terang' : 'Pindah ke Mode Malam';
+    railBtn.innerHTML = `${on ? sunSvg : moonSvg}<span class="rail-theme-label">${label}</span>`;
     railBtn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    railBtn.setAttribute('aria-label', tip);
+    railBtn.title = tip;
   }
   if (persist) lsSet('sto_dark_mode', on ? '1' : '0');
 }
@@ -426,8 +430,8 @@ function initUploadDropzone() {
   });
 }
 
-// URL Google Apps Script default (diisi melalui /app-config.json STO_CLOUD_URL atau Pengaturan Cloud)
-const CLOUD_URL = '';
+// URL Google Apps Script tertanam permanen (override opsional lewat env STO_CLOUD_URL di /app-config.json)
+const CLOUD_URL = 'https://script.google.com/macros/s/AKfycbxPuFBhzUa_JZFK5yYNPwC2tgHCczYC_nd0oJA0VfUzGMRQUJNCXTQMwUUTwK12Urt-/exec';
 
 // ====== TOAST STACK & INLINE STATUS ======
 let _toastSeq = 0;

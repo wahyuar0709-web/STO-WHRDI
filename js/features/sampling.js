@@ -363,7 +363,10 @@ function refreshSamplingVisibility() {
   const myUsername = appState.auth.username || appState.config.username || '';
   const isAdmin = appState.auth.role === 'admin';
 
-  callApi('sharedList', { sheetName: appState.currentAccount.sheetName }).then(d => {
+  Promise.all([
+    callApi('sharedList', { sheetName: appState.currentAccount.sheetName }),
+    typeof StoSharedDB !== 'undefined' && StoSharedDB.preload ? StoSharedDB.preload() : Promise.resolve(true)
+  ]).then(([d]) => {
     const list = (d && d.ok) ? (d.sessions || []) : [];
     shRenderBanner(list);
     const lsb = $id('sampling-local-shared-banner');
@@ -684,6 +687,7 @@ async function showLocalResumeBanner() {
   const acc = appState.currentAccount;
   if (!acc) return;
   try {
+    if (typeof StoSharedDB !== 'undefined' && StoSharedDB.preload) await StoSharedDB.preload();
     const all = await StoLocalDB.getAll();
     const curSid = lsGet('sto_session_id', null);
     const myLow = shMe().toLowerCase();
@@ -721,7 +725,8 @@ async function showLocalResumeBanner() {
         String(r.user || '').toLowerCase() === myLow && Array.isArray(r.master) && r.master.length)
       .sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0))[0];
     if (shCand && lsb) {
-      const qArr = lsGetJson('sto_shq_' + shCand.sid + '_' + shMe(), []);
+      const qKey = 'sto_shq_' + shCand.sid + '_' + shMe();
+      const qArr = typeof StoSharedDB !== 'undefined' ? StoSharedDB.getJson(qKey, []) : lsGetJson(qKey, []);
       const qCount = Array.isArray(qArr) ? qArr.length : 0;
       lsb.dataset.sid = shCand.sid;
       lsb.innerHTML = `
@@ -767,11 +772,55 @@ const VARIANCE_META = {
 
 function iraLabel(ira, counted) { return counted > 0 ? ira + '%' : '–'; }
 
-function gkey(r) {
-  return String((r && r['Material Code']) || '').trim().toLowerCase() + '\u0001' + String((r && r['Batch']) || '').trim().toLowerCase();
+function masterRowBatchStr(r) {
+  if (!r || typeof r !== 'object') return '';
+  const raw = r.batchAsal !== undefined ? r.batchAsal : r['Batch'];
+  return String(raw === undefined || raw === null ? '' : raw).trim();
+}
+function buildBatchlessCodeSet(rows) {
+  const list = rows || [];
+  const hasBaseline = new Set();
+  const hasMasterBatch = new Set();
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (!r || r.rakAdded || r.isNewItem) continue;
+    const c = String(r['Material Code'] || '').trim().toLowerCase();
+    if (!c) continue;
+    hasBaseline.add(c);
+    if (masterRowBatchStr(r) !== '') hasMasterBatch.add(c);
+  }
+  const out = new Set();
+  hasBaseline.forEach(c => { if (!hasMasterBatch.has(c)) out.add(c); });
+  return out;
+}
+function isCodeBatchless(code, rows) {
+  const c = String(code || '').trim().toLowerCase();
+  if (!c) return false;
+  if (!rows || rows === appState.rows) {
+    return ensureGroupCaches(appState.rows || []).batchlessCodes.has(c);
+  }
+  return buildBatchlessCodeSet(rows).has(c);
+}
+function walkGroupKey(code, batch, rows) {
+  const c = String(code || '').trim().toLowerCase();
+  if (c && isCodeBatchless(c, rows)) return c + '\u0001';
+  return c + '\u0001' + String(batch || '').trim().toLowerCase();
+}
+function isBatchlessMasterPlaceholder(r, g) {
+  if (!r || !g || !g.batchless || !g.counted || !g.hasBatchCounted) return false;
+  if (r.rakAdded || r.isNewItem) return false;
+  if (String(r['Batch'] || '').trim() !== '') return false;
+  return !hasStokValue(r.stokFisik);
+}
+function gkey(r, batchlessSet) {
+  const c = String((r && r['Material Code']) || '').trim().toLowerCase();
+  if (!c) return '\u0001' + String((r && r['Batch']) || '').trim().toLowerCase();
+  const bs = batchlessSet || (appState.rows ? ensureGroupCaches(appState.rows).batchlessCodes : null);
+  if (bs && bs.has(c)) return c + '\u0001';
+  return c + '\u0001' + String((r && r['Batch']) || '').trim().toLowerCase();
 }
 let _grp = null, _grpRef = null, _grpLen = -1;
-let _matGrpCache = null, _binCountCache = null;
+let _matGrpCache = null, _binCountCache = null, _batchlessCache = null;
 const _rowHayCache = new WeakMap();
 function invalidateRowHay(r) { if (r && typeof r === 'object') _rowHayCache.delete(r); }
 function getRowHay(r) {
@@ -783,24 +832,53 @@ function getRowHay(r) {
   }
   return h;
 }
-function invalidateGroups() { _grp = null; _matGrpCache = null; _binCountCache = null; }
+function invalidateGroups() { _grp = null; _matGrpCache = null; _binCountCache = null; _batchlessCache = null; }
 function ensureGroupCaches(rows) {
   const useCache = !rows || rows === appState.rows;
   rows = rows || appState.rows || [];
-  if (useCache && _grp && _matGrpCache && _binCountCache && _grpRef === rows && _grpLen === rows.length) {
-    return { gm: _grp, matMap: _matGrpCache, binMap: _binCountCache };
+  if (useCache && _grp && _matGrpCache && _binCountCache && _batchlessCache && _grpRef === rows && _grpLen === rows.length) {
+    return { gm: _grp, matMap: _matGrpCache, binMap: _binCountCache, batchlessCodes: _batchlessCache };
   }
+  const batchlessCodes = buildBatchlessCodeSet(rows);
   const m = new Map();
   const matMap = new Map();
   const binMap = new Map();
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
-    const k = gkey(r);
+    const codeLow = String((r && r['Material Code']) || '').trim().toLowerCase();
+    const k = gkey(r, batchlessCodes);
     let g = m.get(k);
-    if (!g) { g = { key: k, rows: [], sistem: 0, fisik: 0, counted: false, walk: false }; m.set(k, g); }
+    if (!g) {
+      g = {
+        key: k,
+        code: String((r && r['Material Code']) || '').trim(),
+        rows: [],
+        sistem: 0,
+        fisik: 0,
+        counted: false,
+        walk: false,
+        batchless: !!(codeLow && batchlessCodes.has(codeLow)),
+        hasBatchCounted: false,
+        countedBatches: [],
+        _batchSet: new Set()
+      };
+      m.set(k, g);
+    }
     g.rows.push(r);
     g.sistem += Number(r.stokSistem) || 0;
-    if (hasStokValue(r.stokFisik)) { g.fisik += Number(r.stokFisik) || 0; g.counted = true; }
+    if (hasStokValue(r.stokFisik)) {
+      g.fisik += Number(r.stokFisik) || 0;
+      g.counted = true;
+      const bStr = String(r['Batch'] || '').trim();
+      if (bStr) {
+        g.hasBatchCounted = true;
+        const bLow = bStr.toLowerCase();
+        if (!g._batchSet.has(bLow)) {
+          g._batchSet.add(bLow);
+          g.countedBatches.push(bStr);
+        }
+      }
+    }
     if (r.walk) g.walk = true;
 
     const mgk = materialGroupKey(r, i);
@@ -808,17 +886,20 @@ function ensureGroupCaches(rows) {
     if (!mgList) { mgList = []; matMap.set(mgk, mgList); }
     mgList.push({ r, i });
 
-    const codeLow = String((r && r['Material Code']) || '').trim().toLowerCase();
     if (codeLow) {
       const ck = codeLow + '\u0001' + String((r && r['Batch']) || '').trim().toLowerCase() + '\u0001' + String((r && r['Lokasi']) || '').trim().toLowerCase();
       binMap.set(ck, (binMap.get(ck) || 0) + 1);
     }
   }
+  m.forEach(g => {
+    g.countedBatchCount = g.countedBatches.length;
+    delete g._batchSet;
+  });
   if (useCache) {
-    _grp = m; _matGrpCache = matMap; _binCountCache = binMap;
+    _grp = m; _matGrpCache = matMap; _binCountCache = binMap; _batchlessCache = batchlessCodes;
     _grpRef = rows; _grpLen = rows.length;
   }
-  return { gm: m, matMap, binMap };
+  return { gm: m, matMap, binMap, batchlessCodes };
 }
 function groupMap(rows) {
   return ensureGroupCaches(rows).gm;
@@ -832,31 +913,40 @@ function getBinDupCount(rows, code, batch, lokasi) {
   const ck = codeLow + '\u0001' + String(batch || '').trim().toLowerCase() + '\u0001' + String(lokasi || '').trim().toLowerCase();
   return ensureGroupCaches(rows).binMap.get(ck) || 0;
 }
-function classifyRow(r, tolOverride) {
-  const g = groupMap().get(gkey(r));
-  if (g && g.walk) return classifyVariance(g.fisik, g.sistem, tolOverride);
+function classifyRow(r, tolOverride, rows) {
+  const src = rows || appState.rows || [];
+  const { gm, batchlessCodes } = ensureGroupCaches(src);
+  const g = gm.get(gkey(r, batchlessCodes));
+  if (g && (g.walk || g.batchless)) return classifyVariance(g.fisik, g.sistem, tolOverride);
   return classifyVariance(+r.stokFisik, +r.stokSistem, tolOverride);
 }
 function evalUnits(rows, tolOverride) {
   rows = rows || [];
-  const gm = groupMap(rows);
+  const { gm, batchlessCodes } = ensureGroupCaches(rows);
   const seen = new Set(), out = [];
   rows.forEach(r => {
-    const g = gm.get(gkey(r));
-    if (g && g.walk) {
+    const g = gm.get(gkey(r, batchlessCodes));
+    if (g && (g.walk || g.batchless)) {
       if (seen.has(g.key)) return;
       seen.add(g.key);
       const anyRecounted = g.rows.some(x => !!(x && x.recounted));
       const grpReason = ((g.rows.find(x => x && x.reasonCode) || {}).reasonCode) || '';
+      const primaryRow = g.rows.find(x => !x.rakAdded && !x.isNewItem) || g.rows[0];
+      const uniqLocs = [...new Set(g.rows.map(x => String(x['Lokasi'] || '').trim()).filter(Boolean))];
+      const uniqBatches = [...new Set(g.rows.map(x => String(x['Batch'] || '').trim()).filter(Boolean))];
+      const batchSummary = g.batchless && uniqBatches.length
+        ? (uniqBatches.length <= 3 ? uniqBatches.join(', ') : `${uniqBatches.length} batch (${uniqBatches.slice(0, 2).join(', ')}...)`)
+        : (primaryRow['Batch'] || '');
       const view = {
-        ...g.rows[0],
-        'Lokasi': g.rows.length > 1 ? 'Semua lokasi' : g.rows[0]['Lokasi'],
+        ...primaryRow,
+        'Batch': batchSummary,
+        'Lokasi': uniqLocs.length > 1 ? 'Semua lokasi' : (uniqLocs[0] || primaryRow['Lokasi'] || ''),
         stokSistem: g.sistem,
         stokFisik: g.counted ? g.fisik : '',
         recounted: anyRecounted,
         reasonCode: grpReason
       };
-      out.push({ r: view, r0: g.rows[0], g, counted: g.counted, c: g.counted ? classifyVariance(g.fisik, g.sistem, tolOverride) : null });
+      out.push({ r: view, r0: primaryRow, g, counted: g.counted, c: g.counted ? classifyVariance(g.fisik, g.sistem, tolOverride) : null });
     } else {
       const has = hasStokValue(r.stokFisik);
       out.push({ r, r0: r, g: null, counted: has, c: has ? classifyVariance(Number(r.stokFisik), Number(r.stokSistem), tolOverride) : null });
@@ -1052,6 +1142,19 @@ let _lastZoneScrolledKey = null;
 
 function computeRakProgress(rows) {
   const list = rows || [];
+  const { gm, batchlessCodes } = ensureGroupCaches(list);
+  const nonPlaceholderByRak = new Map();
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    const g = gm.get(gkey(r, batchlessCodes));
+    if (isBatchlessMasterPlaceholder(r, g)) continue;
+    const rk = rakKey(r);
+    const codeLow = String((r && r['Material Code']) || '').trim().toLowerCase();
+    if (!codeLow) continue;
+    let set = nonPlaceholderByRak.get(rk);
+    if (!set) { set = new Set(); nonPlaceholderByRak.set(rk, set); }
+    set.add(codeLow);
+  }
   const stats = new Map();
   for (let i = 0; i < list.length; i++) {
     const r = list[i];
@@ -1060,6 +1163,15 @@ function computeRakProgress(rows) {
     if (!s) {
       s = { key: k, label: rakLabel(k), total: 0, filled: 0 };
       stats.set(k, s);
+    }
+    const g = gm.get(gkey(r, batchlessCodes));
+    if (isBatchlessMasterPlaceholder(r, g)) {
+      const codeLow = String((r && r['Material Code']) || '').trim().toLowerCase();
+      const rakHasReal = nonPlaceholderByRak.get(k)?.has(codeLow);
+      if (rakHasReal) continue;
+      s.total++;
+      s.filled++;
+      continue;
     }
     s.total++;
     if (hasStokValue(r.stokFisik)) s.filled++;
@@ -1232,34 +1344,88 @@ function renderZoneStrip(rows) {
   const nextBtnHtml = nextRack
     ? `<button type="button" class="smp-zone-next" data-act="jump-next-rack" title="Pindah ke rak yang belum selesai">${activeKey ? 'Rak Berikutnya' : 'Fokus Rak'} (${escapeHtml(nextRack.label)}) →</button>`
     : '';
-  const allChip = `<button type="button" class="smp-zone-chip${!activeKey ? ' on' : ''}${prog.doneRacks === prog.totalRacks ? ' is-done' : ''}" data-act="select-zone-lok" data-rak="" data-force="1">
-    ${prog.doneRacks === prog.totalRacks ? SVG.check : ''}
-    <span>Semua</span>
-    <span class="zn-cnt">${prog.totalFilled}/${prog.totalRows}</span>
-    <span class="smp-zone-meter" aria-hidden="true"><i style="width:${prog.totalRows ? Math.round((prog.totalFilled / prog.totalRows) * 100) : 0}%"></i></span>
-  </button>`;
-  const rackChips = prog.racks.map(r => {
-    const cls = ['smp-zone-chip'];
-    if (r.done) cls.push('is-done');
-    else if (r.filled > 0) cls.push('is-active');
-    if (activeKey === r.key) cls.push('on');
-    return `<button type="button" class="${cls.join(' ')}" data-act="select-zone-lok" data-rak="${escapeHtml(r.key)}" aria-pressed="${activeKey === r.key ? 'true' : 'false'}">
-      ${r.done ? SVG.check : ''}
-      <span>${escapeHtml(r.label)}</span>
-      <span class="zn-cnt">${r.filled}/${r.total}</span>
-      <span class="smp-zone-meter" aria-hidden="true"><i style="width:${r.pct}%"></i></span>
+  const allPct = prog.totalRows ? Math.min(100, Math.round((prog.totalFilled / prog.totalRows) * 1000) / 10) : 0;
+  const rackSig = (walkMode ? '1' : '0') + '|' + prog.racks.map(r => r.key).join('\n');
+  const existingBar = el.querySelector('.smp-zone-bar');
+  const existingRail = el.querySelector('#smp-zone-rail');
+  const chips = existingRail ? [...existingRail.querySelectorAll('.smp-zone-chip')] : [];
+  const canPatch = !!(existingBar && existingRail && existingRail.dataset.rackSig === rackSig && chips.length === prog.racks.length + 1);
+
+  if (canPatch) {
+    const metaEl = existingBar.querySelector('.smp-zone-meta');
+    if (metaEl) metaEl.textContent = `· ${prog.doneRacks}/${prog.totalRacks} selesai`;
+    let nextBtn = existingBar.querySelector('[data-act="jump-next-rack"]');
+    const headEl = existingBar.querySelector('.smp-zone-head');
+    if (nextRack) {
+      const nextLbl = `${activeKey ? 'Rak Berikutnya' : 'Fokus Rak'} (${nextRack.label}) →`;
+      if (nextBtn) nextBtn.textContent = nextLbl;
+      else if (headEl) headEl.insertAdjacentHTML('beforeend', nextBtnHtml);
+    } else if (nextBtn) {
+      nextBtn.remove();
+    }
+    const allChipEl = chips[0];
+    if (allChipEl) {
+      const allDone = prog.doneRacks === prog.totalRacks;
+      allChipEl.classList.toggle('on', !activeKey);
+      allChipEl.classList.toggle('is-done', allDone);
+      const cntEl = allChipEl.querySelector('.zn-cnt');
+      const prevCnt = cntEl ? cntEl.textContent : '';
+      const nextCnt = `${prog.totalFilled}/${prog.totalRows}`;
+      if (cntEl) cntEl.textContent = nextCnt;
+      const chkEl = allChipEl.querySelector('.zn-chk');
+      if (chkEl) chkEl.innerHTML = allDone ? SVG.check : '';
+      const meterEl = allChipEl.querySelector('.smp-zone-meter > i');
+      if (meterEl) meterEl.style.width = `${allPct}%`;
+      if (prevCnt && prevCnt !== nextCnt) triggerPop(allChipEl, 'is-just-advanced');
+    }
+    for (let i = 0; i < prog.racks.length; i++) {
+      const r = prog.racks[i];
+      const chipEl = chips[i + 1];
+      if (!chipEl) continue;
+      chipEl.classList.toggle('is-done', !!r.done);
+      chipEl.classList.toggle('is-active', !r.done && r.filled > 0);
+      chipEl.classList.toggle('on', activeKey === r.key);
+      chipEl.setAttribute('aria-pressed', activeKey === r.key ? 'true' : 'false');
+      const cntEl = chipEl.querySelector('.zn-cnt');
+      const prevFilled = Number(chipEl.dataset.filled || '-1');
+      if (cntEl) cntEl.textContent = `${r.filled}/${r.total}`;
+      chipEl.dataset.filled = String(r.filled);
+      const chkEl = chipEl.querySelector('.zn-chk');
+      if (chkEl) chkEl.innerHTML = r.done ? SVG.check : '';
+      const meterEl = chipEl.querySelector('.smp-zone-meter > i');
+      if (meterEl) meterEl.style.width = `${r.pct}%`;
+      if (prevFilled >= 0 && r.filled > prevFilled) triggerPop(chipEl, 'is-just-advanced');
+    }
+  } else {
+    const allChip = `<button type="button" class="smp-zone-chip${!activeKey ? ' on' : ''}${prog.doneRacks === prog.totalRacks ? ' is-done' : ''}" data-act="select-zone-lok" data-rak="" data-force="1">
+      <span class="zn-chk">${prog.doneRacks === prog.totalRacks ? SVG.check : ''}</span>
+      <span>Semua</span>
+      <span class="zn-cnt">${prog.totalFilled}/${prog.totalRows}</span>
+      <span class="smp-zone-meter" aria-hidden="true"><i style="width:${allPct}%"></i></span>
     </button>`;
-  }).join('');
-  el.innerHTML = `<div class="smp-zone-bar" aria-label="Progres per lokasi atau rak">
-    <div class="smp-zone-head">
-      <div class="smp-zone-title">
-        <span>${walkMode ? 'Mode Jalan Terpandu · Progres Rak' : 'Progres Area / Rak'}</span>
-        <span class="smp-zone-meta">· ${prog.doneRacks}/${prog.totalRacks} selesai</span>
+    const rackChips = prog.racks.map(r => {
+      const cls = ['smp-zone-chip'];
+      if (r.done) cls.push('is-done');
+      else if (r.filled > 0) cls.push('is-active');
+      if (activeKey === r.key) cls.push('on');
+      return `<button type="button" class="${cls.join(' ')}" data-act="select-zone-lok" data-rak="${escapeHtml(r.key)}" data-filled="${r.filled}" aria-pressed="${activeKey === r.key ? 'true' : 'false'}">
+        <span class="zn-chk">${r.done ? SVG.check : ''}</span>
+        <span>${escapeHtml(r.label)}</span>
+        <span class="zn-cnt">${r.filled}/${r.total}</span>
+        <span class="smp-zone-meter" aria-hidden="true"><i style="width:${r.pct}%"></i></span>
+      </button>`;
+    }).join('');
+    el.innerHTML = `<div class="smp-zone-bar" aria-label="Progres per lokasi atau rak">
+      <div class="smp-zone-head">
+        <div class="smp-zone-title">
+          <span>${walkMode ? 'Mode Jalan Terpandu · Progres Rak' : 'Progres Area / Rak'}</span>
+          <span class="smp-zone-meta">· ${prog.doneRacks}/${prog.totalRacks} selesai</span>
+        </div>
+        ${nextBtnHtml}
       </div>
-      ${nextBtnHtml}
-    </div>
-    <div class="smp-zone-rail" id="smp-zone-rail">${allChip}${rackChips}</div>
-  </div>`;
+      <div class="smp-zone-rail" id="smp-zone-rail" data-rack-sig="${escapeHtml(rackSig)}">${allChip}${rackChips}</div>
+    </div>`;
+  }
   if (activeKey !== _lastZoneScrolledKey) {
     _lastZoneScrolledKey = activeKey;
     try {
@@ -1521,6 +1687,8 @@ function refreshTagLookupUi(rows) {
   </div>`;
 }
 
+let _progAdvanceTimer = null;
+
 function updateSamplingStatsUi(rows) {
   rows = rows || appState.rows || [];
   const { ira, needRecount, counted, total } = computeIRA(rows);
@@ -1547,12 +1715,31 @@ function updateSamplingStatsUi(rows) {
     else iraCard.classList.add(needRecount > 0 ? 'ira-warn' : 'ira-good');
   }
   const pct = total > 0 ? Math.min(100, Math.round((counted / total) * 100)) : 0;
+  const exactPct = total > 0 ? Math.min(100, Math.round((counted / total) * 1000) / 10) : 0;
   const isDone = total > 0 && counted >= total;
   const fillEl = document.getElementById('smp-prog-fill');
   const lblEl = document.getElementById('smp-prog-label');
   if (fillEl) {
-    fillEl.style.width = `${pct}%`;
+    const trackEl = fillEl.parentElement;
+    const curSid = String(appState.sessionId || '');
+    const sameSid = fillEl.dataset.progSid === curSid;
+    const prevCounted = (sameSid && fillEl.dataset.lastCounted !== undefined && fillEl.dataset.lastCounted !== '')
+      ? Number(fillEl.dataset.lastCounted)
+      : null;
+    fillEl.dataset.progSid = curSid;
+    fillEl.dataset.lastCounted = String(counted);
+    fillEl.style.width = `${exactPct}%`;
     fillEl.classList.toggle('done', isDone);
+    if (trackEl && trackEl.classList) trackEl.classList.toggle('is-done', isDone);
+    if (prevCounted !== null && counted > prevCounted) {
+      triggerPop(fillEl, 'is-advancing');
+      if (trackEl && trackEl.classList) triggerPop(trackEl, 'is-advancing');
+      clearTimeout(_progAdvanceTimer);
+      _progAdvanceTimer = setTimeout(() => {
+        fillEl.classList.remove('is-advancing');
+        if (trackEl && trackEl.classList) trackEl.classList.remove('is-advancing');
+      }, 650);
+    }
   }
   if (lblEl) {
     const nextLbl = total > 0 ? `${pct}% selesai (${counted}/${total})` : '0% selesai';
@@ -1581,9 +1768,11 @@ function renderSamplingList() {
   if (walkMode) { renderWalkView(el); return; }
   el.dataset.walk = '';
 
+  const { gm, batchlessCodes } = ensureGroupCaches(rows);
+  const isRowPending = (r) => !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, gm.get(gkey(r, batchlessCodes)));
   let allGroups = baseGroups;
   if (smpStatusFilter === 'pending') {
-    allGroups = allGroups.filter(g => g.some(({ r }) => !hasStokValue(r.stokFisik)));
+    allGroups = allGroups.filter(g => g.some(({ r }) => isRowPending(r)));
   } else if (smpStatusFilter === 'recount') {
     allGroups = allGroups.filter(g => g.some(({ r }) => hasStokValue(r.stokFisik) && classifyRow(r).needRecount));
   } else if (smpStatusFilter === 'tagged') {
@@ -1669,7 +1858,15 @@ function renderQuickRow(i) {
   const unit = r['Unit'] ? escapeHtml(r['Unit']) : '';
   const itemLabel = escapeHtml((r['Material Code'] || r['Material Name'] || 'item'));
   const reqTag = isSessionRequireTag();
+  const isBatchless = isCodeBatchless(r['Material Code']);
+  const batchQuickHtml = isBatchless ? `
+      <div class="smp-qtagrow">
+        <input type="text" id="smp-qbatch-${i}" aria-label="Batch fisik untuk ${itemLabel}" placeholder="Isi Batch fisik (mis. B-01)..." value="${escapeHtml(r['Batch'] || '')}"
+          autocapitalize="characters" autocomplete="off" data-input="item-field" data-change="item-field-commit" data-idx="${i}" data-field="Batch" data-enter-focus="${reqTag ? `smp-qtag-${i}` : `smp-qin-${i}`}">
+        <button type="button" class="btn btn-secondary btn-sm" style="width:auto;min-height:44px;flex-shrink:0;white-space:nowrap" data-act="add-new-batch" data-idx="${i}" title="Tambah batch fisik lain untuk barang ini">+ Batch Lain</button>
+      </div>` : '';
   return `
+      ${batchQuickHtml}
       <div class="smp-qtagrow">
         <input type="text" id="smp-qtag-${i}" aria-label="No Tag STO untuk ${itemLabel}" placeholder="No Tag STO${reqTag ? ' *' : ''} (mis. TAG-001)" value="${escapeHtml(r.tagNo || '')}"
           autocapitalize="characters" autocomplete="off" data-input="tag-no" data-change="tag-no" data-idx="${i}" data-enter-focus="smp-qin-${i}">
@@ -1699,16 +1896,18 @@ function focusNextQuickInput(fromIdx) {
   for (let k = pos + 1; k < inputs.length; k++) if (inputs[k].value === '') { go(inputs[k]); return; }
   const rows = appState.rows || [];
   const f = getSamplingFilters();
+  const { gm, batchlessCodes } = ensureGroupCaches(rows);
+  const isRowPending = (r) => !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, gm.get(gkey(r, batchlessCodes)));
   let allGroups = buildSamplingGroups(rows, f).groups;
-  if (smpStatusFilter === 'pending') allGroups = allGroups.filter(g => g.some(({ r }) => !hasStokValue(r.stokFisik)));
+  if (smpStatusFilter === 'pending') allGroups = allGroups.filter(g => g.some(({ r }) => isRowPending(r)));
   else if (smpStatusFilter === 'recount') allGroups = allGroups.filter(g => g.some(({ r }) => hasStokValue(r.stokFisik) && classifyRow(r).needRecount));
   else if (smpStatusFilter === 'tagged') allGroups = allGroups.filter(g => g.some(({ r }) => parseTagTokens(r.tagNo).length > 0));
   if (allGroups.length > smpRenderLimit) {
     let targetIdx = -1, targetGroupPos = -1;
     for (let gi = smpRenderLimit; gi < allGroups.length; gi++) {
       const grp = allGroups[gi];
-      const emptyEntry = grp.find(({ r }) => !hasStokValue(r.stokFisik));
-      if (emptyEntry && ((grp.length === 1 && !expandedGroups.has(materialGroupKey(grp[0].r, grp[0].i))) || (grp.length > 1 && grp.length <= 8))) {
+      const emptyEntry = grp.find(({ r }) => isRowPending(r));
+      if (emptyEntry && grp.length === 1 && !expandedGroups.has(materialGroupKey(grp[0].r, grp[0].i))) {
         targetIdx = emptyEntry.i;
         targetGroupPos = gi;
         break;
@@ -1731,12 +1930,19 @@ function focusNextQuickInput(fromIdx) {
 function scopedCounts(rows, f, prebuilt) {
   f = f || getSamplingFilters();
   const data = prebuilt || buildSamplingGroups(rows, f);
+  const { gm, batchlessCodes } = ensureGroupCaches(rows || appState.rows || []);
+  const isRowPending = (r) => !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, gm.get(gkey(r, batchlessCodes)));
   const grpList = data.baseGroups || data.groups || [];
   const idxList = data.indexed || [];
-  let total = grpList.length, pending = 0, recount = 0, tagged = 0, rowTotal = idxList.length, rowFilled = 0;
-  idxList.forEach(({ r }) => { if (hasStokValue(r.stokFisik)) rowFilled++; });
+  let total = grpList.length, pending = 0, recount = 0, tagged = 0, rowTotal = 0, rowFilled = 0;
+  idxList.forEach(({ r }) => {
+    const g = gm.get(gkey(r, batchlessCodes));
+    if (isBatchlessMasterPlaceholder(r, g)) return;
+    rowTotal++;
+    if (hasStokValue(r.stokFisik)) rowFilled++;
+  });
   grpList.forEach(g => {
-    if (g.some(({ r }) => !hasStokValue(r.stokFisik))) pending++;
+    if (g.some(({ r }) => isRowPending(r))) pending++;
     if (g.some(({ r }) => hasStokValue(r.stokFisik) && classifyRow(r).needRecount)) recount++;
     if (g.some(({ r }) => parseTagTokens(r.tagNo).length > 0)) tagged++;
   });
@@ -1884,8 +2090,9 @@ function renderWalkEntry() {
   });
   _walkBatches = [...bm.values()].sort((a, b) => String(a.label ?? '').localeCompare(String(b.label ?? ''), undefined, { numeric: true, sensitivity: 'base' }));
   const blind = isSessionBlind();
+  const batchlessItem = isCodeBatchless(walkSel.code);
   const chips = _walkBatches.map((b, n) =>
-    `<button type="button" class="wk-chip" data-act="walk-set-batch" data-idx="${n}">${b.label ? '🏷 ' + escapeHtml(b.label) : 'Tanpa batch'}${blind ? '' : ' · sistem ' + b.sistem}</button>`).join('');
+    `<button type="button" class="wk-chip" data-act="walk-set-batch" data-idx="${n}">${b.label ? '🏷 ' + escapeHtml(b.label) : (batchlessItem ? 'Master tanpa batch' : 'Tanpa batch')}${blind ? '' : ' · sistem ' + b.sistem}</button>`).join('');
   const locs = computeRakList(rows).filter(l => l !== RAK_NONE);
   const unit = walkSel.unit ? ' (' + escapeHtml(walkSel.unit) + ')' : '';
   box.innerHTML = `<div class="wk-card">
@@ -1897,9 +2104,9 @@ function renderWalkEntry() {
       </div>
       <button type="button" class="wk-ch" data-act="walk-clear">Ganti</button>
     </div>
-    <label class="wk-lbl" for="wk-batch">Batch</label>
+    <label class="wk-lbl" for="wk-batch">${batchlessItem ? 'Batch fisik (master tanpa batch — tambahkan batch yang ditemukan)' : 'Batch'}</label>
     <div class="wk-chips">${chips}</div>
-    <input type="text" id="wk-batch" class="wk-in" placeholder="Pilih di atas atau ketik batch (kosong = tanpa batch)" autocomplete="off" autocapitalize="characters" data-input="walk-batch-hint">
+    <input type="text" id="wk-batch" class="wk-in" placeholder="${batchlessItem ? 'Ketik nomor Batch fisik (mis. B-01)...' : 'Pilih di atas atau ketik batch (kosong = tanpa batch)'}" autocomplete="off" autocapitalize="characters" data-input="walk-batch-hint" data-enter-focus="wk-lok">
     <div class="wk-hint" id="wk-bhint"></div>
     <label class="wk-lbl" for="wk-lok">Lokasi / rak</label>
     <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters" data-input="walk-lok-tag-hint">
@@ -1954,8 +2161,7 @@ function walkTagHint() {
         msgs.push(`<span style="color:var(--warn);font-weight:700">⚠ Lokasi ini sudah terhitung (${sumHere}${tagsHere.length ? ' · Tag: ' + escapeHtml(tagsHere.join(', ')) : ''}). Gunakan No Tag baru hanya jika tumpukan/palet berbeda.</span>`);
       }
     } else {
-      const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
-      const tgt = (appState.rows || []).find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
+      const tgt = (appState.rows || []).find(r => shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']) === shKeyOf(walkSel.code, batch, lok));
       if (tgt && hasStokValue(tgt.stokFisik)) {
         msgs.push(`<span style="color:var(--warn);font-weight:700">⚠ Lokasi ini sudah terhitung (${tgt.stokFisik}${tgt.tagNo ? ' · Tag: ' + escapeHtml(tgt.tagNo) : ''}). Gunakan No Tag baru hanya jika tumpukan/palet berbeda.</span>`);
       }
@@ -2081,8 +2287,13 @@ function walkPickGroup(n) {
 }
 
 function focusWalkNext() {
-  const lok = $id('wk-lok'), tag = $id('wk-tag'), qty = $id('wk-qty');
-  setTimeout(() => { try { ((lok && !lok.value.trim()) ? lok : (isSessionRequireTag() && tag ? tag : qty))?.focus(); } catch (e) { reportLocalError('walk_focus', e); } }, 50);
+  const batch = $id('wk-batch'), lok = $id('wk-lok'), tag = $id('wk-tag'), qty = $id('wk-qty');
+  const needBatchFocus = !!(walkSel && isCodeBatchless(walkSel.code) && batch && !batch.value.trim());
+  setTimeout(() => {
+    try {
+      (needBatchFocus ? batch : ((lok && !lok.value.trim()) ? lok : (isSessionRequireTag() && tag ? tag : qty)))?.focus();
+    } catch (e) { reportLocalError('walk_focus', e); }
+  }, 50);
 }
 
 function walkClear() {
@@ -2104,17 +2315,25 @@ function walkBatchHint() {
   const inp = $id('wk-batch'), h = $id('wk-bhint');
   if (!inp || !h) return;
   const v = wkNorm(inp.value);
+  const isBatchless = !!(walkSel && isCodeBatchless(walkSel.code));
   document.querySelectorAll('#wk-entry .wk-chip').forEach((c, n) => c.classList.toggle('on', _walkBatches[n] && wkNorm(_walkBatches[n].label) === v));
-  if (!v) { h.innerHTML = `<span style="color:var(--tx3)">Tanpa batch</span>`; shEntryHint(); walkTagHint(); return; }
+  if (!v) {
+    h.innerHTML = isBatchless
+      ? `<span style="color:var(--tx3)">Tanpa batch (master tidak memakai batch — isi batch fisik bila ada)</span>`
+      : `<span style="color:var(--tx3)">Tanpa batch</span>`;
+    shEntryHint(); walkTagHint(); return;
+  }
   const known = _walkBatches.some(b => wkNorm(b.label) === v);
   h.innerHTML = known ? `<span style="color:var(--green)">✓ Batch ada di master</span>`
-    : `<span style="color:var(--warn)">Batch belum ada di master — dicatat sebagai temuan baru</span>`;
+    : (isBatchless
+      ? `<span style="color:var(--blue)">✓ Batch baru dicatat — digabung ke total kode barang ini</span>`
+      : `<span style="color:var(--warn)">Batch belum ada di master — dicatat sebagai temuan baru</span>`);
   shEntryHint();
   walkTagHint();
 }
 
 function walkTouch(code, batch) {
-  const k = wkNorm(code) + '\u0001' + wkNorm(batch);
+  const k = walkGroupKey(code, batch);
   (appState.rows || []).forEach(r => { if (gkey(r) === k) r.walk = true; });
   walkRecent = [k, ...walkRecent.filter(x => x !== k)];
   return k;
@@ -2155,8 +2374,8 @@ async function walkSave() {
   }
   if (appState.shared) { shWalkSaveGuarded(batch, lok, qty, tagNo); return; }
   const rows = appState.rows;
-  const gk = wkNorm(walkSel.code) + '\u0001' + wkNorm(batch);
-  const tgt = rows.find(r => gkey(r) === gk && wkNorm(r['Lokasi']) === wkNorm(lok));
+  const kLoc = shKeyOf(walkSel.code, batch, lok);
+  const tgt = rows.find(r => shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']) === kLoc);
   let msg, createdRow = null;
   if (tgt) {
     if (hasStokValue(tgt.stokFisik)) {
@@ -2203,6 +2422,7 @@ async function walkSave() {
     }
   } else {
     const anyRow = rows.find(r => wkNorm(r['Material Code']) === wkNorm(walkSel.code));
+    const skuBatchless = isCodeBatchless(walkSel.code, rows);
     createdRow = {
       'Material Code': anyRow ? (anyRow['Material Code'] || walkSel.code) : walkSel.code,
       'Material Name': walkSel.name,
@@ -2215,12 +2435,12 @@ async function walkSave() {
       stokSistem: 0,
       stokFisik: qty,
       tagNo: tagNo,
-      calcNote: walkCalcNoteDraft || 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master',
+      calcNote: walkCalcNoteDraft || (skuBatchless && batch ? 'Mode Jalan: rincian batch dicatat ke total barang' : 'Mode Jalan: ditemukan di lokasi/batch yang belum tercatat di master'),
       rakAdded: true
     };
     stampRowAudit(createdRow);
     rows.push(createdRow);
-    msg = 'Tersimpan (lokasi/batch baru)';
+    msg = (skuBatchless && batch) ? `Tersimpan (Batch ${batch})` : 'Tersimpan (lokasi/batch baru)';
   }
   const key = walkTouch(walkSel.code, batch);
   invalidateGroups();
@@ -2234,6 +2454,7 @@ async function walkSave() {
   walkSel = null;
   walkCalcNoteDraft = '';
   renderZoneStrip(appState.rows || []);
+  updateSamplingStatsUi(appState.rows || []);
   refreshTagLookupUi(appState.rows || []);
   renderWalkEntry();
   renderWalkLog();
@@ -2242,20 +2463,21 @@ async function walkSave() {
   hapticTap(10);
   const walkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
   playTxSound(walkNeedWarn ? 'warn' : 'count', 'walk-add');
-  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
+  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('walk_save_focus', e); } }, 50);
 }
 
 function walkGroupSumHtml(g) {
   const unit = g.rows[0]['Unit'] ? ' ' + escapeHtml(g.rows[0]['Unit']) : '';
-  if (!g.walk) return '';
+  if (!g.walk && !g.batchless) return '';
   const c = classifyVariance(g.fisik, g.sistem);
   const sis = isSessionBlind() ? '' : ` · Sistem ${g.sistem}`;
+  const batchTxt = g.batchless && g.countedBatchCount > 0 ? ` (${g.countedBatchCount} batch)` : '';
   const anyRecounted = g.rows.some(r => !!r.recounted);
   return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1.5px solid var(--bdr)">
-    <div style="font-size:12.5px;font-weight:800;color:var(--tx)">Total fisik ${g.fisik}${unit}${sis}</div>
+    <div style="font-size:12.5px;font-weight:800;color:var(--tx)">Total fisik ${g.fisik}${unit}${batchTxt}${sis}</div>
     <div>${statusPillHtml(c)}</div></div>
-    ${c.needRecount ? `<div class="recount-badge" style="margin-top:6px;${anyRecounted ? 'background:var(--green-lt);color:var(--green)' : ''}">${anyRecounted ? SVG.check + ' Sudah dikonfirmasi hitung ulang' : SVG.warn + ' Hitung ulang — cek semua lokasi kode+batch ini'}</div>` : ''}`;
+    ${c.needRecount ? `<div class="recount-badge" style="margin-top:6px;${anyRecounted ? 'background:var(--green-lt);color:var(--green)' : ''}">${anyRecounted ? SVG.check + ' Sudah dikonfirmasi hitung ulang' : SVG.warn + (g.batchless ? ' Hitung ulang — cek semua batch &amp; lokasi barang ini' : ' Hitung ulang — cek semua lokasi kode+batch ini')}</div>` : ''}`;
 }
 
 function refreshWalkGroupFor(r) {
@@ -2396,9 +2618,9 @@ function renderWalkLog() {
   const gm = groupMap();
   const groups = [...gm.values()];
   const activeLok = walkGuidedLok || '';
-  const hasLok = (g, lok) => g.rows.some(r => rakKey(r) === lok);
-  const hasPendingInLok = (g, lok) => g.rows.some(r => rakKey(r) === lok && !hasStokValue(r.stokFisik));
-  const counted = activeLok ? groups.filter(g => g.counted && hasLok(g, activeLok)) : groups.filter(g => g.counted);
+  const hasLok = (g, lok) => g.rows.some(r => rakKey(r) === lok && !isBatchlessMasterPlaceholder(r, g));
+  const hasPendingInLok = (g, lok) => g.rows.some(r => rakKey(r) === lok && !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, g));
+  const counted = activeLok ? groups.filter(g => g.counted && (hasLok(g, activeLok) || (g.batchless && g.rows.some(r => rakKey(r) === activeLok)))) : groups.filter(g => g.counted);
   const pending = activeLok ? groups.filter(g => hasPendingInLok(g, activeLok)) : groups.filter(g => !g.counted);
   const rec = new Map(walkRecent.map((k, n) => [k, n]));
   counted.sort((a, b) => (rec.has(a.key) ? rec.get(a.key) : 1e9) - (rec.has(b.key) ? rec.get(b.key) : 1e9));
@@ -2422,7 +2644,7 @@ function renderWalkLog() {
         return `<button type="button" class="wk-sug" data-act="walk-pick-group" data-idx="${n}"><b>${escapeHtml(r['Material Code'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''}</b><span>${escapeHtml(r['Material Name'] || '')}</span><span>📍 ${escapeHtml(locs)}</span></button>`;
       }).join('') + (pending.length > 100 ? `<div class="wk-hint" style="color:var(--tx3)">+${pending.length - 100} lagi</div>` : '') + `</div>`
       : `<div class="wk-card" style="text-align:center;padding:16px">
-          <div style="color:var(--green);font-weight:800;margin-bottom:8px">🎉 ${activeLok ? `Semua item di ${escapeHtml(rakLabel(activeLok))} sudah dicatat` : 'Semua kode+batch sudah dicatat'}</div>
+          <div style="color:var(--green);font-weight:800;margin-bottom:8px">🎉 ${activeLok ? `Semua item di ${escapeHtml(rakLabel(activeLok))} sudah dicatat` : 'Semua item sudah dicatat'}</div>
           ${activeLok ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto" data-act="jump-next-rack">Lanjut ke Rak Berikutnya →</button>` : ''}
         </div>`;
   }
@@ -2431,14 +2653,19 @@ function renderWalkLog() {
     html += `<div style="text-align:center;padding:20px 8px;color:var(--tx3);font-weight:700">${activeLok ? `Belum ada temuan di ${escapeHtml(rakLabel(activeLok))}. Ketuk “${pendLabel}” di atas atau cari item untuk mulai.` : 'Belum ada temuan. Mulai dari rak pertama.'}</div>`;
   } else {
     html += counted.slice(0, 80).map(g => {
-      const r0 = g.rows[0];
+      const r0 = g.rows.find(x => !x.rakAdded && !x.isNewItem) || g.rows[0];
       const cLoks = new Set(g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => wkNorm(r['Lokasi'])));
       const sisLok = (r) => g.rows.filter(x => wkNorm(x['Lokasi']) === wkNorm(r['Lokasi'])).reduce((a, x) => a + (Number(x.stokSistem) || 0), 0);
-      const lines = g.rows.filter(r => hasStokValue(r.stokFisik) || (!blind && g.walk && (Number(r.stokSistem) || 0) !== 0 && !cLoks.has(wkNorm(r['Lokasi'])))).map(r => {
+      const lines = g.rows.filter(r => {
+        if (hasStokValue(r.stokFisik)) return true;
+        if (isBatchlessMasterPlaceholder(r, g)) return false;
+        return !blind && g.walk && (Number(r.stokSistem) || 0) !== 0 && !cLoks.has(wkNorm(r['Lokasi']));
+      }).map(r => {
         const i = idxOf.get(r);
         const own = hasStokValue(r.stokFisik);
         const lk = escapeHtml(r['Lokasi'] || '(tanpa lokasi)');
-        const tag = r.rakAdded ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
+        const batchBadge = (g.batchless && r['Batch']) ? ` <span style="color:var(--blue);font-weight:800">· 🏷 ${escapeHtml(r['Batch'])}</span>` : '';
+        const tag = (r.rakAdded && !(g.batchless && r['Batch'])) ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
         const shMine = (appState.shared && SH) ? SH.entries.get(shEid(shMe(), r['Material Code'], r['Batch'] || '', r['Lokasi'] || '')) : null;
         let shOthersSum = 0;
         const shOthersTags = [];
@@ -2462,12 +2689,13 @@ function renderWalkLog() {
         const canEditMyTag = !appState.shared || (shMine && !shMine.del);
         const myTagVal = appState.shared ? ((shMine && !shMine.del && shMine.tagNo) || '') : (r.tagNo || '');
         const tagUi = `<div class="wk-tag-edit">${shOthersTags.length ? `<span class="wk-tag-badge">🏷 Tim: ${escapeHtml(shOthersTags.join(', '))}</span>` : ''}${canEditMyTag ? `<input type="text" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO..." autocapitalize="characters" data-change="walk-edit-tag" data-wk-tag="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">` : (r.tagNo ? `<span class="wk-tag-badge">🏷 ${escapeHtml(r.tagNo)}</span>` : '')}</div>`;
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${blind ? '' : ' · sistem ' + sisLok(r)}${tag}${tagUi}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
+        const sisLineTxt = (blind || g.batchless) ? '' : ' · sistem ' + sisLok(r);
+        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${batchBadge}${sisLineTxt}${tag}${tagUi}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
           <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" data-input="walk-edit-qty" data-change="walk-edit-qty-fire" data-wk-qty="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
           <button type="button" class="wk-calc" data-act="open-walk-log-calc" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
           ${xBtn === '' ? '' : `<button type="button" class="wk-x" data-act="walk-clear-row" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
       }).join('');
-      const perRow = !g.walk ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
+      const perRow = (!g.walk && !g.batchless) ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
       const gc = classifyVariance(g.fisik, g.sistem);
       const primaryRow = g.rows.find(r => hasStokValue(r.stokFisik)) || r0;
       const primaryIdx = idxOf.get(primaryRow);
@@ -2479,8 +2707,11 @@ function renderWalkLog() {
           ${gc.needRecount ? `<button type="button" class="btn btn-sm ${primaryRow.recounted ? 'btn-secondary' : 'btn-primary'}" style="width:auto;flex-shrink:0" data-act="toggle-row-recounted" data-idx="${primaryIdx}">${primaryRow.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang'}</button>` : ''}
           <select class="field-input smp-reason-select" aria-label="Alasan selisih" data-change="set-row-reason" data-idx="${primaryIdx}">${reasonOptions}</select>
         </div>` : '';
+      const headerBatchHtml = g.batchless
+        ? (g.countedBatchCount > 0 ? ` <span style="color:var(--blue);font-size:12px">· ${g.countedBatchCount} batch (gabung barang)</span>` : ' <span style="color:var(--tx3);font-size:12px">· master tanpa batch</span>')
+        : (r0['Batch'] ? ' <span style="color:var(--blue)">· 🏷 ' + escapeHtml(r0['Batch']) + '</span>' : ' <span style="color:var(--tx3);font-size:12px">· tanpa batch</span>');
       return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
-        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(r0['Material Code'] || '-')}${r0['Batch'] ? ' <span style="color:var(--blue)">· 🏷 ' + escapeHtml(r0['Batch']) + '</span>' : ' <span style="color:var(--tx3);font-size:12px">· tanpa batch</span>'}</div>
+        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(r0['Material Code'] || '-')}${headerBatchHtml}</div>
         <div style="font-size:13px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(r0['Material Name'] || '')}</div>
         ${r0['Spesifikasi'] ? `<div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r0['Spesifikasi'])}</div>` : ''}
         <div style="margin-top:6px">${lines}</div>${perRow}
@@ -2504,9 +2735,21 @@ function groupDomId(key) {
   return `${safe}_${(h >>> 0).toString(36)}`;
 }
 
-function groupLocBadgeHtml(rowsList) {
+function getEvalGroupForRows(rowsList) {
+  if (!rowsList || !rowsList.length) return null;
+  return groupMap().get(gkey(rowsList[0])) || null;
+}
+
+function groupLocBadgeHtml(rowsList, evalGroup) {
+  const g = evalGroup || getEvalGroupForRows(rowsList);
   const anyEdited = rowsList.some(r => editedNoteHtml(r));
   if (anyEdited) return `<span class="smp-loc-meta edited">· Lokasi/Batch diubah</span>`;
+  if (g && g.batchless && g.countedBatchCount > 0) {
+    const activeRows = rowsList.filter(r => !isBatchlessMasterPlaceholder(r, g));
+    const uniqLocs = [...new Set((activeRows.length ? activeRows : rowsList).map(r => String(r['Lokasi'] || '').trim()).filter(Boolean))];
+    const locTx = uniqLocs.length > 1 ? ` · ${uniqLocs.length} lokasi` : (uniqLocs[0] ? ` · ${escapeHtml(uniqLocs[0])}` : '');
+    return `<span class="smp-loc-meta">· ${g.countedBatchCount} batch${locTx}</span>`;
+  }
   if (rowsList.length > 1) {
     const multiLoc = new Set(rowsList.map(r => r['Lokasi'])).size > 1;
     return `<span class="smp-loc-meta">· ${rowsList.length} ${multiLoc ? 'lokasi/batch' : 'batch'}</span>`;
@@ -2514,13 +2757,16 @@ function groupLocBadgeHtml(rowsList) {
   return `<span class="smp-loc-meta">· ${escapeHtml(rowsList[0]['Lokasi'] || '-')}</span>`;
 }
 
-function computeGroupHeaderState(rowsList, isMulti) {
+function computeGroupHeaderState(rowsList, isMulti, evalGroup) {
+  const g = evalGroup || getEvalGroupForRows(rowsList);
+  const activeRows = (g && g.batchless) ? rowsList.filter(r => !isBatchlessMasterPlaceholder(r, g)) : rowsList;
+  const targetRows = activeRows.length ? activeRows : rowsList;
   let filled = 0;
   let anyRecount = false;
   let allRecountVerified = true;
-  for (let i = 0; i < rowsList.length; i++) {
-    const r = rowsList[i];
-    if (r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null) {
+  for (let i = 0; i < targetRows.length; i++) {
+    const r = targetRows[i];
+    if (hasStokValue(r.stokFisik)) {
       filled++;
       if (classifyRow(r).needRecount) {
         anyRecount = true;
@@ -2538,16 +2784,57 @@ function computeGroupHeaderState(rowsList, isMulti) {
   } else if (filled === 0) {
     statusClass = '';
     headBadge = `<span class="smp-status-tx" style="color:var(--tx3)">Belum Diisi</span>`;
-  } else if (filled === rowsList.length) {
+  } else if (filled === targetRows.length) {
     statusClass = 'st-ok';
-    headBadge = isMulti
-      ? `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} ${filled}/${rowsList.length} Lengkap</span>`
-      : `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} Terisi</span>`;
+    if (g && g.batchless && g.hasBatchCounted) {
+      const c = classifyVariance(g.fisik, g.sistem);
+      if (!isSessionBlind() && c.status === 'minor') {
+        headBadge = `<span class="smp-status-tx" style="color:var(--blue)">${SVG.check} Toleransi (${g.countedBatchCount} batch)</span>`;
+      } else {
+        headBadge = `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} ${isSessionBlind() ? 'Tercatat' : 'Sesuai'} (${g.countedBatchCount} batch)</span>`;
+      }
+    } else {
+      headBadge = isMulti
+        ? `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} ${filled}/${targetRows.length} Lengkap</span>`
+        : `<span class="smp-status-tx" style="color:var(--green)">${SVG.check} Terisi</span>`;
+    }
   } else {
     statusClass = 'st-part';
-    headBadge = `<span class="smp-status-tx" style="color:var(--blue)">${filled}/${rowsList.length} terisi</span>`;
+    headBadge = `<span class="smp-status-tx" style="color:var(--blue)">${filled}/${targetRows.length} terisi</span>`;
   }
   return { statusClass, headBadge };
+}
+
+function groupSubSummaryHtml(g, unitRaw) {
+  if (!g || (!g.batchless && !g.walk) || g.rows.length <= 1) return '';
+  const unit = unitRaw ? ' ' + escapeHtml(unitRaw) : '';
+  const blind = isSessionBlind();
+  const c = g.counted ? classifyVariance(g.fisik, g.sistem) : null;
+  const fisTx = g.counted ? `${fmtNumId(g.fisik)}${unit}` : 'Belum dihitung';
+  const sisTx = blind ? 'Tertutup' : `${fmtNumId(g.sistem)}${unit}`;
+  const stHtml = g.counted ? statusPillHtml(c) : `<span class="status-pill" style="color:var(--tx3)">Belum Diisi</span>`;
+  return `<div class="smp-group-sumbar">
+    <div class="tnum"><b>Gabungan Barang:</b> Fisik <b>${fisTx}</b>${blind ? '' : ` · Sistem <b>${sisTx}</b>`}</div>
+    <div>${stHtml}</div>
+  </div>`;
+}
+
+function renderCollapsedGroupSummary(rowsList, g) {
+  const blind = isSessionBlind();
+  const unit = rowsList[0]['Unit'] ? ' ' + escapeHtml(rowsList[0]['Unit']) : '';
+  const counted = g ? g.counted : rowsList.some(r => hasStokValue(r.stokFisik));
+  const totalFisik = g ? g.fisik : rowsList.reduce((s, r) => s + (hasStokValue(r.stokFisik) ? (Number(r.stokFisik) || 0) : 0), 0);
+  const totalSistem = g ? g.sistem : rowsList.reduce((s, r) => s + (Number(r.stokSistem) || 0), 0);
+  const c = counted ? classifyVariance(totalFisik, totalSistem) : null;
+  const activeCount = (g && g.batchless) ? rowsList.filter(r => !isBatchlessMasterPlaceholder(r, g)).length : rowsList.length;
+  const leftTx = counted
+    ? `Total Fisik <b>${fmtNumId(totalFisik)}${unit}</b>${blind ? '' : ` / Sistem ${fmtNumId(totalSistem)}${unit}`}${g && g.countedBatchCount ? ` · ${g.countedBatchCount} batch` : ` · ${activeCount} rincian`}`
+    : `${blind ? '' : `Sistem ${fmtNumId(totalSistem)}${unit} · `}${activeCount} rincian · Ketuk untuk isi &amp; rincian batch`;
+  const rightTx = c ? statusPillHtml(c) : `<span style="color:var(--blue);font-weight:700;font-size:12px">Buka rincian ›</span>`;
+  return `<div class="smp-group-collapsed-bar" data-act="toggle-item-group" data-idx="${rowsList[0]._firstIdx}">
+    <div class="tnum">${leftTx}</div>
+    <div>${rightTx}</div>
+  </div>`;
 }
 
 function renderGroupRow(group, num) {
@@ -2557,8 +2844,10 @@ function renderGroupRow(group, num) {
   const isMulti = group.length > 1;
   const isOpen = expandedGroups.has(gKey);
   const rowsList = group.map(({ r }) => r);
-  const { statusClass, headBadge } = computeGroupHeaderState(rowsList, isMulti);
-  const locBadge = groupLocBadgeHtml(rowsList);
+  rowsList[0]._firstIdx = group[0].i;
+  const evalGroup = getEvalGroupForRows(rowsList);
+  const { statusClass, headBadge } = computeGroupHeaderState(rowsList, isMulti, evalGroup);
+  const locBadge = groupLocBadgeHtml(rowsList, evalGroup);
 
   return `
     <div class="smp-group-card ${statusClass}" id="smp-groupcard-${domId}" data-num="${num}">
@@ -2570,7 +2859,7 @@ function renderGroupRow(group, num) {
             <span id="smp-locbadge-${domId}">${locBadge}</span>
           </div>
           <div style="font-size:13.5px;font-weight:700;color:var(--tx);margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${escapeHtml(group[0].r['Material Name'] || '-')}</div>
-          <div class="smp-meta-line">${escapeHtml(group[0].r['Spesifikasi'] || '-')}${!isMulti && group[0].r['Batch'] ? ' · Batch ' + escapeHtml(group[0].r['Batch']) : ''}</div>
+          <div class="smp-meta-line">${escapeHtml(group[0].r['Spesifikasi'] || '-')}${!isMulti && group[0].r['Batch'] ? ' · Batch ' + escapeHtml(group[0].r['Batch']) : (evalGroup && evalGroup.batchless && !evalGroup.countedBatchCount ? ' · Master tanpa batch' : '')}</div>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-shrink:0">
           <span id="smp-ghead-${domId}">${headBadge}</span>
@@ -2578,13 +2867,10 @@ function renderGroupRow(group, num) {
         </div>
       </div>
       ${(!isMulti && !isOpen) ? renderQuickRow(group[0].i) : ''}
-      ${(isMulti && !isOpen && group.length <= 8) ? group.map(({ r, i }) => `
-        <div style="border-top:1px solid var(--divider);padding-top:10px">
-          <div style="padding:0 16px 6px;font-size:12px;font-weight:700;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r['Lokasi'] || '-')}${r['Batch'] ? ' · Batch ' + escapeHtml(r['Batch']) : ''}</div>
-          ${renderQuickRow(i)}
-        </div>`).join('') : ''}
+      ${(isMulti && !isOpen) ? `<div id="smp-gcollapse-${domId}">${renderCollapsedGroupSummary(rowsList, evalGroup)}</div>` : ''}
       ${isOpen ? `
       <div class="smp-group-sub">
+        <div id="smp-gsubsum-${domId}">${groupSubSummaryHtml(evalGroup, group[0].r['Unit'])}</div>
         ${group.map(({ i }) => renderItemDetailPanel(i)).join('')}
         <div class="action-row" style="margin-top:10px">
           <button type="button" class="btn btn-secondary btn-sm" data-act="add-new-batch" data-idx="${group[0].i}" title="Untuk stok yg ditemukan tapi batch-nya belum ada di data upload">
@@ -2601,20 +2887,23 @@ function renderGroupRow(group, num) {
 
 function addNewBatchForGroup(anchorIdx) {
   const src = appState.rows[anchorIdx];
+  if (!src) return;
   const gk = materialGroupKey(src, anchorIdx);
   const existingBlank = appState.rows.findIndex((r, idx) =>
     materialGroupKey(r, idx) === gk &&
+    !!r.rakAdded &&
     String(r['Batch'] || '').trim() === '' &&
-    String(r['Lokasi'] || '').trim() === '' &&
     !hasStokValue(r.stokFisik)
   );
   if (existingBlank >= 0) {
     expandedGroups.add(gk);
     renderSamplingList();
     showToast('Sudah ada baris batch baru yang belum diisi di grup ini', 'info');
-    setTimeout(() => { document.getElementById(`smp-input-${existingBlank}`)?.focus(); }, 60);
+    setTimeout(() => { (document.getElementById(`smp-batch-${existingBlank}`) || document.getElementById(`smp-input-${existingBlank}`))?.focus(); }, 60);
     return;
   }
+  const prefillLok = String(src['Lokasi'] || '').trim();
+  const newIdx = appState.rows.length;
   appState.rows.push({
     'Material Code': src['Material Code'],
     'Material Name': src['Material Name'],
@@ -2622,15 +2911,18 @@ function addNewBatchForGroup(anchorIdx) {
     'Unit': src['Unit'],
     'Supplier': src['Supplier'] || '',
     'Batch': '',
-    'Lokasi': '',
+    'Lokasi': prefillLok,
     'Tanggal Kedatangan': '',
     stokSistem: 0,
     stokFisik: '',
-    calcNote: 'Batch baru ditemukan saat STO (belum ada di data master)'
+    rakAdded: true,
+    calcNote: isCodeBatchless(src['Material Code'])
+      ? 'Rincian batch fisik (digabung ke total stok master barang)'
+      : 'Batch baru ditemukan saat STO (belum ada di data master)'
   });
   expandedGroups.add(gk);
   const filterEl = document.getElementById('smp-filter-lokasi');
-  if (filterEl && filterEl.value) {
+  if (filterEl && filterEl.value && (!prefillLok || filterEl.value !== prefillLok)) {
     filterEl.value = '';
     showToast('Filter Lokasi direset otomatis biar batch baru kelihatan', 'success');
   }
@@ -2638,7 +2930,8 @@ function addNewBatchForGroup(anchorIdx) {
   invalidateTagIndex();
   renderSamplingList();
   scheduleAutosave();
-  showToast('Batch baru ditambahkan — isi Lokasi, Batch, dan stok fisiknya', 'success');
+  setTimeout(() => { (document.getElementById(`smp-batch-${newIdx}`) || document.getElementById(`smp-input-${newIdx}`))?.focus(); }, 60);
+  showToast('Batch baru ditambahkan — isi Batch, Lokasi, dan stok fisiknya', 'success');
 }
 
 function openNewItemModal() {
@@ -2762,6 +3055,8 @@ function toggleItemGroup(anchorIdx) {
 
 function renderItemDetailPanel(i) {
   const r = appState.rows[i];
+  const g = groupMap().get(gkey(r));
+  const isCoveredPlaceholder = isBatchlessMasterPlaceholder(r, g);
   const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
   let statusPill = '', recountBadge = '';
   let showAuditBox = false, needRec = false;
@@ -2775,6 +3070,8 @@ function renderItemDetailPanel(i) {
         ? `<div class="recount-badge" style="background:var(--green-lt);color:var(--green)">${SVG.check} Sudah Hitung Ulang</div>`
         : `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>`;
     }
+  } else if (isCoveredPlaceholder) {
+    statusPill = `<span class="status-pill" style="color:var(--blue)">Master Tanpa Batch · Digabung</span>`;
   } else {
     statusPill = `<span class="status-pill" style="color:var(--tx3)">Belum Diisi</span>`;
   }
@@ -2790,16 +3087,17 @@ function renderItemDetailPanel(i) {
       <div class="smp-detail-grid">
         <div class="smp-info-chip editable">
           <div class="lbl">Lokasi</div>
-          <input type="text" aria-label="Lokasi barang" value="${escapeHtml(r['Lokasi'] || '')}" placeholder="-" data-input="item-field" data-idx="${i}" data-field="Lokasi">
+          <input type="text" id="smp-lok-${i}" aria-label="Lokasi barang" value="${escapeHtml(r['Lokasi'] || '')}" placeholder="-" data-input="item-field" data-change="item-field-commit" data-idx="${i}" data-field="Lokasi">
         </div>
         <div class="smp-info-chip editable">
           <div class="lbl">Batch</div>
-          <input type="text" aria-label="Batch barang" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" data-input="item-field" data-idx="${i}" data-field="Batch">
+          <input type="text" id="smp-batch-${i}" aria-label="Batch barang" value="${escapeHtml(r['Batch'] || '')}" placeholder="-" data-input="item-field" data-change="item-field-commit" data-idx="${i}" data-field="Batch">
         </div>
         <div class="smp-info-chip"><div class="lbl">${(!isSessionBlind() && r.stokMaster !== undefined && Number(r.mutCount || 0) > 0) ? 'Proyeksi Sistem' : 'Qty Sistem'}</div><div class="val">${isSessionBlind() ? '••• (mode buta)' : r.stokSistem + ' ' + escapeHtml(r['Unit'] || '')}</div></div>
       </div>
 
       ${(() => {
+        if (!appState.auth || appState.auth.role !== 'admin') return '';
         const blind = isSessionBlind();
         const hasMut = Number(r.mutCount || 0) > 0 || Number(r.postCutOffCount || 0) > 0 || (r.stokMaster !== undefined && Number(r.stokMaster) !== Number(r.stokSistem));
         const scBtn = `<button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="open-stock-card" data-code="${escapeHtml(r['Material Code'] || '')}" data-batch="${escapeHtml(r['Batch'] || '')}" data-lokasi="${escapeHtml(r['Lokasi'] || '')}">Kartu Stok</button>`;
@@ -2874,57 +3172,74 @@ function renderItemDetailPanel(i) {
 function refreshItemBadge(idx) {
   const r = appState.rows[idx];
   if (!r) return;
-  const hasValue = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
+  const g = groupMap().get(gkey(r));
   if (walkMode) refreshWalkGroupFor(r);
-  const deltaEl = document.getElementById(`smp-delta-${idx}`);
-  const recountEl = document.getElementById(`smp-recount-${idx}`);
-  const auditBoxEl = document.getElementById(`smp-audit-box-${idx}`);
-  const recBtnEl = document.getElementById(`smp-recount-btn-${idx}`);
-  if (!hasValue) {
-    if (deltaEl) deltaEl.innerHTML = `<span class="status-pill" style="color:var(--tx3)">Belum Diisi</span>`;
-    if (recountEl) recountEl.innerHTML = '';
-    if (auditBoxEl) auditBoxEl.style.display = r.reasonCode ? 'flex' : 'none';
-    if (recBtnEl) recBtnEl.style.display = 'none';
+  const gKey = materialGroupKey(r, idx);
+  const groupEntries = getGroupEntriesFor(appState.rows, gKey);
+  const refreshSingleRow = (rowIdx, rowObj) => {
+    if (!rowObj) return;
+    const hasValue = hasStokValue(rowObj.stokFisik);
+    const isCoveredPlaceholder = isBatchlessMasterPlaceholder(rowObj, g);
+    const deltaEl = document.getElementById(`smp-delta-${rowIdx}`);
+    const recountEl = document.getElementById(`smp-recount-${rowIdx}`);
+    const auditBoxEl = document.getElementById(`smp-audit-box-${rowIdx}`);
+    const recBtnEl = document.getElementById(`smp-recount-btn-${rowIdx}`);
+    if (!hasValue) {
+      if (deltaEl) deltaEl.innerHTML = isCoveredPlaceholder
+        ? `<span class="status-pill" style="color:var(--blue)">Master Tanpa Batch · Digabung</span>`
+        : `<span class="status-pill" style="color:var(--tx3)">Belum Diisi</span>`;
+      if (recountEl) recountEl.innerHTML = '';
+      if (auditBoxEl) auditBoxEl.style.display = rowObj.reasonCode ? 'flex' : 'none';
+      if (recBtnEl) recBtnEl.style.display = 'none';
+    } else {
+      const c = classifyRow(rowObj);
+      if (deltaEl) deltaEl.innerHTML = statusPillHtml(c);
+      if (recountEl) {
+        recountEl.innerHTML = c.needRecount
+          ? (rowObj.recounted ? `<div class="recount-badge" style="background:var(--green-lt);color:var(--green)">${SVG.check} Sudah Hitung Ulang</div>` : `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>`)
+          : '';
+      }
+      if (auditBoxEl) auditBoxEl.style.display = (c.needRecount || c.status !== 'match' || rowObj.recounted || rowObj.reasonCode) ? 'flex' : 'none';
+      if (recBtnEl) {
+        recBtnEl.style.display = c.needRecount ? 'inline-flex' : 'none';
+        recBtnEl.className = `btn btn-sm ${rowObj.recounted ? 'btn-secondary' : 'btn-primary'}`;
+        recBtnEl.textContent = rowObj.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang';
+      }
+    }
+    const hintEl = document.getElementById(`smp-qhint-${rowIdx}`);
+    if (hintEl) hintEl.innerHTML = quickHintHtml(rowIdx);
+  };
+  if (g && (g.batchless || g.walk) && groupEntries.length > 1) {
+    groupEntries.forEach(ent => refreshSingleRow(ent.i, ent.r));
   } else {
-    const c = classifyRow(r);
-    if (deltaEl) deltaEl.innerHTML = statusPillHtml(c);
-    if (recountEl) {
-      recountEl.innerHTML = c.needRecount
-        ? (r.recounted ? `<div class="recount-badge" style="background:var(--green-lt);color:var(--green)">${SVG.check} Sudah Hitung Ulang</div>` : `<div class="recount-badge">${SVG.warn} Wajib Hitung Ulang</div>`)
-        : '';
-    }
-    if (auditBoxEl) auditBoxEl.style.display = (c.needRecount || c.status !== 'match' || r.recounted || r.reasonCode) ? 'flex' : 'none';
-    if (recBtnEl) {
-      recBtnEl.style.display = c.needRecount ? 'inline-flex' : 'none';
-      recBtnEl.className = `btn btn-sm ${r.recounted ? 'btn-secondary' : 'btn-primary'}`;
-      recBtnEl.textContent = r.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang';
-    }
+    refreshSingleRow(idx, r);
   }
 
-  const gKey = materialGroupKey(r, idx);
   const f = getSamplingFilters();
-  const groupEntries = getGroupEntriesFor(appState.rows, gKey);
   const siblings = [];
   for (let i = 0; i < groupEntries.length; i++) {
     if (rowMatchesSamplingFilter(groupEntries[i].r, f)) siblings.push(groupEntries[i].r);
   }
   if (siblings.length) {
-    const { statusClass, headBadge } = computeGroupHeaderState(siblings, siblings.length > 1);
+    siblings[0]._firstIdx = groupEntries[0].i;
+    const { statusClass, headBadge } = computeGroupHeaderState(siblings, siblings.length > 1, g);
     const domId = groupDomId(gKey);
     const gheadEl = document.getElementById(`smp-ghead-${domId}`);
     const gcardEl = document.getElementById(`smp-groupcard-${domId}`);
     const locBadgeEl = document.getElementById(`smp-locbadge-${domId}`);
+    const subSumEl = document.getElementById(`smp-gsubsum-${domId}`);
+    const collapseEl = document.getElementById(`smp-gcollapse-${domId}`);
     if (gheadEl) gheadEl.innerHTML = headBadge;
     if (gcardEl) {
       gcardEl.classList.remove('st-ok', 'st-warn', 'st-part');
       if (statusClass) gcardEl.classList.add(statusClass);
     }
-    if (locBadgeEl) locBadgeEl.innerHTML = groupLocBadgeHtml(siblings);
+    if (locBadgeEl) locBadgeEl.innerHTML = groupLocBadgeHtml(siblings, g);
+    if (subSumEl) subSumEl.innerHTML = groupSubSummaryHtml(g, siblings[0]['Unit']);
+    if (collapseEl) collapseEl.innerHTML = renderCollapsedGroupSummary(siblings, g);
   }
 
-  const hintEl = document.getElementById(`smp-qhint-${idx}`);
-  if (hintEl) hintEl.innerHTML = quickHintHtml(idx);
-
+  updateSamplingStatsUi(appState.rows || []);
   scheduleIraRefresh();
 }
 
@@ -2999,6 +3314,12 @@ function updateItemField(idx, field, value) {
   invalidateGroups();
   invalidateRowHay(r);
   if (field === 'Lokasi' || field === 'Batch') {
+    if (appState.shared && SH && r._shPrevKey === undefined) {
+      r._shPrevKey = {
+        batch: String(r['Batch'] || '').trim(),
+        lokasi: String(r['Lokasi'] || '').trim()
+      };
+    }
     const k = field === 'Lokasi' ? 'lokasiAsal' : 'batchAsal';
     if (r[k] === undefined) r[k] = r[field] === undefined || r[field] === null ? '' : String(r[field]);
     r[field] = value;
@@ -3014,12 +3335,38 @@ function updateItemField(idx, field, value) {
   }
   scheduleAutosave();
 }
+function commitItemField(idx, field, value) {
+  const r = appState.rows[idx];
+  if (!r) return;
+  if (field !== 'Lokasi' && field !== 'Batch') return;
+  const trimmed = String(value === undefined || value === null ? '' : value).trim();
+  if (r[field] !== trimmed) updateItemField(idx, field, trimmed);
+  if (appState.shared && SH && r._shPrevKey) {
+    const prev = r._shPrevKey;
+    delete r._shPrevKey;
+    const nextBatch = String(r['Batch'] || '').trim();
+    const nextLok = String(r['Lokasi'] || '').trim();
+    if (prev.batch !== nextBatch || prev.lokasi !== nextLok) {
+      const me = shMe();
+      const oldEid = shEid(me, r['Material Code'], prev.batch, prev.lokasi);
+      const oldEntry = SH.entries.get(oldEid);
+      if (oldEntry && !oldEntry.del) {
+        const sel = { code: r['Material Code'], name: r['Material Name'], spek: r['Spesifikasi'], unit: r['Unit'], supplier: r['Supplier'] };
+        shSetMine(sel, prev.batch, prev.lokasi, 0, 'del');
+        shSetMine(sel, nextBatch, nextLok, Number(oldEntry.qty) || 0, 'set', oldEntry.note || '', oldEntry.tagNo || '', true);
+      }
+    }
+  }
+}
 function editedNoteHtml(r) {
   const parts = [];
   if (r.lokasiAsal && r.lokasiAsal !== (r['Lokasi'] || '')) parts.push(`Lokasi diubah dari “${escapeHtml(r.lokasiAsal)}”`);
   if (r.batchAsal && r.batchAsal !== (r['Batch'] || '')) parts.push(`Batch diubah dari “${escapeHtml(r.batchAsal)}”`);
   const dupBin = getBinDupCount(appState.rows, r['Material Code'], r['Batch'], r['Lokasi']) > 1;
   let out = parts.length ? `<div class="recount-badge" style="background:var(--blue-lt);color:var(--blue);margin-top:6px">✎ ${parts.join(' · ')}</div>` : '';
+  if (r.batchAsal === '' && r['Batch'] && isCodeBatchless(r['Material Code'])) {
+    out += `<div class="recount-badge" style="background:var(--blue-lt);color:var(--blue);margin-top:6px">🏷 Batch fisik dicatat (digabung ke total master barang)</div>`;
+  }
   if (dupBin) out += `<div class="recount-badge" style="background:var(--warn-lt);color:var(--warn);margin-top:6px">${SVG.warn} Kombinasi Kode + Batch + Lokasi ini sama dengan baris lain</div>`;
   return out;
 }
@@ -3118,7 +3465,7 @@ function toggleRowRecounted(idx) {
   const op = appState.auth.username || appState.config.username || '';
   const ts = next ? new Date().toISOString() : '';
   const gk = gkey(r);
-  const targets = r.walk ? (appState.rows || []).filter(x => gkey(x) === gk) : [r];
+  const targets = (r.walk || isCodeBatchless(r['Material Code'])) ? (appState.rows || []).filter(x => gkey(x) === gk) : [r];
   targets.forEach(row => {
     if (next) {
       row.recounted = true;
@@ -3132,7 +3479,7 @@ function toggleRowRecounted(idx) {
     if (appState.shared && SH) {
       SH.annotations = SH.annotations || new Map();
       const keys = [shKeyOf(row['Material Code'], row['Batch'], row['Lokasi'])];
-      if (row.walk || r.walk) keys.push('grp\u0001' + gk);
+      if (row.walk || r.walk || isCodeBatchless(row['Material Code'])) keys.push('grp\u0001' + gk);
       keys.forEach(k => {
         const cur = SH.annotations.get(k) || {};
         if (next) { cur.recounted = true; cur.recountedAt = ts; cur.recountedBy = op; }
@@ -3160,13 +3507,13 @@ function setRowReasonCode(idx, val) {
   if (!r) return;
   const clean = String(val || '').trim();
   const gk = gkey(r);
-  const targets = r.walk ? (appState.rows || []).filter(x => gkey(x) === gk) : [r];
+  const targets = (r.walk || isCodeBatchless(r['Material Code'])) ? (appState.rows || []).filter(x => gkey(x) === gk) : [r];
   targets.forEach(row => {
     if (clean) row.reasonCode = clean; else delete row.reasonCode;
     if (appState.shared && SH) {
       SH.annotations = SH.annotations || new Map();
       const keys = [shKeyOf(row['Material Code'], row['Batch'], row['Lokasi'])];
-      if (row.walk || r.walk) keys.push('grp\u0001' + gk);
+      if (row.walk || r.walk || isCodeBatchless(row['Material Code'])) keys.push('grp\u0001' + gk);
       keys.forEach(k => {
         const cur = SH.annotations.get(k) || {};
         if (clean) cur.reasonCode = clean; else delete cur.reasonCode;
@@ -3224,7 +3571,7 @@ function saveSamplingSession(status, silent, localOnly) {
   const _gm = groupMap(appState.rows);
   const enrichedRows = (appState.rows || []).map(r => {
     const g = _gm.get(gkey(r));
-    const wg = !!(g && g.walk);
+    const wg = !!(g && (g.walk || g.batchless));
     const own = hasStokValue(r.stokFisik);
     if (!own && !(wg && g.counted)) return r;
     const c = wg ? classifyVariance(g.fisik, g.sistem, sessTol) : classifyVariance(Number(r.stokFisik), Number(r.stokSistem), sessTol);
@@ -3426,6 +3773,7 @@ function shRebuild() {
   if (!SH) return;
   invalidateTagIndex();
   const rows = SH.master.map(shCleanBaselineRow);
+  const batchlessCodes = buildBatchlessCodeSet(rows);
   const idx = new Map(), dupSiblings = new Map(), added = new Map(), ops = new Map(), touched = new Set();
   const codes = new Set(rows.map(r => wkNorm(r['Material Code'])));
   rows.forEach(r => {
@@ -3450,7 +3798,7 @@ function shRebuild() {
     r.stokFisik = (hasStokValue(r.stokFisik) ? Number(r.stokFisik) : 0) + (Number(e.qty) || 0);
     if (!ops.has(r)) ops.set(r, []);
     ops.get(r).push({ op: e.op, qty: Number(e.qty) || 0, ts: e.ts || '', note: e.note || '', tagNo: e.tagNo || '' });
-    touched.add(wkNorm(e.code) + '\u0001' + wkNorm(e.batch));
+    touched.add(gkey({ 'Material Code': e.code, 'Batch': e.batch }, batchlessCodes));
     const sibs = dupSiblings.get(k);
     if (sibs) sibs.forEach(sr => { if (!hasStokValue(sr.stokFisik)) sr.stokFisik = 0; if (!sr.calcNote) sr.calcNote = 'Digabung ke baris utama (Code+Batch+Lokasi sama)'; });
   });
@@ -3467,9 +3815,10 @@ function shRebuild() {
     if (sibs) sibs.forEach(sr => { sr.countedBy = r.countedBy; sr.countedAt = r.countedAt; });
   });
   rows.forEach(r => {
-    if (touched.has(gkey(r))) r.walk = true;
+    const gk = gkey(r, batchlessCodes);
+    if (touched.has(gk)) r.walk = true;
     const annLoc = SH.annotations && SH.annotations.get(shKeyOf(r['Material Code'], r['Batch'], r['Lokasi']));
-    const annGrp = SH.annotations && SH.annotations.get('grp\u0001' + gkey(r));
+    const annGrp = SH.annotations && SH.annotations.get('grp\u0001' + gk);
     const reason = (annLoc && annLoc.reasonCode) || (annGrp && annGrp.reasonCode) || '';
     const rec = (annLoc && annLoc.recounted) ? annLoc : ((annGrp && annGrp.recounted) ? annGrp : null);
     if (reason) r.reasonCode = reason;
@@ -3479,7 +3828,7 @@ function shRebuild() {
   invalidateGroups();
   const rec = [...SH.entries.values()].filter(e => !e.del).sort((a, b) => String(b.ts || '').localeCompare(String(a.ts || '')));
   walkRecent = [];
-  rec.forEach(e => { const k = wkNorm(e.code) + '\u0001' + wkNorm(e.batch); if (!walkRecent.includes(k)) walkRecent.push(k); });
+  rec.forEach(e => { const k = gkey({ 'Material Code': e.code, 'Batch': e.batch }, batchlessCodes); if (!walkRecent.includes(k)) walkRecent.push(k); });
 }
 
 function shUpdateStats() {
@@ -3488,30 +3837,41 @@ function shUpdateStats() {
 
 function shQKey() { return 'sto_shq_' + SH.sid + '_' + shMe(); }
 function shAnnKey() { return 'sto_shann_' + SH.sid + '_' + shMe(); }
+function shGetStoreJson(key, fallback) {
+  return typeof StoSharedDB !== 'undefined' ? StoSharedDB.getJson(key, fallback) : lsGetJson(key, fallback);
+}
+function shSetStoreJson(key, val) {
+  if (typeof StoSharedDB !== 'undefined') StoSharedDB.setJson(key, val);
+  else lsSet(key, JSON.stringify(val));
+}
+function shRemoveStoreKey(key) {
+  if (typeof StoSharedDB !== 'undefined') StoSharedDB.remove(key);
+  else lsRemove(key);
+}
 function shSaveAnn() {
-  if (!SH || !SH.annotations || !SH.annotations.size) { if (SH) lsRemove(shAnnKey()); return; }
-  lsSet(shAnnKey(), JSON.stringify([...SH.annotations.entries()]));
+  if (!SH || !SH.annotations || !SH.annotations.size) { if (SH) shRemoveStoreKey(shAnnKey()); return; }
+  shSetStoreJson(shAnnKey(), [...SH.annotations.entries()]);
 }
 function shLoadAnn() {
   if (!SH) return;
   SH.annotations = new Map();
-  const arr = lsGetJson(shAnnKey(), []);
+  const arr = shGetStoreJson(shAnnKey(), []);
   if (Array.isArray(arr)) arr.forEach(([k, v]) => { if (k && v) SH.annotations.set(k, v); });
 }
 function shPersistQueue() {
   const a = [...SH.queue.values()];
-  if (a.length) lsSet(shQKey(), JSON.stringify(a));
-  else lsRemove(shQKey());
+  if (a.length) shSetStoreJson(shQKey(), a);
+  else shRemoveStoreKey(shQKey());
 }
 function shLoadQueue() {
   shLoadAnn();
-  const curQ = lsGetJson(shQKey(), []);
+  const curQ = shGetStoreJson(shQKey(), []);
   if (Array.isArray(curQ)) curQ.forEach(e => { if (e && e.eid) { SH.queue.set(e.eid, e); SH.entries.set(e.eid, e); } });
   const old = 'sto_shq_' + SH.sid;
-  const oldArr = lsGetJson(old, []);
+  const oldArr = shGetStoreJson(old, []);
   if (Array.isArray(oldArr) && oldArr.length) {
     oldArr.forEach(e => { if (e && e.op === shMe() && !SH.queue.has(e.eid)) { SH.queue.set(e.eid, e); SH.entries.set(e.eid, e); } });
-    lsRemove(old);
+    shRemoveStoreKey(old);
   }
 }
 function shSchedulePush(ms) {
@@ -3540,11 +3900,11 @@ async function shFlush() {
     if (d && d.ok) {
       const doneSet = new Set([...(d.accepted || []), ...(d.rejected || [])]);
       if (doneSet.size) {
-        const curArr = lsGetJson(qKeySnapshot, []);
+        const curArr = shGetStoreJson(qKeySnapshot, []);
         if (Array.isArray(curArr) && curArr.length) {
           const left = curArr.filter(item => item && item.eid && !doneSet.has(item.eid));
-          if (left.length) lsSet(qKeySnapshot, JSON.stringify(left));
-          else lsRemove(qKeySnapshot);
+          if (left.length) shSetStoreJson(qKeySnapshot, left);
+          else shRemoveStoreKey(qKeySnapshot);
         }
       }
     }
@@ -3738,7 +4098,7 @@ function shWalkSave(batch, lok, qty, tagNo) {
   _lastCountedLok = rakKey({ Lokasi: lok });
   walkLok = lok;
   lsSet('sto_walk_lok', lok);
-  const g = groupMap().get(wkNorm(sel.code) + '\u0001' + wkNorm(batch));
+  const g = groupMap().get(walkGroupKey(sel.code, batch));
   const code = sel.code;
   walkSel = null;
   walkCalcNoteDraft = '';
@@ -3750,7 +4110,7 @@ function shWalkSave(batch, lok, qty, tagNo) {
   if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')} (dijumlahkan)`;
   const shWalkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
   playTxSound(shWalkNeedWarn ? 'warn' : 'count', 'sh-walk-save');
-  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua lokasi = ${g ? g.fisik : qty}`, 'success');
+  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${g ? g.fisik : qty}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('sh_walk_focus', e); } }, 50);
 }
 
@@ -3852,7 +4212,7 @@ function shRenderBar() {
 }
 
 function shBannerPendingNote(sid) {
-  const arr = lsGetJson('sto_shq_' + sid + '_' + shMe(), []);
+  const arr = shGetStoreJson('sto_shq_' + sid + '_' + shMe(), []);
   const n = Array.isArray(arr) ? arr.length : 0;
   return n ? `<div style="padding:0 16px 12px;font-size:12px;color:var(--warn);font-weight:700">Anda sudah pernah bergabung — ${n} hitungan di HP ini belum terkirim dan akan dikirim setelah Anda Gabung (pastikan ada sinyal).</div>` : '';
 }
@@ -3928,6 +4288,7 @@ function shMarkLocalSnapStatus(sid, status) {
 
 async function resumeSharedOffline(sid, silent) {
   if (!appState.currentAccount || !shMe()) return false;
+  if (typeof StoSharedDB !== 'undefined' && StoSharedDB.preload) await StoSharedDB.preload();
   const rec = await StoLocalDB.get(shSnapKey(sid)).catch(e => { reportLocalError('sh_resume_snap', e); return null; });
   if (!rec || !rec.isSharedSnapshot || rec.status !== 'shared' || rec.sheetName !== appState.currentAccount.sheetName || !Array.isArray(rec.master) || !rec.master.length) {
     if (!silent) showToast('Snapshot sesi bersama tidak ditemukan di HP ini', 'error');
@@ -4101,6 +4462,7 @@ async function sharedStartOrJoin(knownSid, triggerBtn) {
       }
     }
     if (!items.length) { const err = new Error('Data master gudang ini masih kosong. Upload dulu di menu Upload.'); err._terminal = true; throw err; }
+    if (typeof StoSharedDB !== 'undefined' && StoSharedDB.preload) await StoSharedDB.preload();
     shStop();
     SH = { sid, creator, master: items.map(shCleanBaselineRow),
       docConfig: pulledDocCfg,
@@ -4156,7 +4518,7 @@ function shEnrichRows() {
   const shTol = getTol(SH && SH.docConfig && SH.docConfig.tolerancePercent, appState.config.tolerancePercent);
   return (appState.rows || []).map(r => {
     const g = gm.get(gkey(r));
-    const wg = !!(g && g.walk);
+    const wg = !!(g && (g.walk || g.batchless));
     const own = hasStokValue(r.stokFisik);
     if (!own && !(wg && g.counted)) return { ...r, selisih: '', variancePercent: '', status: 'pending', needRecount: false };
     const c = wg ? classifyVariance(g.fisik, g.sistem, shTol) : classifyVariance(Number(r.stokFisik), Number(r.stokSistem), shTol);
@@ -4816,7 +5178,7 @@ function sessionSummary(rows, tolOverride) {
   diffs.sort((a, b) => (Number(b.c.needRecount) - Number(a.c.needRecount)) || (Math.abs(b.c.selisih) - Math.abs(a.c.selisih)));
   const gm = groupMap(rows);
   const walkRows = new Set();
-  rows.forEach(r => { const g = gm.get(gkey(r)); if (g && g.walk) walkRows.add(r); });
+  rows.forEach(r => { const g = gm.get(gkey(r)); if (g && (g.walk || g.batchless)) walkRows.add(r); });
   return { total: units.length, counted, pending: units.length - counted, ira, needRecount, diffs, walkRows };
 }
 
@@ -4865,8 +5227,9 @@ async function finishSampling(triggerBtn) {
     }
     return;
   }
-  const postCutCount = (appState.rows || []).reduce((s, r) => s + (Number(r.postCutOffCount || 0) > 0 ? 1 : 0), 0);
-  if (typeof StoLedgerDB !== 'undefined' && appState.currentAccount && appState.currentAccount.sheetName) {
+  const isAdminRole = !!(appState.auth && appState.auth.role === 'admin');
+  const postCutCount = isAdminRole ? (appState.rows || []).reduce((s, r) => s + (Number(r.postCutOffCount || 0) > 0 ? 1 : 0), 0) : 0;
+  if (isAdminRole && typeof StoLedgerDB !== 'undefined' && appState.currentAccount && appState.currentAccount.sheetName) {
     try {
       const pendMut = await StoLedgerDB.getPendingQueue(appState.currentAccount.sheetName);
       if (pendMut.length > 0) {

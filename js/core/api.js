@@ -10,7 +10,7 @@ function setCloudState(st) {
   _cloudState = st;
   _cloudStateAt = Date.now();
   if (changed && typeof refreshHomeSummary === 'function') {
-    try { refreshHomeSummary(); } catch (e) { reportLocalError('cloud_state_refresh', e); }
+    try { refreshHomeSummary({ statusOnly: true }); } catch (e) { reportLocalError('cloud_state_refresh', e); }
   }
 }
 

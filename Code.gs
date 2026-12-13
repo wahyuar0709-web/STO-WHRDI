@@ -66,7 +66,7 @@
  *
  *  ACTIONS:
  *    login | logout
- *    adminListUsers | adminAddUser | adminSetActive | adminDeleteSession | adminGetAuditLog
+ *    adminListUsers | adminAddUser | adminSetActive | adminResetUserPassword | adminDeleteSession | adminGetAuditLog
  *    upsertMaster | getMaster | createAccount | listAccounts
  *    save/saveSession | load/loadSession | deleteDraft | listGroupSessions | listActiveSessions | getTrend
  *    getTemplate | validateStructure | getConfig | adminSaveConfig
@@ -91,6 +91,7 @@ const SHEET_CELL_CHUNK = 48000;         // batas aman 1 sel Google Sheets (< 50.
 const DATAJSON_MAX_CHUNKS = 60;         // 1 kolom utama (dataJson) + hingga 59 kolom overflow dinamis = maks 2.880.000 karakter
 const DATAJSON_MAX_CHARS = SHEET_CELL_CHUNK * DATAJSON_MAX_CHUNKS; // 2.880.000 karakter
 const TOKEN_TTL_MS = 24 * 60 * 60 * 1000; // token expire 24 jam sejak login
+const TOKEN_CACHE_TTL_SEC = 1800;         // cache token 30 menit di CacheService agar tidak scan _Tokens tiap menit saat ramai
 const LOGIN_MAX_ATTEMPTS = 5;
 const LOGIN_LOCKOUT_SECONDS = 300;      // 5 menit
 const USER_HEADERS = ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'];
@@ -222,6 +223,9 @@ function doPost(e) {
         break;
       case 'adminSetActive':
         result = handleAdminSetActive(body, auth);
+        break;
+      case 'adminResetUserPassword':
+        result = handleAdminResetUserPassword(body, auth);
         break;
       case 'getConfig':
         result = handleGetConfig();
@@ -388,7 +392,9 @@ function verifyToken(token, allowDelete) {
       }
       const out = { username: data[r][idx.indexOf('username')], role: data[r][idx.indexOf('role')] || 'operator' };
       try {
-        cache.put('tok_' + tokStr, JSON.stringify({ username: out.username, role: out.role, expMs: createdMs + TOKEN_TTL_MS }), 60);
+        const remainingSec = Math.floor((createdMs + TOKEN_TTL_MS - Date.now()) / 1000);
+        const cacheTtl = Math.max(1, Math.min(TOKEN_CACHE_TTL_SEC, remainingSec));
+        cache.put('tok_' + tokStr, JSON.stringify({ username: out.username, role: out.role, expMs: createdMs + TOKEN_TTL_MS }), cacheTtl);
       } catch (e) {}
       return out;
     }
@@ -466,7 +472,11 @@ function handleLogin(body) {
       }
     }
   } catch (e) {}
-  tokSh.appendRow([token, canonicalUsername, role, new Date().toISOString()]);
+  const loginIso = new Date().toISOString();
+  tokSh.appendRow([token, canonicalUsername, role, loginIso]);
+  try {
+    cache.put('tok_' + token, JSON.stringify({ username: canonicalUsername, role: role, expMs: Date.now() + TOKEN_TTL_MS }), TOKEN_CACHE_TTL_SEC);
+  } catch (e) {}
   return { ok: true, token, username: canonicalUsername, role, config: getServerConfig() };
 }
 
@@ -643,29 +653,61 @@ function handleAdminSetActive(body, auth) {
 
   // Cabut semua token aktif milik akun yang dinonaktifkan agar langsung tidak bisa mengakses server.
   if (!active) {
-    const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
-    const tokData = tokSh.getDataRange().getValues();
-    const tokIdx = tokData[0] || TOKEN_HEADERS;
-    const uCol = tokIdx.indexOf('username');
-    const tCol = tokIdx.indexOf('token');
-    const targetLower = username.toLowerCase();
-    const revokedKeys = [];
-    for (let r = tokData.length - 1; r >= 1; r--) {
-      if (String(tokData[r][uCol]).toLowerCase() === targetLower) {
-        const tk = tokData[r][tCol];
-        if (tk) revokedKeys.push('tok_' + String(tk));
-        safeDeleteRow(tokSh, r + 1);
-      }
-    }
-    if (revokedKeys.length) {
-      try {
-        const cache = CacheService.getScriptCache();
-        for (let k = 0; k < revokedKeys.length; k += 100) cache.removeAll(revokedKeys.slice(k, k + 100));
-      } catch (e) {}
-    }
+    revokeUserTokens(username);
   }
   appendAuditLog(auth, 'adminSetActive', username, 'active=' + active);
   return { ok: true };
+}
+
+function revokeUserTokens(username) {
+  const targetLower = String(username || '').trim().toLowerCase();
+  if (!targetLower) return 0;
+  const tokSh = getOrCreateSheet(TOKENS_SHEET, TOKEN_HEADERS);
+  const tokData = tokSh.getDataRange().getValues();
+  const tokIdx = tokData[0] || TOKEN_HEADERS;
+  const uCol = tokIdx.indexOf('username');
+  const tCol = tokIdx.indexOf('token');
+  const revokedKeys = [];
+  let removed = 0;
+  for (let r = tokData.length - 1; r >= 1; r--) {
+    if (String(tokData[r][uCol] || '').toLowerCase() === targetLower) {
+      const tk = tokData[r][tCol];
+      if (tk) revokedKeys.push('tok_' + String(tk));
+      safeDeleteRow(tokSh, r + 1);
+      removed++;
+    }
+  }
+  if (revokedKeys.length) {
+    try {
+      const cache = CacheService.getScriptCache();
+      for (let k = 0; k < revokedKeys.length; k += 100) cache.removeAll(revokedKeys.slice(k, k + 100));
+    } catch (e) {}
+  }
+  return removed;
+}
+
+function handleAdminResetUserPassword(body, auth) {
+  const username = String(body.targetUsername || '').trim();
+  const newPassword = String(body.newPassword || '');
+  if (!username) return { ok: false, error: 'Username target wajib diisi' };
+  if (newPassword.length < 8) return { ok: false, error: 'Password baru minimal 8 karakter' };
+
+  const sh = getOrCreateSheet(USERS_SHEET, USER_HEADERS);
+  const found = findUserRow(sh, username);
+  if (!found) return { ok: false, error: 'User tidak ditemukan' };
+
+  const idx = found.headers;
+  const canonicalUser = String(found.row[idx.indexOf('username')] || username);
+  const salt = genSalt();
+  sh.getRange(found.rowNum, idx.indexOf('passwordHash') + 1).setValue(hashPw(newPassword, salt));
+  sh.getRange(found.rowNum, idx.indexOf('salt') + 1).setValue(salt);
+  try {
+    CacheService.getScriptCache().remove('loginfail_' + canonicalUser.toLowerCase());
+  } catch (e) {}
+
+  const revokedCount = revokeUserTokens(canonicalUser);
+  appendAuditLog(auth, 'adminResetPassword', canonicalUser, 'tokenRevoked=' + revokedCount);
+  return { ok: true, username: canonicalUser, revokedTokens: revokedCount };
 }
 
 // Jalankan SEKALI SAJA manual dari editor Apps Script (pilih fungsi ini di dropdown > Run)
@@ -2123,8 +2165,34 @@ function classifyVariance(fisik, sistem, tolerancePercent) {
   return { selisih: selisih, variancePercent: variancePercent, status: status, needRecount: needRecount };
 }
 
-function rowGroupKeyBackend(r) {
+function masterRowBatchStrBackend(r) {
+  if (!r || typeof r !== 'object') return '';
+  const raw = r.batchAsal !== undefined ? r.batchAsal : (r['Batch'] !== undefined ? r['Batch'] : r.batch);
+  return String(raw === undefined || raw === null ? '' : raw).trim();
+}
+
+function buildBatchlessCodeSetBackend(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const hasBaseline = {};
+  const hasMasterBatch = {};
+  for (let i = 0; i < list.length; i++) {
+    const r = list[i];
+    if (!r || r.rakAdded || r.isNewItem) continue;
+    const c = normKeyText(r['Material Code'] !== undefined ? r['Material Code'] : r.kode);
+    if (!c) continue;
+    hasBaseline[c] = true;
+    if (masterRowBatchStrBackend(r) !== '') hasMasterBatch[c] = true;
+  }
+  const out = {};
+  Object.keys(hasBaseline).forEach(c => {
+    if (!hasMasterBatch[c]) out[c] = true;
+  });
+  return out;
+}
+
+function rowGroupKeyBackend(r, batchlessSet) {
   const c = normKeyText(r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode));
+  if (c && batchlessSet && batchlessSet[c]) return c + '\u0001';
   const b = normKeyText(r && (r['Batch'] !== undefined ? r['Batch'] : r.batch));
   return c + '\u0001' + b;
 }
@@ -2134,14 +2202,16 @@ function hasStokValBackend(v) {
 }
 
 // Diselaraskan dengan evalUnits() di frontend: grup yang disentuh Mode Jalan/Sesi Bersama (walk=true)
-// dinilai sebagai SATU unit per kode+batch (total semua lokasi); baris lain dinilai per baris.
+// atau SKU master tanpa batch (batchless=true) dinilai sebagai SATU unit; baris lain dinilai per baris.
 function computeSessionStats(rows, tolerancePercent) {
   rows = Array.isArray(rows) ? rows : [];
   const tol = resolveTolerance(tolerancePercent, DEFAULT_TOLERANCE_PERCENT);
+  const batchlessSet = buildBatchlessCodeSetBackend(rows);
   const gm = {};
   rows.forEach(r => {
-    const k = rowGroupKeyBackend(r);
-    if (!gm[k]) gm[k] = { key: k, rows: [], sistem: 0, fisik: 0, counted: false, walk: false };
+    const c = normKeyText(r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode));
+    const k = rowGroupKeyBackend(r, batchlessSet);
+    if (!gm[k]) gm[k] = { key: k, rows: [], sistem: 0, fisik: 0, counted: false, walk: false, batchless: !!(c && batchlessSet[c]) };
     const g = gm[k];
     g.rows.push(r);
     g.sistem += Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
@@ -2155,9 +2225,9 @@ function computeSessionStats(rows, tolerancePercent) {
   const units = [];
   const seen = {};
   rows.forEach(r => {
-    const k = rowGroupKeyBackend(r);
+    const k = rowGroupKeyBackend(r, batchlessSet);
     const g = gm[k];
-    if (g && g.walk) {
+    if (g && (g.walk || g.batchless)) {
       if (seen[k]) return;
       seen[k] = true;
       units.push({ counted: g.counted, fisik: g.fisik, sistem: g.sistem });
@@ -2734,11 +2804,13 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
     deleteMatchingRowsSafe(resSh, resSidCol, sessionId);
 
     if (list.length) {
-      // Kumpulkan grup walk (Mode Jalan / Sesi Bersama) selaras dengan evalUnits() frontend & computeSessionStats() backend
+      // Kumpulkan grup walk / batchless selaras dengan evalUnits() frontend & computeSessionStats() backend
+      const batchlessSet = buildBatchlessCodeSetBackend(list);
       const gm = {};
       list.forEach(r => {
-        const gk = rowGroupKeyBackend(r);
-        if (!gm[gk]) gm[gk] = { rows: [], sistem: 0, fisik: 0, counted: false, walk: false };
+        const c = normKeyText(r && (r['Material Code'] !== undefined ? r['Material Code'] : r.kode));
+        const gk = rowGroupKeyBackend(r, batchlessSet);
+        if (!gm[gk]) gm[gk] = { rows: [], sistem: 0, fisik: 0, counted: false, walk: false, batchless: !!(c && batchlessSet[c]) };
         const g = gm[gk];
         g.rows.push(r);
         g.sistem += Number(r.stokSistem !== undefined ? r.stokSistem : r['Stok Inventory']) || 0;
@@ -2759,23 +2831,29 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
       };
 
       list.forEach(r => {
-        const gk = rowGroupKeyBackend(r);
+        const gk = rowGroupKeyBackend(r, batchlessSet);
         const g = gm[gk];
-        if (g && g.walk) {
+        if (g && (g.walk || g.batchless)) {
           if (seenWalk[gk]) return;
           seenWalk[gk] = true;
 
-          const masterOrPrimary = g.rows.find(x => !x.rakAdded) || g.rows[0];
+          const masterOrPrimary = g.rows.find(x => !x.rakAdded && !x.isNewItem) || g.rows[0];
           const countedRows = g.rows.filter(x => hasStokValBackend(x.stokFisik));
           const locs = [], seenLoc = {};
+          const batches = [], seenBatch = {};
           const locDetails = [];
           countedRows.forEach(x => {
             const lk = String(x['Lokasi'] || x.lokasi || '').trim() || '-';
+            const bt = String(x['Batch'] || x.batch || '').trim();
             pushUniqueStr(locs, seenLoc, lk);
-            locDetails.push(lk + ': ' + (Number(x.stokFisik) || 0));
+            if (bt) pushUniqueStr(batches, seenBatch, bt);
+            locDetails.push((bt ? `${lk} [${bt}]` : lk) + ': ' + (Number(x.stokFisik) || 0));
           });
           if (!locs.length) {
             g.rows.forEach(x => pushUniqueStr(locs, seenLoc, x['Lokasi'] || x.lokasi));
+          }
+          if (!batches.length) {
+            g.rows.forEach(x => pushUniqueStr(batches, seenBatch, x['Batch'] || x.batch));
           }
 
           const ops = [], seenOp = {};
@@ -2805,7 +2883,9 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
             if (x.calcNote && hasStokValBackend(x.stokFisik)) pushUniqueStr(notes, seenNote, x.calcNote);
           });
           if (recountedFlag) pushUniqueStr(reasons, seenRsn, recountedByName ? ('Hitung ulang oleh ' + recountedByName) : 'Sudah hitung ulang');
-          if (locDetails.length > 1) notes.unshift('Rincian lokasi: ' + locDetails.join(' | '));
+          if (locDetails.length > 1 || g.batchless) {
+            if (locDetails.length) notes.unshift((g.batchless ? 'Rincian batch & lokasi: ' : 'Rincian lokasi: ') + locDetails.join(' | '));
+          }
 
           let selisihVal = '', varPctVal = '', st = 'pending', needRecount = false;
           if (g.counted) {
@@ -2817,6 +2897,9 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
             needRecount = !!c.needRecount;
           }
           const stLabel = mapStatusLabelId(st);
+          const batchCell = g.batchless
+            ? (batches.length ? batches.join(', ') : '')
+            : String(masterOrPrimary['Batch'] || masterOrPrimary.batch || '').trim();
           detailItems.push({
             rank: statusSortRank(stLabel),
             codeKey: String(masterOrPrimary['Material Code'] || masterOrPrimary.kode || ''),
@@ -2831,7 +2914,7 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
               sanitizeCell(String(masterOrPrimary['Material Name'] || masterOrPrimary.nama || '')),
               sanitizeCell(String(masterOrPrimary['Spesifikasi'] || masterOrPrimary.spesifikasi || '')),
               sanitizeCell(String(masterOrPrimary['Supplier'] || masterOrPrimary.supplier || '')),
-              sanitizeCell(String(masterOrPrimary['Batch'] || masterOrPrimary.batch || '').trim()),
+              sanitizeCell(batchCell),
               sanitizeCell(locs.join(', ')),
               sanitizeCell(String(masterOrPrimary['Unit'] || masterOrPrimary.unit || '').trim()),
               g.sistem,
@@ -3960,6 +4043,8 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baseli
   }
   entries.sort((a, b) => ((a.seq || 1e12) - (b.seq || 1e12)) || (a.eid < b.eid ? -1 : 1));
 
+  const batchlessSet = buildBatchlessCodeSetBackend(rows);
+
   entries.forEach(e => {
     const k = keyOf(e.code, e.batch, e.lokasi);
     let ri = idx.hasOwnProperty(k) ? idx[k] : (added.hasOwnProperty(k) ? added[k] : -1);
@@ -3987,7 +4072,7 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baseli
     r.stokFisik = (hasStokValBackend(r.stokFisik) ? Number(r.stokFisik) : 0) + e.qty;
     if (!opsByIdx[ri]) opsByIdx[ri] = [];
     opsByIdx[ri].push({ op: e.op, qty: e.qty, ts: e.ts, note: e.note, tagNo: e.tagNo || '' });
-    touched[rowGroupKeyBackend(r)] = true;
+    touched[rowGroupKeyBackend(r, batchlessSet)] = true;
     if (dupSiblings[k]) {
       dupSiblings[k].forEach(si => {
         const sr = rows[si];
@@ -4041,9 +4126,10 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baseli
 
   const gm = {};
   rows.forEach(r => {
-    const gk = rowGroupKeyBackend(r);
+    const c = normKeyText(r && r['Material Code']);
+    const gk = rowGroupKeyBackend(r, batchlessSet);
     if (touched[gk]) r.walk = true;
-    if (!gm[gk]) gm[gk] = { sistem: 0, fisik: 0, counted: false, walk: false };
+    if (!gm[gk]) gm[gk] = { sistem: 0, fisik: 0, counted: false, walk: false, batchless: !!(c && batchlessSet[c]) };
     const g = gm[gk];
     g.sistem += Number(r.stokSistem) || 0;
     if (hasStokValBackend(r.stokFisik)) { g.fisik += Number(r.stokFisik) || 0; g.counted = true; }
@@ -4051,9 +4137,9 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baseli
   });
 
   return rows.map(r => {
-    const gk = rowGroupKeyBackend(r);
+    const gk = rowGroupKeyBackend(r, batchlessSet);
     const g = gm[gk];
-    const wg = !!(g && g.walk);
+    const wg = !!(g && (g.walk || g.batchless));
     const own = hasStokValBackend(r.stokFisik);
     if (!own && !(wg && g.counted)) {
       r.selisih = '';
@@ -4111,9 +4197,10 @@ function handleSharedFinish(body, auth) {
   // Lampirkan anotasi alasan selisih & konfirmasi hitung ulang bila dikirim klien (tidak mengubah angka qty otoritatif).
   if (Array.isArray(finalRows) && body.rowAnnotations && typeof body.rowAnnotations === 'object') {
     const ann = body.rowAnnotations;
+    const annBatchlessSet = buildBatchlessCodeSetBackend(finalRows);
     finalRows.forEach(r => {
       const k = normKeyText(r['Material Code']) + '\u0001' + normKeyText(r['Batch']) + '\u0001' + normKeyText(r['Lokasi']);
-      const gk = 'grp\u0001' + rowGroupKeyBackend(r);
+      const gk = 'grp\u0001' + rowGroupKeyBackend(r, annBatchlessSet);
       const aLoc = ann[k];
       const aGrp = ann[gk];
       const a = (aLoc && typeof aLoc === 'object') ? aLoc : ((aGrp && typeof aGrp === 'object') ? aGrp : null);

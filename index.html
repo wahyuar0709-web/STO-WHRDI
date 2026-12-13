@@ -85,36 +85,49 @@
       </div>
       <div class="rail-title">RDI-STO<small>PT RAYARD DELI INDONESIA</small></div>
     </div>
-    <button type="button" class="bnav-item active" data-page="page-home" aria-current="page">
+    <button type="button" class="bnav-item active" data-page="page-home" aria-current="page" title="Beranda">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v10h12V10"/></svg>
       <span>Beranda</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-mutasi">
+    <button type="button" class="bnav-item admin-only-flex" data-page="page-mutasi" title="Mutasi Harian">
       <svg class="ic" viewBox="0 0 24 24"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/><path d="M18 7l-3 3"/><path d="M6 17l3-3"/></svg>
       <span>Mutasi</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-sampling">
+    <button type="button" class="bnav-item" data-page="page-sampling" title="Hitung STO">
       <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9z"/><path d="M8.5 11h7M8.5 14.5h7M8.5 18h4"/></svg>
       <span>Hitung</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-history">
+    <button type="button" class="bnav-item" data-page="page-history" title="Riwayat STO">
       <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 7v5l4 2"/></svg>
       <span>Riwayat</span>
     </button>
-    <button type="button" class="bnav-item" data-page="page-dashboard">
+    <button type="button" class="bnav-item" data-page="page-dashboard" title="Dasbor Operasional">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 19V9M10 19V5M16 19v-7M21 19H3"/></svg>
       <span>Dasbor</span>
     </button>
-    <button type="button" class="bnav-item bnav-rail-only" data-page="page-accounts">
+    <div class="rail-sep" aria-hidden="true"></div>
+    <div class="rail-group-label" aria-hidden="true">Kelola &amp; Sistem</div>
+    <button type="button" class="bnav-item bnav-rail-only admin-only-flex" data-page="page-upload" title="Upload Data Barang">
+      <svg class="ic" viewBox="0 0 24 24"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M4 17v2a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2"/></svg>
+      <span>Upload</span>
+    </button>
+    <button type="button" class="bnav-item bnav-rail-only" data-page="page-accounts" title="Pilih &amp; Kelola Gudang">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 21V9l8-5 8 5v12"/><path d="M9 21v-7h6v7"/></svg>
       <span>Gudang</span>
     </button>
-    <button type="button" class="bnav-item bnav-rail-only" data-page="page-settings">
+    <button type="button" class="bnav-item bnav-rail-only" data-page="page-settings" title="Pengaturan Aplikasi">
       <svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
       <span>Pengaturan</span>
     </button>
     <div class="rail-foot">
-      <button type="button" class="rail-theme-btn" id="rail-theme-btn" data-act="toggle-dark-mode" aria-pressed="false">
+      <button type="button" class="rail-user-btn" id="rail-user-btn" data-page="page-settings" title="Akun &amp; Pengaturan">
+        <span class="rail-user-avatar" id="rail-user-avatar" aria-hidden="true">RD</span>
+        <span class="rail-user-meta">
+          <span class="rail-user-name" id="rail-user-name">RDI-STO</span>
+          <span class="rail-user-role" id="rail-user-role">Operator</span>
+        </span>
+      </button>
+      <button type="button" class="rail-theme-btn" id="rail-theme-btn" data-act="toggle-dark-mode" aria-pressed="false" aria-label="Pindah ke Mode Malam" title="Pindah ke Mode Malam">
         <svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg>
         <span class="rail-theme-label">Mode Malam</span>
       </button>
@@ -141,7 +154,7 @@
           <button type="button" class="hdr-icon-btn hdr-mobile-only" id="hdr-theme-btn" data-act="toggle-dark-mode" title="Mode Malam / Terang" aria-label="Mode Malam / Terang" aria-pressed="false">
             <svg class="ic" viewBox="0 0 24 24"><path d="M20 14.5A8.5 8.5 0 1 1 9.5 4a7 7 0 0 0 10.5 10.5Z"/></svg>
           </button>
-          <button type="button" class="hdr-bell hdr-mobile-only" data-page="page-settings" title="Pengaturan &amp; Akun" aria-label="Pengaturan &amp; Akun">
+          <button type="button" class="hdr-icon-btn hdr-mobile-only" data-page="page-settings" title="Pengaturan &amp; Akun" aria-label="Pengaturan &amp; Akun">
             <svg class="ic" viewBox="0 0 24 24"><path d="M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.604.852.997 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1Z"/></svg>
           </button>
         </div>
@@ -179,7 +192,7 @@
               <span id="home-sync-status">Sinkron: Siap</span>
             </div>
             <div class="home-cta-row">
-              <button type="button" class="home-cta-btn" data-page="page-mutasi">
+              <button type="button" class="home-cta-btn admin-only-flex" data-page="page-mutasi">
                 <svg class="ic" viewBox="0 0 24 24"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/><path d="M18 7l-3 3"/><path d="M6 17l3-3"/></svg>
                 <span>Catat Mutasi</span>
               </button>
@@ -191,7 +204,7 @@
           </div>
 
           <!-- RINGKASAN MUTASI HARIAN GUDANG -->
-          <div id="home-mutasi-slot"></div>
+          <div id="home-mutasi-slot" class="admin-only"></div>
 
           <!-- LANJUTKAN HITUNGAN LOKAL -->
           <div id="home-resume-slot"></div>
@@ -296,12 +309,12 @@
 
     <!-- PAGE: SETTINGS -->
     <div id="page-settings" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Pengaturan Aplikasi</div>
       </div>
-      <div class="page-title">Pengaturan Aplikasi</div>
 
       <input type="hidden" id="cloud-sync-url" value="">
       <div id="cloud-sync-status" style="display:none"></div>
@@ -454,12 +467,12 @@
 
     <!-- PAGE: ADMIN - KELOLA OPERATOR -->
     <div id="page-admin-users" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar">
         <button type="button" class="btn-back" data-page="page-settings">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Kelola Operator</div>
       </div>
-      <div class="page-title">Kelola Operator</div>
 
       <div class="settings-section" style="margin-bottom:16px">
         <div class="settings-field">
@@ -495,12 +508,12 @@
 
     <!-- PAGE: ACCOUNTS (Master) -->
     <div id="page-accounts" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Pilih &amp; Kelola Gudang</div>
       </div>
-      <div class="page-title">Pilih &amp; Kelola Gudang</div>
       <div id="accounts-list"></div>
       <div id="accounts-pull-status" style="margin-bottom:10px"></div>
       <div id="accounts-admin-note" style="margin-bottom:10px"></div>
@@ -519,12 +532,12 @@
 
     <!-- PAGE: UPLOAD -->
     <div id="page-upload" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Upload Data Barang</div>
       </div>
-      <div class="page-title">Upload Data Barang</div>
       <div id="upload-admin-note" style="margin-bottom:10px"></div>
 
       <div class="acc-bar" id="upload-account-bar">
@@ -577,18 +590,18 @@
 
     <!-- PAGE: MUTASI HARIAN -->
     <div id="page-mutasi" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Buku Mutasi Harian</div>
       </div>
-      <div class="page-title">Buku Mutasi Harian</div>
       <div id="mut-root"></div>
     </div>
 
     <!-- PAGE: DASHBOARD STO -->
     <div id="page-dashboard" class="page">
-      <div class="topbar">
+      <div class="topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
@@ -599,12 +612,12 @@
 
     <!-- PAGE: RIWAYAT STO -->
     <div id="page-history" class="page">
-      <div class="topbar">
+      <div class="topbar subpage-topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
+        <div class="page-title">Riwayat STO</div>
       </div>
-      <div class="page-title">Riwayat STO</div>
       <div id="history-account-bar" class="acc-bar">
         <div class="acc-bar-dot" style="background:var(--blue)"></div>
         <div class="acc-bar-info"><div class="acc-bar-name" id="history-acc-name">Belum pilih gudang</div></div>
@@ -616,7 +629,7 @@
 
     <!-- PAGE: SAMPLING -->
     <div id="page-sampling" class="page">
-      <div class="topbar">
+      <div class="topbar topbar-root">
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
@@ -1080,6 +1093,37 @@
       </button>
     </div>
     <div class="modal-body" id="modal-stock-card-body"></div>
+  </div>
+</div>
+
+<!-- MODAL: RESET PASSWORD OPERATOR (ADMIN) -->
+<div id="modal-reset-pw" class="modal-overlay" data-backdrop-act="close-reset-pw">
+  <div class="modal-content" role="dialog" aria-modal="true" aria-labelledby="reset-pw-title">
+    <div class="modal-header">
+      <h2 id="reset-pw-title">Reset Password Akun</h2>
+      <button type="button" class="modal-close" data-act="close-reset-pw" aria-label="Tutup">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body">
+      <div style="font-size:13px;color:var(--tx2);margin-bottom:12px">
+        Akun target: <b id="reset-pw-user-label">-</b>
+      </div>
+      <input type="hidden" id="reset-pw-username">
+      <div class="settings-field">
+        <label class="settings-label" for="reset-pw-new">Password Baru *</label>
+        <input type="password" id="reset-pw-new" class="settings-input" autocomplete="new-password" placeholder="Minimal 8 karakter" data-enter-focus="reset-pw-confirm">
+      </div>
+      <div class="settings-field">
+        <label class="settings-label" for="reset-pw-confirm">Ulangi Password Baru *</label>
+        <input type="password" id="reset-pw-confirm" class="settings-input" autocomplete="new-password" placeholder="Ketik ulang password baru" data-enter-act="submit-reset-pw">
+      </div>
+      <span class="settings-hint">Menyimpan password baru otomatis mengeluarkan sesi login lama akun ini di semua perangkat.</span>
+      <div id="reset-pw-status" style="margin-top:10px"></div>
+      <button type="button" id="reset-pw-submit-btn" class="btn btn-primary" style="width:100%;margin-top:16px" data-act="submit-reset-pw">
+        Simpan Password Baru
+      </button>
+    </div>
   </div>
 </div>
 

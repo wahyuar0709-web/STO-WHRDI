@@ -7,6 +7,7 @@ const assert = require('assert');
 const crypto = require('crypto');
 const http = require('http');
 const net = require('net');
+const zlib = require('zlib');
 const { spawn } = require('child_process');
 
 const ROOT = path.resolve(__dirname, '..');
@@ -242,6 +243,11 @@ function createAppSandbox(options = {}) {
     document: documentStub,
     navigator: { onLine: true, userAgent: 'node-test' },
     localStorage: {
+      get length() { return lsStore.size; },
+      key: (i) => {
+        const keys = Array.from(lsStore.keys());
+        return i >= 0 && i < keys.length ? keys[i] : null;
+      },
       getItem: (k) => (lsStore.has(k) ? lsStore.get(k) : null),
       setItem: (k, v) => { lsStore.set(k, String(v)); },
       removeItem: (k) => { lsStore.delete(k); }
@@ -867,6 +873,8 @@ async function main() {
     });
 
     const initialUrl = vm.runInContext(`appState.config.cloudSyncUrl`, ctx);
+    assert.strictEqual(initialUrl, vm.runInContext(`CLOUD_URL`, ctx));
+    assert.strictEqual(ctx.isValidGasUrl(initialUrl), true);
     assert.notStrictEqual(initialUrl, 'https://evil.attacker.example/collect');
     assert.strictEqual(lsStore.get('sto_cloud_sync_url'), undefined);
 
@@ -1610,6 +1618,18 @@ async function main() {
       }
       const swRes = await httpGet('/sw.js');
       assert.ok(String(swRes.headers['cache-control'] || '').includes('no-store'));
+
+      const gzipRes = await new Promise((resolve, reject) => {
+        const req = http.get({ host: '127.0.0.1', port: testPort, path: '/js/features/sampling.js', headers: { 'Accept-Encoding': 'gzip' } }, res => {
+          const chunks = [];
+          res.on('data', c => chunks.push(c));
+          res.on('end', () => resolve({ status: res.statusCode, headers: res.headers, raw: Buffer.concat(chunks) }));
+        });
+        req.on('error', reject);
+      });
+      assert.strictEqual(gzipRes.status, 200);
+      assert.strictEqual(gzipRes.headers['content-encoding'], 'gzip', 'Express wajib mengirim Content-Encoding: gzip untuk aset JS besar');
+      assert.ok(zlib.gunzipSync(gzipRes.raw).toString('utf8').includes('shPersistQueue'));
 
       const cfgRes = await httpGet('/app-config.json');
       assert.strictEqual(cfgRes.status, 200);
@@ -2908,6 +2928,10 @@ async function main() {
     assert.ok(dom1.includes('1 Ulang'));
     assert.ok(dom1.includes('dash-lvl1-row dash-table-clickrow is-st-ok'));
     assert.ok(dom1.includes('is-alt'));
+    assert.ok(dom1.includes('<th class="num dash-col-num">Sistem</th>'));
+    assert.ok(dom1.includes('<th class="num dash-col-num">Fisik</th>'));
+    assert.ok(dom1.includes('<th class="num dash-col-num">Selisih</th>'));
+    assert.ok(dom1.includes('dash-diff-badge'));
     assert.ok(dom1.includes('Sistem &amp; Selisih'));
 
     // Sort by code_asc -> ITEM-001 first, qty_asc -> ITEM-002 (0) first, bins_desc / uncounted_desc -> ITEM-003 (2 bins, 1 uncounted)
@@ -2918,10 +2942,13 @@ async function main() {
     ctx.dashUpdateFilter({ sortBy: 'selisih_desc' }, true);
     assert.strictEqual(vm.runInContext(`_dash.lastFilteredOpItems[0].kode`, ctx), 'ITEM-001'); // |500 - 2| = 498
 
-    // Blind mode hides selisih_desc option, hides Sistem & Selisih cell & Ulang chip, & falls back safely to default
+    // Blind mode hides selisih_desc option, hides Sistem & Selisih columns/cell & Ulang chip, & falls back safely to default
     vm.runInContext(`appState.auth = { token: 't', username: 'op1', role: 'operator' }; appState.config.blindCount = true; renderDashboard();`, ctx);
     const blindDom = ensureEl('dashboard-root').innerHTML;
     assert.ok(!blindDom.includes('value="selisih_desc"'));
+    assert.ok(!blindDom.includes('<th class="num dash-col-num">Sistem</th>'));
+    assert.ok(!blindDom.includes('<th class="num dash-col-num">Selisih</th>'));
+    assert.ok(blindDom.includes('<th class="num dash-col-num">Qty Fisik</th>'));
     assert.ok(!blindDom.includes('Sistem &amp; Selisih'));
     assert.ok(!blindDom.includes('1 Ulang'));
     assert.strictEqual(vm.runInContext(`_dash.f.sortBy`, ctx), 'default');
@@ -3359,8 +3386,10 @@ async function main() {
     ctx.enterHistoryPage();
     assert.ok(ensureEl('history-list').innerHTML.includes('skeleton-card'), 'Riwayat harus tampil skeleton saat daftar gudang masih disinkron');
 
+    vm.runInContext(`appState.auth.role = 'admin';`, ctx);
     ctx.enterMutasiPage();
     assert.ok(ensureEl('mut-root').innerHTML.includes('skeleton-card'), 'Mutasi harus tampil skeleton saat daftar gudang masih disinkron');
+    vm.runInContext(`appState.auth.role = 'operator';`, ctx);
 
     ctx.renderSamplingGudangPicker(true);
     assert.ok(ensureEl('sampling-gudang-picker').innerHTML.includes('skeleton-card'), 'Sampling picker harus tampil skeleton saat daftar gudang masih disinkron');
@@ -3398,11 +3427,735 @@ async function main() {
     assert.ok(banner.classList.contains('is-visible') && banner.classList.contains('is-online'), 'Saat kembali online banner harus tampilkan status pemulihan singkat');
   });
 
+  await test('Reg-18 (Mass-Readiness P1): 30-min token cache, adminResetUserPassword + token revocation, StoSharedDB IDB & migration, Reset PW UI', async () => {
+    // 1. Backend: 30-min token cache (warmed on login) & adminResetUserPassword revokes active tokens
+    const { gasCtx } = createGasHarness({
+      _Users: [
+        ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'],
+        ['admin', '', '', 'admin', true, '2026-12-01T00:00:00Z'],
+        ['budi', '', '', 'operator', true, '2026-12-01T00:00:00Z']
+      ]
+    });
+    vm.runInContext(`
+      (() => {
+        const sh = getSS().getSheetByName('_Users');
+        const s1 = genSalt(); sh.getRange(2, 2).setValue(hashPw('AdminPass123', s1)); sh.getRange(2, 3).setValue(s1);
+        const s2 = genSalt(); sh.getRange(3, 2).setValue(hashPw('BudiPass123', s2)); sh.getRange(3, 3).setValue(s2);
+      })()
+    `, gasCtx);
+
+    assert.ok(vm.runInContext('TOKEN_CACHE_TTL_SEC', gasCtx) >= 1800, 'Token cache TTL minimal 30 menit (1800 detik)');
+
+    const adminLogin = JSON.parse(gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'login', username: 'admin', password: 'AdminPass123' }) } }).getContent());
+    const budiLogin = JSON.parse(gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'login', username: 'budi', password: 'BudiPass123' }) } }).getContent());
+    assert.strictEqual(adminLogin.ok, true);
+    assert.strictEqual(budiLogin.ok, true);
+
+    // Cache should already be warmed immediately on login
+    const warmedCache = vm.runInContext(`CacheService.getScriptCache().get('tok_' + ${JSON.stringify(budiLogin.token)})`, gasCtx);
+    assert.ok(warmedCache, 'Token cache harus langsung terisi saat login');
+
+    // Non-admin blocked from resetting passwords
+    const nonAdminReset = JSON.parse(gasCtx.doPost({
+      postData: { contents: JSON.stringify({ action: 'adminResetUserPassword', token: budiLogin.token, targetUsername: 'admin', newPassword: 'HackPassword99' }) }
+    }).getContent());
+    assert.strictEqual(nonAdminReset.ok, false);
+    assert.strictEqual(nonAdminReset.code, 'FORBIDDEN');
+
+    // Admin resets budi password -> old token revoked immediately & new password works
+    const resetRes = JSON.parse(gasCtx.doPost({
+      postData: { contents: JSON.stringify({ action: 'adminResetUserPassword', token: adminLogin.token, targetUsername: 'budi', newPassword: 'BudiBaru2026' }) }
+    }).getContent());
+    assert.strictEqual(resetRes.ok, true);
+    assert.strictEqual(resetRes.revokedTokens, 1);
+
+    const staleReq = JSON.parse(gasCtx.doPost({
+      postData: { contents: JSON.stringify({ action: 'getConfig', token: budiLogin.token }) }
+    }).getContent());
+    assert.strictEqual(staleReq.ok, false);
+    assert.strictEqual(staleReq.code, 'AUTH_EXPIRED', 'Token lama budi wajib ditolak setelah password direset');
+
+    const oldPwRetry = JSON.parse(gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'login', username: 'budi', password: 'BudiPass123' }) } }).getContent());
+    assert.strictEqual(oldPwRetry.ok, false);
+    const newPwLogin = JSON.parse(gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'login', username: 'budi', password: 'BudiBaru2026' }) } }).getContent());
+    assert.strictEqual(newPwLogin.ok, true);
+
+    // 2. Frontend: StoSharedDB migrates legacy localStorage sto_shq_* & keeps new writes out of localStorage
+    const legacyEntry = [{ eid: 'e_leg_1', code: 'SKU-LEG', qty: 9, op: 'budi', ts: '2026-12-11T10:00:00Z' }];
+    let resetApiBody = null;
+    const { ctx, ensureEl, lsStore } = createAppSandbox({
+      localStorage: {
+        sto_auth_token: 'adm-tok',
+        sto_auth_username: 'admin',
+        sto_auth_role: 'admin',
+        'sto_shq_SH-MIG_budi': JSON.stringify(legacyEntry)
+      },
+      fetch: async (_u, init) => {
+        const body = JSON.parse(init.body);
+        if (body.action === 'adminResetUserPassword') {
+          resetApiBody = body;
+          return { ok: true, json: async () => ({ ok: true, username: body.targetUsername, revokedTokens: 1 }) };
+        }
+        return { ok: true, json: async () => ({ ok: true, logs: [] }) };
+      }
+    });
+    await vm.runInContext(`StoSharedDB.preload()`, ctx);
+    assert.strictEqual(lsStore.has('sto_shq_SH-MIG_budi'), false, 'Data legacy sto_shq_* harus dihapus dari localStorage setelah migrasi ke IndexedDB');
+    const migrated = vm.runInContext(`StoSharedDB.getJson('sto_shq_SH-MIG_budi', [])`, ctx);
+    assert.strictEqual(migrated.length, 1);
+    assert.strictEqual(migrated[0].code, 'SKU-LEG');
+    assert.strictEqual(vm.runInContext(`StoSharedDB.getPendingCountForUser('budi')`, ctx), 1);
+
+    await vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'adm-tok', username: 'budi', role: 'operator' };
+        SH = { sid: 'SH-IDB', entries: new Map(), queue: new Map(), annotations: new Map(), master: [] };
+        SH.queue.set('e1', { eid: 'e1', code: 'SKU-1', qty: 5, op: 'budi' });
+        shPersistQueue();
+        SH.annotations.set('k1', { reasonCode: 'Selisih Kemasan' });
+        shSaveAnn();
+      })()
+    `, ctx);
+    assert.strictEqual(lsStore.has('sto_shq_SH-IDB_budi'), false, 'Antrean baru Sesi Bersama tidak boleh membebani localStorage');
+    assert.strictEqual(lsStore.has('sto_shann_SH-IDB_budi'), false, 'Anotasi Sesi Bersama tidak boleh membebani localStorage');
+    assert.strictEqual(vm.runInContext(`StoSharedDB.getJson('sto_shq_SH-IDB_budi', []).length`, ctx), 1);
+
+    // 3. Frontend UI: renderAdminUsers renders Reset PW button & submitResetPassword validates/calls API
+    vm.runInContext(`appState.auth = { token: 'adm-tok', username: 'admin', role: 'admin' };`, ctx);
+    ctx.renderAdminUsers([{ username: 'budi', role: 'operator', active: true }]);
+    const usersHtml = ensureEl('admin-users-list').innerHTML;
+    assert.ok(usersHtml.includes('data-act="open-reset-pw"'), 'Kelola Operator wajib menampilkan tombol Reset PW');
+    assert.ok(usersHtml.includes('data-user="budi"'));
+
+    ctx.openResetPasswordModal('budi');
+    assert.strictEqual(ensureEl('reset-pw-username').value, 'budi');
+    ensureEl('reset-pw-new').value = 'PasswordBaru123';
+    ensureEl('reset-pw-confirm').value = 'PasswordBaru123';
+    await ctx.submitResetPassword();
+    assert.ok(resetApiBody && resetApiBody.targetUsername === 'budi' && resetApiBody.newPassword === 'PasswordBaru123');
+    assert.strictEqual(ensureEl('modal-reset-pw').classList.contains('open'), false);
+  });
+
+  await test('Reg-19 (Counting Pace Analytics): rata-rata waktu per item & per lokasi in storage, Audit Report, & Dashboard', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+
+    // 1. Direct helpers: formatPaceDurationId, calcCountingPaceMetrics, multi-session isolation, overnight gap cap
+    const helperRes = vm.runInContext(`
+      (() => {
+        const pace1 = calcCountingPaceMetrics([{
+          cutOffAt: '2026-12-10T09:00:00Z',
+          tsList: ['2026-12-10T09:01:00Z', '2026-12-10T09:02:00Z', '2026-12-10T09:03:00Z', '2026-12-10T09:04:00Z'],
+          itemCount: 4,
+          locCount: 2
+        }]);
+        const multiPace = calcCountingPaceMetrics([
+          {
+            cutOffAt: '2026-12-01T09:00:00Z',
+            tsList: ['2026-12-01T09:05:00Z', '2026-12-01T09:10:00Z'],
+            itemCount: 2,
+            locCount: 1
+          },
+          {
+            cutOffAt: '2026-12-10T10:00:00Z',
+            tsList: ['2026-12-10T10:05:00Z', '2026-12-10T10:10:00Z'],
+            itemCount: 2,
+            locCount: 1
+          }
+        ]);
+        const singleNoCutoff = calcCountingPaceMetrics([{
+          tsList: ['2026-12-10T09:01:00Z'],
+          itemCount: 1,
+          locCount: 1
+        }]);
+        return { pace1, multiPace, singleNoCutoff, fmt0: formatPaceDurationId(0) };
+      })()
+    `, ctx);
+
+    assert.strictEqual(helperRes.pace1.activeMs, 240000);
+    assert.strictEqual(helperRes.pace1.avgMsPerItem, 60000);
+    assert.strictEqual(helperRes.pace1.avgPerItemLabel, '1 mnt');
+    assert.strictEqual(helperRes.pace1.avgPerLocLabel, '2 mnt');
+    assert.strictEqual(helperRes.multiPace.activeMs, 1200000); // 10m + 10m = 20m (NOT 9 days!)
+    assert.strictEqual(helperRes.multiPace.avgPerItemLabel, '5 mnt');
+    assert.strictEqual(helperRes.multiPace.avgPerLocLabel, '10 mnt');
+    assert.strictEqual(helperRes.singleNoCutoff.hasMeasure, false);
+    assert.strictEqual(helperRes.singleNoCutoff.avgPerItemLabel, '–');
+    assert.strictEqual(helperRes.fmt0, '–');
+
+    // 2. Audit Report (buildStoAuditData + renderStoAuditReport) & Dashboard (renderDashboard)
+    const domRes = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'admin', role: 'admin' };
+        appState.accounts = [{ id: 'g1', name: 'Gudang Pace', sheetName: 'Gudang_Pace' }];
+        appState.rows = [
+          { 'Material Code': 'P-1', 'Material Name': 'Baut', Lokasi: 'RAK-1', Unit: 'Pcs', stokSistem: 10, stokFisik: '' }
+        ];
+        updateStokFisik(0, 10);
+        const hasStampedTs = !!appState.rows[0].countedAt;
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+
+        const rptRows = [
+          { 'Material Code': 'M1', 'Material Name': 'Item 1', Lokasi: 'RAK-A', Unit: 'Pcs', stokSistem: 10, stokFisik: 10, countedBy: 'budi', countedAt: '2026-12-10T09:01:00Z' },
+          { 'Material Code': 'M2', 'Material Name': 'Item 2', Lokasi: 'RAK-A', Unit: 'Pcs', stokSistem: 10, stokFisik: 10, countedBy: 'budi', countedAt: '2026-12-10T09:02:00Z' },
+          { 'Material Code': 'M3', 'Material Name': 'Item 3', Lokasi: 'RAK-B', Unit: 'Pcs', stokSistem: 10, stokFisik: 10, countedBy: 'sari', countedAt: '2026-12-10T09:04:00Z' },
+          { 'Material Code': 'M4', 'Material Name': 'Item 4', Lokasi: 'RAK-B', Unit: 'Pcs', stokSistem: 10, stokFisik: 10, countedBy: 'sari', countedAt: '2026-12-10T09:06:00Z' }
+        ];
+        const rptMeta = { warehouseName: 'Gudang Pace', sheetName: 'Gudang_Pace', status: 'shared', blindMask: true, cutOffAt: '2026-12-10T09:00:00Z', updatedAt: '2026-12-10T09:06:00Z' };
+        const audit = buildStoAuditData(rptRows, rptMeta);
+        renderStoAuditReport('sd-body', rptRows, rptMeta, {});
+        const rptHtml = document.getElementById('sd-body').innerHTML;
+
+        _dash.warehouseKey = 'Gudang_Pace';
+        _dash.f.scopeMode = 'latest';
+        _dash.sessions = [
+          { sessionId: 'S-PACE-1', sheetName: 'Gudang_Pace', status: 'final', dateKey: '2026-12-10', updatedAt: '2026-12-10T09:06:00Z', docConfig: { cutOffAt: '2026-12-10T09:00:00Z' } }
+        ];
+        _dash.cache.set('S-PACE-1', {
+          sessionId: 'S-PACE-1', sheetName: 'Gudang_Pace', status: 'final', dateKey: '2026-12-10',
+          updatedAt: '2026-12-10T09:06:00Z', docConfig: { cutOffAt: '2026-12-10T09:00:00Z' }, rows: rptRows
+        });
+        renderDashboard();
+        const dashHtml = document.getElementById('dashboard-root').innerHTML;
+        const copySummary = _dash.lastSummaryText || '';
+        if (typeof stopSamplingVisibilityRefresh === 'function') stopSamplingVisibilityRefresh();
+        if (typeof stopHomeLivePoll === 'function') stopHomeLivePoll();
+        return { hasStampedTs, auditPace: audit.pace, rptHtml, dashHtml, copySummary };
+      })()
+    `, ctx);
+
+    assert.strictEqual(domRes.hasStampedTs, true);
+    assert.strictEqual(domRes.auditPace.activeMs, 360000); // 6 min
+    assert.strictEqual(domRes.auditPace.avgPerItemLabel, '1 mnt 30 dtk'); // 360s / 4
+    assert.strictEqual(domRes.auditPace.avgPerLocLabel, '3 mnt'); // 360s / 2
+    assert.ok(domRes.rptHtml.includes('Rata-rata / Item: <b>1 mnt 30 dtk</b>'));
+    assert.ok(domRes.rptHtml.includes('Rata-rata / Lokasi: <b>3 mnt</b>'));
+    assert.ok(domRes.rptHtml.includes('Durasi 1 mnt (~30 dtk/item)')); // RAK-A local span
+    assert.ok(domRes.dashHtml.includes('Rata-rata / Item: <b>1 mnt 30 dtk</b>'));
+    assert.ok(domRes.dashHtml.includes('Rata-rata / Lokasi: <b>3 mnt</b>'));
+    assert.ok(domRes.copySummary.includes('Rata-rata Hitung: 1 mnt 30 dtk/item · 3 mnt/lokasi'));
+  });
+
+  await test('Reg-20 (Operator Mutasi Guard): hides Mutasi nav/home CTA/ledger prompts for operator & preserves full access for admin', async () => {
+    const html = readRel('index.html');
+    const css = readRel('styles/app.css');
+    assert.ok(/<button[^>]*class="bnav-item admin-only-flex"[^>]*data-page="page-mutasi"/.test(html), 'Nav Mutasi wajib memiliki admin-only-flex');
+    assert.ok(/<button[^>]*class="home-cta-btn admin-only-flex"[^>]*data-page="page-mutasi"/.test(html), 'Tombol Home Catat Mutasi wajib memiliki admin-only-flex');
+    assert.ok(/<div id="home-mutasi-slot" class="admin-only"><\/div>/.test(html), 'Slot Buku Mutasi Home wajib memiliki class admin-only');
+    assert.ok(css.includes('body:not(.is-admin) .bottom-nav{grid-template-columns:repeat(4,minmax(0,1fr))}'));
+    assert.ok(css.includes('body:not(.is-admin) .home-cta-row{grid-template-columns:1fr}'));
+
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('page-home');
+    ensureEl('page-mutasi');
+
+    // Operator: body not is-admin, home-mutasi-slot stays empty, showPage('page-mutasi') redirects to page-home, item detail hides smp-ledger-box
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'budi', role: 'operator' };
+      appState.currentAccount = { id: 'a1', name: 'Gudang 1', sheetName: 'Gudang_1' };
+      appState.rows = [{ 'Material Code': 'SKU-1', 'Material Name': 'Item 1', Lokasi: 'R1', stokSistem: 10, stokMaster: 5, mutCount: 1, mutNet: 5, mutSummary: '+5 IN', stokFisik: '' }];
+      syncRoleBodyClass();
+      showPage('page-mutasi');
+    `, ctx);
+    await ctx.renderHomeMutasiSlot(false);
+    await ctx.enterMutasiPage();
+    assert.strictEqual(vm.runInContext(`document.body.classList.contains('is-admin')`, ctx), false);
+    assert.strictEqual(ensureEl('page-mutasi').classList.contains('active'), false);
+    assert.strictEqual(ensureEl('home-mutasi-slot').innerHTML, '');
+    const opItemDetail = vm.runInContext(`renderItemDetailPanel(0)`, ctx);
+    assert.strictEqual(opItemDetail.includes('smp-ledger-box'), false);
+
+    // Admin: body gets is-admin, home-mutasi-slot renders Buku Mutasi, page-mutasi opens, item detail keeps ledger box
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'admin', role: 'admin' };
+      syncRoleBodyClass();
+      showPage('page-mutasi');
+    `, ctx);
+    await ctx.renderHomeMutasiSlot(false);
+    assert.strictEqual(vm.runInContext(`document.body.classList.contains('is-admin')`, ctx), true);
+    assert.strictEqual(ensureEl('page-mutasi').classList.contains('active'), true);
+    assert.ok(ensureEl('home-mutasi-slot').innerHTML.includes('Buku Mutasi'));
+    const admItemDetail = vm.runInContext(`renderItemDetailPanel(0)`, ctx);
+    assert.strictEqual(admItemDetail.includes('smp-ledger-box'), true);
+    if (typeof ctx.stopSamplingVisibilityRefresh === 'function') ctx.stopSamplingVisibilityRefresh();
+    if (typeof ctx.stopHomeLivePoll === 'function') ctx.stopHomeLivePoll();
+  });
+
+  await test('Reg-21 (Smooth STO Progress Animation): immediate progress update, advance glow class, fractional width & CSS transitions', () => {
+    const css = readRel('styles/app.css');
+    assert.ok(css.includes('@keyframes progAdvanceSweep'), 'CSS harus mendefinisikan @keyframes progAdvanceSweep');
+    assert.ok(css.includes('transition:width .52s cubic-bezier(.22,1,.36,1)'), 'CSS .smp-prog-fill harus punya transisi width halus');
+    assert.ok(css.includes('transition:width .46s cubic-bezier(.22,1,.36,1)'), 'CSS .smp-zone-meter>i harus punya transisi width halus');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const fillEl = ensureEl('smp-prog-fill');
+    const trackEl = ensureEl('smp-prog-track');
+    fillEl.parentElement = trackEl;
+    const lblEl = ensureEl('smp-prog-label');
+
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'budi', role: 'operator' };
+      appState.sessionId = 'S-ANIM-1';
+      appState.rows = [
+        { 'Material Code': 'A1', 'Material Name': 'Item 1', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 5, stokFisik: '' },
+        { 'Material Code': 'A2', 'Material Name': 'Item 2', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 5, stokFisik: '' },
+        { 'Material Code': 'A3', 'Material Name': 'Item 3', Lokasi: 'R2', Unit: 'Pcs', stokSistem: 5, stokFisik: '' }
+      ];
+      updateSamplingStatsUi(appState.rows);
+    `, ctx);
+
+    assert.strictEqual(fillEl.style.width, '0%');
+    assert.strictEqual(fillEl.classList.contains('is-advancing'), false, 'Render awal sesi tidak boleh memicu is-advancing');
+
+    vm.runInContext(`updateStokFisik(0, 5);`, ctx);
+    assert.strictEqual(fillEl.style.width, '33.3%');
+    assert.strictEqual(fillEl.classList.contains('is-advancing'), true, 'Menyelesaikan hitungan item harus memicu kelas is-advancing secara langsung');
+    assert.strictEqual(trackEl.classList.contains('is-advancing'), true);
+    assert.strictEqual(lblEl.textContent, '33% selesai (1/3)');
+
+    // Complete remaining items -> reaches 100% done state
+    vm.runInContext(`updateStokFisik(1, 5); updateStokFisik(2, 5);`, ctx);
+    assert.strictEqual(fillEl.style.width, '100%');
+    assert.strictEqual(fillEl.classList.contains('done'), true);
+    assert.strictEqual(trackEl.classList.contains('is-done'), true);
+
+    vm.runInContext(`
+      clearTimeout(_progAdvanceTimer);
+      clearTimeout(_localTimer);
+      clearTimeout(samplingSaveTimer);
+      _savePending = false;
+    `, ctx);
+  });
+
+  await test('Reg-22 (Batchless Master + Batch Field Counting): core eval, Mode Daftar/Jalan, Sesi Bersama & Code.gs, Audit/PDF/Excel/ERP, Dashboard & Blind Count', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    const pdfTexts = [];
+    const xlsxBooks = [];
+    ctx.jspdf = {
+      jsPDF: function MockPdf() {
+        return {
+          internal: { pageSize: { getWidth: () => 297, getHeight: () => 210 } },
+          setFont() {}, setFontSize() {}, setTextColor() {}, setFillColor() {}, setDrawColor() {},
+          rect() {}, roundedRect() {}, line() {}, getTextWidth: (s) => String(s || '').length * 1.5,
+          text(t) { pdfTexts.push(String(t)); },
+          addPage() {},
+          getNumberOfPages: () => 1,
+          setPage() {},
+          save() {}
+        };
+      }
+    };
+    ctx.XLSX = {
+      utils: {
+        book_new: () => ({ SheetNames: [], Sheets: {} }),
+        aoa_to_sheet: (aoa) => ({ aoa }),
+        book_append_sheet: (wb, ws, n) => { wb.SheetNames.push(n); wb.Sheets[n] = ws; }
+      },
+      writeFile: (wb, fn) => xlsxBooks.push({ wb, fn })
+    };
+
+    // 1. Mixed warehouse: SKU-A (batchless across R1=60, R2=40) + SKU-B (has master batches B-A=50, B-B=50)
+    const walkRes = await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 't', username: 'budi', role: 'operator' };
+        appState.accounts = [{ id: 'g1', name: 'Gudang Batchless', sheetName: 'Gudang_BL' }];
+        appState.currentAccount = appState.accounts[0];
+        appState.sessionId = 'S-BL-1';
+        appState.sessionDocConfig = { status: 'draft', tolerancePercent: 2, blindCount: false };
+        appState.rows = [
+          { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R1', Batch: '', Unit: 'Pcs', stokSistem: 60, stokFisik: '' },
+          { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R2', Batch: '', Unit: 'Pcs', stokSistem: 40, stokFisik: '' },
+          { 'Material Code': 'SKU-B', 'Material Name': 'Mur Karet', Lokasi: 'R1', Batch: 'B-A', Unit: 'Pcs', stokSistem: 50, stokFisik: 50 },
+          { 'Material Code': 'SKU-B', 'Material Name': 'Mur Karet', Lokasi: 'R1', Batch: 'B-B', Unit: 'Pcs', stokSistem: 50, stokFisik: 50 }
+        ];
+        invalidateGroups();
+
+        // Mode Jalan: enter B-01=60 & B-02=40 at R1 (relocated from R2 into R1, both with distinct batches)
+        walkMode = true;
+        walkSel = { code: 'SKU-A', name: 'Baut Baja', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-01';
+        document.getElementById('wk-lok').value = 'R1';
+        document.getElementById('wk-qty').value = '60';
+        await walkSave();
+
+        walkSel = { code: 'SKU-A', name: 'Baut Baja', spek: '', unit: 'Pcs', supplier: '' };
+        document.getElementById('wk-batch').value = 'B-02';
+        document.getElementById('wk-lok').value = 'R1';
+        document.getElementById('wk-qty').value = '40';
+        await walkSave();
+
+        const units = evalUnits(appState.rows, 2);
+        const ira = computeIRA(appState.rows, 2, units);
+        const prog = computeRakProgress(appState.rows);
+        const sc = scopedCounts(appState.rows);
+        const sm = sessionSummary(appState.rows, 2);
+        const hintHtml = (() => {
+          walkSel = { code: 'SKU-A', name: 'Baut Baja', spek: '', unit: 'Pcs', supplier: '' };
+          document.getElementById('wk-batch').value = 'B-03';
+          walkBatchHint();
+          return document.getElementById('wk-bhint').innerHTML;
+        })();
+
+        // Mode Daftar rendering: collapsed 1 card per SKU-A + expanded breakdown
+        walkMode = false;
+        renderSamplingList();
+        const collapsedHtml = document.getElementById('sampling-list').innerHTML;
+        const gkA = materialGroupKey(appState.rows[0], 0);
+        expandedGroups.add(gkA);
+        renderSamplingList();
+        const expandedHtml = document.getElementById('sampling-list').innerHTML;
+        const wkLogHtml = (() => {
+          renderWalkLog();
+          return document.getElementById('wk-log').innerHTML;
+        })();
+
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return {
+          rowCount: appState.rows.length,
+          unitsCount: units.length,
+          skuAUnit: units.find(u => u.r['Material Code'] === 'SKU-A'),
+          ira,
+          prog,
+          sc,
+          sm,
+          hintHtml,
+          collapsedHtml,
+          expandedHtml,
+          wkLogHtml
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(walkRes.rowCount, 6, 'Walk Mode wajib membuat 2 baris baru B-01 & B-02 tanpa menimpa baris master');
+    assert.strictEqual(walkRes.unitsCount, 3, 'SKU-A digabung jadi 1 unit, SKU-B tetap 2 unit terpisah per batch');
+    assert.strictEqual(walkRes.skuAUnit.r.stokSistem, 100);
+    assert.strictEqual(walkRes.skuAUnit.r.stokFisik, 100);
+    assert.strictEqual(walkRes.skuAUnit.c.status, 'match');
+    assert.strictEqual(walkRes.ira.ira, 100);
+    assert.strictEqual(walkRes.sm.counted, 3);
+    assert.strictEqual(walkRes.sm.pending, 0);
+    assert.strictEqual(walkRes.prog.doneRacks, 2, 'Semua rak master tanpa batch (R1 & R2) terhitung selesai saat batch fisik selesai');
+    assert.strictEqual(walkRes.sc.pending, 0);
+    assert.ok(walkRes.hintHtml.includes('digabung ke total kode barang ini'));
+    assert.ok(walkRes.collapsedHtml.includes('Buka rincian') || walkRes.collapsedHtml.includes('2 batch'));
+    assert.ok(walkRes.expandedHtml.includes('Gabungan Barang:') && walkRes.expandedHtml.includes('Master Tanpa Batch · Digabung'));
+    assert.ok(walkRes.wkLogHtml.includes('B-01') && walkRes.wkLogHtml.includes('B-02'));
+
+    // 2. Mode Daftar "+ Tambah Batch Baru" preserves batchless master + sums cleanly
+    const listAddRes = vm.runInContext(`
+      (() => {
+        appState.rows = [
+          { 'Material Code': 'SKU-L', 'Material Name': 'Oli Mesin', Lokasi: 'R-OLI', Batch: '', Unit: 'Ltr', stokSistem: 50, stokFisik: '' }
+        ];
+        invalidateGroups();
+        addNewBatchForGroup(0);
+        appState.rows[1]['Batch'] = 'LOT-1';
+        appState.rows[1]['Lokasi'] = 'R-OLI';
+        appState.rows[1].stokFisik = 20;
+        addNewBatchForGroup(0);
+        appState.rows[2]['Batch'] = 'LOT-2';
+        appState.rows[2]['Lokasi'] = 'R-OLI';
+        appState.rows[2].stokFisik = 30;
+        invalidateGroups();
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        const u = evalUnits(appState.rows, 2);
+        return { len: u.length, sis: u[0].r.stokSistem, fis: u[0].r.stokFisik, status: u[0].c.status };
+      })()
+    `, ctx);
+    assert.strictEqual(listAddRes.len, 1);
+    assert.strictEqual(listAddRes.sis, 50);
+    assert.strictEqual(listAddRes.fis, 50);
+    assert.strictEqual(listAddRes.status, 'match');
+
+    // 3. Audit Report + PDF + Excel (2 sheets) + ERP Reconcile + Dashboard + Blind Count
+    const reportRows = [
+      { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R1', Batch: '', Unit: 'Pcs', stokSistem: 60, stokMaster: 60, stokFisik: '' },
+      { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R2', Batch: '', Unit: 'Pcs', stokSistem: 40, stokMaster: 40, stokFisik: '' },
+      { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R1', Batch: 'B-01', Unit: 'Pcs', stokSistem: 0, stokMaster: 0, stokFisik: 60, rakAdded: true, countedBy: 'budi', countedAt: '2026-12-12T08:00:00Z' },
+      { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R1', Batch: 'B-02', Unit: 'Pcs', stokSistem: 0, stokMaster: 0, stokFisik: 40, rakAdded: true, countedBy: 'budi', countedAt: '2026-12-12T08:01:00Z' }
+    ];
+    vm.runInContext(`appState.rows = ${JSON.stringify(reportRows)}; invalidateGroups();`, ctx);
+    const audit = vm.runInContext(`buildStoAuditData(appState.rows, { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final', operator: 'budi' })`, ctx);
+    assert.strictEqual(audit.itemSummaries.length, 1);
+    assert.strictEqual(audit.itemSummaries[0].sistem, 100);
+    assert.strictEqual(audit.itemSummaries[0].fisik, 100);
+    assert.strictEqual(audit.itemSummaries[0].selisih, 0);
+    assert.strictEqual(audit.itemSummaries[0].statusKey, 'match');
+    assert.strictEqual(audit.itemSummaries[0].batchLabel, 'B-01, B-02');
+    assert.strictEqual(audit.counts.pending, 0);
+    assert.strictEqual(audit.items[0].isBatchlessMasterCovered, true);
+    assert.strictEqual(audit.items[0].notFoundAtLoc, false);
+
+    ctx.renderStoAuditReport('sd-body', vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' }, {});
+    const rptHtml = ensureEl('sd-body').innerHTML;
+    assert.ok(rptHtml.includes('Ringkasan Evaluasi per Barang (SKU)'));
+    assert.ok(rptHtml.includes('B-01, B-02'));
+    assert.ok(rptHtml.includes('Master tanpa batch (digabung ke rincian batch)'));
+
+    await ctx.exportPdf(vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' });
+    assert.ok(pdfTexts.some(t => t.includes('1. Ringkasan Evaluasi per Barang (SKU)')));
+    assert.ok(pdfTexts.some(t => t.includes('2. Rincian per Batch & Lokasi')));
+    assert.ok(pdfTexts.includes('B-01, B-02'));
+
+    await ctx.exportExcel(vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' });
+    await ctx.exportErpReconciliationExcel(vm.runInContext(`appState.rows`, ctx), { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final' });
+    assert.strictEqual(xlsxBooks[0].wb.SheetNames[0], 'Ringkasan per Barang');
+    assert.strictEqual(xlsxBooks[0].wb.SheetNames[1], 'Rincian Batch & Lokasi');
+    assert.strictEqual(xlsxBooks[1].wb.Sheets['Usulan Adjustment ERP'].aoa.slice(4).length, 0, 'Total fisik == total master sehingga tidak ada baris adjustment ERP palsu (-100)');
+
+    // Dashboard Operational Model for batchless multi-rack item
+    const dashRes = vm.runInContext(`
+      (() => {
+        const auditItems = buildStoAuditData(appState.rows, { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'final', operator: 'budi' }).items;
+        const m = dashBuildOperationalModel(auditItems.map((it, idx) => ({ ...it, _rawRow: appState.rows[idx], sessionId: 'S-BL-1', sessionStatus: 'final' })), { blindContext: false });
+        return { sku: m.items[0], kpis: m.kpis };
+      })()
+    `, ctx);
+    assert.strictEqual(dashRes.sku.itemStatus, 'COUNTED_WITH_QTY');
+    assert.strictEqual(dashRes.sku.totalSistem, 100);
+    assert.strictEqual(dashRes.sku.totalFisik, 100);
+    assert.strictEqual(dashRes.sku.netSelisih, 0);
+    assert.strictEqual(dashRes.kpis.uncountedBins, 0);
+    assert.deepStrictEqual(Array.from(dashRes.sku.batches).sort(), ['B-01', 'B-02']);
+
+    // Blind Count masking check on itemSummaries & Excel export
+    const blindAudit = vm.runInContext(`buildStoAuditData(appState.rows, { warehouseName: 'Gudang Batchless', sheetName: 'Gudang_BL', status: 'draft', blindMask: true, operator: 'budi' })`, ctx);
+    assert.strictEqual(blindAudit.itemSummaries[0].sistem, null);
+    assert.strictEqual(blindAudit.itemSummaries[0].selisih, null);
+    assert.strictEqual(blindAudit.itemSummaries[0].fisik, 100);
+    assert.strictEqual(blindAudit.itemSummaries[0].statusKey, 'blind');
+
+    // 4. Backend Code.gs: computeSessionStats + shBuildAuthoritativeRows + _Hasil_STO + client shRebuild
+    const { gasCtx, ss } = createGasHarness({
+      _Config: [['key', 'value'], ['blindCount', 'false'], ['tolerancePercent', '2'], ['requireTag', 'false']],
+      _Users: [['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt']],
+      _Accounts: [['id', 'name', 'sheetName', 'createdAt', 'createdBy'], ['acc-bl', 'Gudang BL', 'Gudang_BL', '2026-12-10T00:00:00Z', 'admin']],
+      Gudang_BL: [
+        ['Material Code', 'Material Name', 'Spesifikasi', 'Unit', 'Supplier', 'Batch', 'Lokasi', 'Tanggal Kedatangan', 'Stok Inventory'],
+        ['SKU-A', 'Baut Baja', 'M8', 'Pcs', 'Supp1', '', 'R1', '', 60],
+        ['SKU-A', 'Baut Baja', 'M8', 'Pcs', 'Supp1', '', 'R2', '', 40]
+      ],
+      _Counts: [
+        ['entryId', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'deviceId', 'deleted', 'op', 'ts', 'tagNo'],
+        ['e1', 'SH-BL-1', 1, 'SKU-A', 'Baut Baja', 'M8', 'Pcs', 'Supp1', 'B-01', 'R1', 60, '', 'd1', 'no', 'budi', '2026-12-12T08:00:00Z', 'TAG-1'],
+        ['e2', 'SH-BL-1', 2, 'SKU-A', 'Baut Baja', 'M8', 'Pcs', 'Supp1', 'B-02', 'R1', 40, '', 'd2', 'no', 'sari', '2026-12-12T08:01:00Z', 'TAG-2']
+      ]
+    });
+    const gasRes = vm.runInContext(`
+      (() => {
+        const authRows = shBuildAuthoritativeRows('Gudang_BL', 'SH-BL-1', 2);
+        const stats = computeSessionStats(authRows, 2);
+        syncReadableSessionOutputs('FINAL_SH-BL-1', 'Gudang_BL', 'final', { operator: 'admin', tolerancePercent: 2, samplingType: 'shared' }, authRows, '2026-12-12T08:05:00Z', { operator: 'admin', samplingType: 'shared' });
+        const resSheet = getSS().getSheetByName('_Hasil_STO');
+        const resVals = resSheet ? resSheet.getDataRange().getValues() : [];
+        return { authLen: authRows.length, authStatuses: authRows.map(r => r.status), stats, resRow: resVals[1] || [] };
+      })()
+    `, gasCtx);
+    assert.strictEqual(gasRes.authLen, 4);
+    assert.ok(gasRes.authStatuses.every(st => st === 'match'), 'Seluruh baris SKU-A (termasuk master R1/R2) dievaluasi match saat total fisik == total sistem');
+    assert.strictEqual(gasRes.stats.total, 1);
+    assert.strictEqual(gasRes.stats.counted, 1);
+    assert.strictEqual(gasRes.stats.match, 1);
+    assert.strictEqual(gasRes.stats.ira, 100);
+    assert.strictEqual(gasRes.resRow[9], 'B-01, B-02', '_Hasil_STO wajib menggabungkan batch fisik ke kolom Batch');
+    assert.strictEqual(gasRes.resRow[12], 100);
+    assert.strictEqual(gasRes.resRow[13], 100);
+    assert.strictEqual(gasRes.resRow[14], 0);
+
+    // Client shRebuild consistency
+    const shClientRes = vm.runInContext(`
+      (() => {
+        appState.shared = true;
+        SH = {
+          sid: 'SH-BL-C',
+          master: [
+            { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R1', Batch: '', Unit: 'Pcs', stokSistem: 60 },
+            { 'Material Code': 'SKU-A', 'Material Name': 'Baut Baja', Lokasi: 'R2', Batch: '', Unit: 'Pcs', stokSistem: 40 }
+          ],
+          entries: new Map([
+            ['e1', { eid: 'e1', code: 'SKU-A', name: 'Baut Baja', batch: 'B-01', lokasi: 'R1', qty: 60, op: 'budi', ts: '2026-12-12T08:00:00Z' }],
+            ['e2', { eid: 'e2', code: 'SKU-A', name: 'Baut Baja', batch: 'B-02', lokasi: 'R1', qty: 40, op: 'sari', ts: '2026-12-12T08:01:00Z' }]
+          ]),
+          queue: new Map(),
+          annotations: new Map(),
+          recent: []
+        };
+        shRebuild();
+        const sm = sessionSummary(appState.rows, 2);
+        SH = null;
+        appState.shared = false;
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return { len: appState.rows.length, sm };
+      })()
+    `, ctx);
+    assert.strictEqual(shClientRes.len, 4);
+    assert.strictEqual(shClientRes.sm.total, 1);
+    assert.strictEqual(shClientRes.sm.counted, 1);
+    assert.strictEqual(shClientRes.sm.pending, 0);
+    assert.strictEqual(shClientRes.sm.diffs.length, 0);
+    assert.strictEqual(shClientRes.sm.ira, 100);
+
+    // 5. Admin upload sum-by-item (aggregateMasterRowsByCode + onStdUploadSumToggle) + Operator quick batch entry
+    const uploadAndOpRes = vm.runInContext(`
+      (() => {
+        const rawBatchRows = [
+          { 'Material Code': 'SKU-SUM', 'Material Name': 'Mur M10', 'Spesifikasi': 'SS304', 'Kategori': 'Fastener', 'Batch': 'B-OLD1', 'Lokasi': 'R1', 'Stok Inventory': 60, 'Unit': 'Pcs', 'Supplier': 'S1' },
+          { 'Material Code': 'SKU-SUM', 'Material Name': 'Mur M10', 'Spesifikasi': 'SS304', 'Kategori': 'Fastener', 'Batch': 'B-OLD2', 'Lokasi': 'R1', 'Stok Inventory': 40, 'Unit': 'Pcs', 'Supplier': 'S1' }
+        ];
+        _stdUploadState = {
+          fileName: 'Master_Sum.xlsx',
+          rawData: rawBatchRows,
+          header: ['Material Code', 'Material Name', 'Spesifikasi', 'Kategori', 'Batch', 'Lokasi', 'Stok Inventory', 'Unit', 'Supplier'],
+          sumByCode: false
+        };
+        onStdUploadSumToggle(true);
+        const uploaded = (appState.excelData || []).slice();
+        resetUploadState();
+
+        // Operator counts summed row in Mode Daftar: inline batch input + addNewBatchForGroup
+        appState.shared = false;
+        appState.rows = uploaded.map(r => ({ ...r, stokSistem: Number(r['Stok Inventory']) || 0, stokFisik: '' }));
+        invalidateGroups();
+        const qHtml = renderQuickRow(0);
+        updateItemField(0, 'Batch', 'B-01');
+        updateStokFisik(0, '60');
+        addNewBatchForGroup(0);
+        const newRowLok = appState.rows[1]['Lokasi'];
+        updateItemField(1, 'Batch', 'B-02');
+        updateStokFisik(1, '40');
+        const iraAfter = computeIRA(appState.rows, 2);
+        const evalAfter = evalUnits(appState.rows, 2);
+
+        // Sesi Bersama Mode Daftar: commitItemField migrates entry when Batch is edited after Qty
+        appState.shared = true;
+        const meName = shMe() || 'budi';
+        if (!appState.auth.username) appState.auth.username = meName;
+        SH = {
+          sid: 'SH-SUM-1',
+          master: uploaded.map(r => ({ ...r, stokSistem: Number(r['Stok Inventory']) || 0 })),
+          entries: new Map(),
+          queue: new Map(),
+          annotations: new Map(),
+          recent: []
+        };
+        const initEid = shEid(meName, 'SKU-SUM', '', 'R1');
+        SH.entries.set(initEid, { eid: initEid, code: 'SKU-SUM', name: 'Mur M10', batch: '', lokasi: 'R1', qty: 60, op: meName, ts: '2026-12-12T08:00:00Z' });
+        shRebuild();
+        const shIdx = appState.rows.findIndex(x => x['Material Code'] === 'SKU-SUM' && Number(x.stokFisik) === 60);
+        updateItemField(shIdx, 'Batch', 'B-01');
+        commitItemField(shIdx, 'Batch', 'B-01');
+        const migratedEntry = SH.entries.get(shEid(meName, 'SKU-SUM', 'B-01', 'R1'));
+        const oldEntry = SH.entries.get(initEid);
+        SH = null;
+        appState.shared = false;
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return {
+          uploadedLen: uploaded.length,
+          uploadedBatch: uploaded[0]['Batch'],
+          uploadedStok: uploaded[0]['Stok Inventory'],
+          hasQBatch: qHtml.includes('smp-qbatch-0') && qHtml.includes('add-new-batch'),
+          newRowLok,
+          iraAfter,
+          evalStatus: evalAfter[0] ? evalAfter[0].c.status : '',
+          evalSelisih: evalAfter[0] ? evalAfter[0].c.selisih : null,
+          migratedBatch: migratedEntry ? migratedEntry.batch : '',
+          migratedQty: migratedEntry ? migratedEntry.qty : -1,
+          oldDeleted: !!(oldEntry && oldEntry.del)
+        };
+      })()
+    `, ctx);
+    assert.strictEqual(uploadAndOpRes.uploadedLen, 1);
+    assert.strictEqual(uploadAndOpRes.uploadedBatch, '');
+    assert.strictEqual(uploadAndOpRes.uploadedStok, 100);
+    assert.strictEqual(uploadAndOpRes.hasQBatch, true);
+    assert.strictEqual(uploadAndOpRes.newRowLok, 'R1');
+    assert.strictEqual(uploadAndOpRes.iraAfter.total, 1);
+    assert.strictEqual(uploadAndOpRes.iraAfter.counted, 1);
+    assert.strictEqual(uploadAndOpRes.iraAfter.ira, 100);
+    assert.strictEqual(uploadAndOpRes.evalStatus, 'match');
+    assert.strictEqual(uploadAndOpRes.evalSelisih, 0);
+    assert.strictEqual(uploadAndOpRes.migratedBatch, 'B-01');
+    assert.strictEqual(uploadAndOpRes.migratedQty, 60);
+    assert.strictEqual(uploadAndOpRes.oldDeleted, true);
+  });
+
+  await test('Reg-23 (Navbar UI/UX & Active Parent Mapping): grouped sidebar, upload item, rail user card sync, and subpage parent active highlight', () => {
+    const html = readRel('index.html');
+    const css = readRel('styles/app.css');
+    assert.ok(html.includes('class="rail-group-label"'), 'Sidebar wajib memiliki label grup Kelola & Sistem');
+    assert.ok(/<button[^>]*class="bnav-item bnav-rail-only admin-only-flex"[^>]*data-page="page-upload"/.test(html), 'Sidebar Admin wajib memiliki tombol Upload');
+    assert.ok(html.includes('id="rail-user-btn"') && html.includes('data-page="page-settings"'), 'Sidebar footer wajib memiliki kartu akun pengguna');
+    assert.ok(html.includes('class="topbar subpage-topbar topbar-root"'), 'Subpage utama wajib memakai topbar-root ringkas');
+    assert.ok(css.includes('.topbar.subpage-topbar.topbar-root .btn-back{display:none}'), 'Desktop >=768px wajib menyembunyikan tombol Kembali redundan pada halaman root');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const bnavHome = ensureEl('__bnav_home', 'button');
+    bnavHome.dataset.page = 'page-home';
+    const bnavSettings = ensureEl('__bnav_settings', 'button');
+    bnavSettings.dataset.page = 'page-settings';
+    const bnavUpload = ensureEl('__bnav_upload', 'button');
+    bnavUpload.dataset.page = 'page-upload';
+    const bnavList = [bnavHome, bnavSettings, bnavUpload];
+
+    const res = vm.runInContext(`
+      (() => {
+        const origQsa = document.querySelectorAll;
+        document.querySelectorAll = (sel) => {
+          if (sel === '.bnav-item') return [
+            document.getElementById('__bnav_home'),
+            document.getElementById('__bnav_settings'),
+            document.getElementById('__bnav_upload')
+          ];
+          return origQsa(sel);
+        };
+        appState.auth = { token: 't', username: 'Rina Admin', role: 'admin' };
+        syncRoleBodyClass();
+        const userAfterAdmin = {
+          av: document.getElementById('rail-user-avatar').textContent,
+          nm: document.getElementById('rail-user-name').textContent,
+          rl: document.getElementById('rail-user-role').textContent
+        };
+        showPage('page-admin-users');
+        const settingsActiveOnSub = document.getElementById('__bnav_settings').classList.contains('active');
+        const userCardActiveOnSub = document.getElementById('rail-user-btn').classList.contains('active');
+        showPage('page-upload');
+        const uploadActive = document.getElementById('__bnav_upload').classList.contains('active');
+        const settingsActiveOnUpload = document.getElementById('__bnav_settings').classList.contains('active');
+        setDarkMode(true);
+        const darkLabel = document.getElementById('rail-theme-btn').getAttribute('aria-label');
+        setDarkMode(false);
+        const lightLabel = document.getElementById('rail-theme-btn').getAttribute('aria-label');
+        if (typeof stopSamplingVisibilityRefresh === 'function') stopSamplingVisibilityRefresh();
+        if (typeof stopHomeLivePoll === 'function') stopHomeLivePoll();
+        return { userAfterAdmin, settingsActiveOnSub, userCardActiveOnSub, uploadActive, settingsActiveOnUpload, darkLabel, lightLabel };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.userAfterAdmin.av, 'RA');
+    assert.strictEqual(res.userAfterAdmin.nm, 'Rina Admin');
+    assert.strictEqual(res.userAfterAdmin.rl, 'Admin');
+    assert.strictEqual(res.settingsActiveOnSub, true);
+    assert.strictEqual(res.userCardActiveOnSub, true);
+    assert.strictEqual(res.uploadActive, true);
+    assert.strictEqual(res.settingsActiveOnUpload, false);
+    assert.strictEqual(res.darkLabel, 'Pindah ke Mode Terang');
+    assert.strictEqual(res.lightLabel, 'Pindah ke Mode Malam');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
-  if (failed > 0) process.exitCode = 1;
+  process.exit(failed > 0 ? 1 : 0);
 }
 
 main().catch((err) => {
   console.error(err);
-  process.exitCode = 1;
+  process.exit(1);
 });

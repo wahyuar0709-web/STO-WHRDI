@@ -447,7 +447,7 @@ function buildStoAuditData(rows, meta) {
   meta = meta || {};
   const tol = getTol(meta.tolerancePercent, appState.config.tolerancePercent);
   const blindMask = !!meta.blindMask;
-  const gm = groupMap(rows);
+  const { gm, batchlessCodes } = ensureGroupCaches(rows);
   const sm = sessionSummary(rows, tol);
   const fallbackOp = String(meta.operator || appState.auth.username || appState.config.username || '').trim();
   const fallbackTs = resolveSessionTs(meta) || meta.updatedAt || meta.date || '';
@@ -456,24 +456,28 @@ function buildStoAuditData(rows, meta) {
   let totalSistem = 0;
   let totalFisik = 0;
   let accurateUnits = 0;
+  const units = evalUnits(rows, tol);
   if (!blindMask) {
-    evalUnits(rows, tol).forEach(u => {
+    units.forEach(u => {
       if (u.counted && (u.c.status === 'match' || u.c.status === 'minor')) accurateUnits++;
     });
   }
 
   const locMap = new Map();
   const opMap = new Map();
+  const sessionTsList = [];
 
   const items = rows.map((r, idx) => {
     const rawSistem = Number(r.stokSistem) || 0;
     const sistem = blindMask ? null : rawSistem;
-    const g = gm.get(gkey(r));
-    const wg = !!(g && g.walk);
+    const g = gm.get(gkey(r, batchlessCodes));
+    const wg = !!(g && (g.walk || g.batchless));
+    const isBatchlessMasterCovered = isBatchlessMasterPlaceholder(r, g);
     const own = hasStokValue(r.stokFisik);
-    const hasValue = own || (wg && g.counted);
-    const fis = own ? Number(r.stokFisik) : (wg && g.counted ? 0 : null);
-    const notFoundAtLoc = !own && wg && g.counted;
+    const isWalkOrBatchCovered = !!(g && (g.walk || isBatchlessMasterCovered));
+    const hasValue = own || (isWalkOrBatchCovered && g.counted);
+    const fis = own ? Number(r.stokFisik) : (isWalkOrBatchCovered && g.counted ? 0 : null);
+    const notFoundAtLoc = !own && !!(g && g.walk) && g.counted && !isBatchlessMasterCovered;
 
     if (!blindMask) totalSistem += rawSistem;
     if (hasValue && fis !== null) totalFisik += fis;
@@ -506,11 +510,17 @@ function buildStoAuditData(rows, meta) {
       cleanNote = parsed.cleanNote;
     } else if (r.countedBy) {
       ops = [{ op: String(r.countedBy).trim(), qty: own ? fis : null, ts: r.countedAt || '' }];
-    } else if (hasValue && fallbackOp) {
-      ops = [{ op: fallbackOp, qty: own ? fis : null, ts: r.countedAt || fallbackTs }];
+    } else if (own && fallbackOp) {
+      ops = [{ op: fallbackOp, qty: fis, ts: r.countedAt || fallbackTs }];
     }
 
-    const countedAt = r.countedAt || (ops.map(x => x.ts).filter(Boolean).sort().pop()) || (hasValue ? fallbackTs : '');
+    const explicitTsList = [];
+    if (own) {
+      if (r.countedAt) explicitTsList.push(r.countedAt);
+      if (Array.isArray(r.operators)) r.operators.forEach(x => { if (x && !x.del && x.ts) explicitTsList.push(x.ts); });
+      if (Array.isArray(r.countRecords)) r.countRecords.forEach(cr => { if (cr && cr.ts) explicitTsList.push(cr.ts); });
+    }
+    const countedAt = r.countedAt || (ops.map(x => x.ts).filter(Boolean).sort().pop()) || (own ? fallbackTs : '');
     const opNames = [...new Set(ops.map(x => x.op).filter(Boolean))];
     const isDiff = !blindMask && hasValue && statusKey !== 'match';
     const metaSt = blindMask
@@ -519,7 +529,7 @@ function buildStoAuditData(rows, meta) {
 
     let locRec = locMap.get(lkKey);
     if (!locRec) {
-      locRec = { key: lkKey, label: lkLabel, rowCount: 0, countedCount: 0, diffCount: 0, recountCount: 0, totalSistem: 0, totalFisik: 0, netSelisih: 0, operators: new Set() };
+      locRec = { key: lkKey, label: lkLabel, rowCount: 0, countedCount: 0, diffCount: 0, recountCount: 0, totalSistem: 0, totalFisik: 0, netSelisih: 0, operators: new Set(), tsList: [], lastAt: '' };
       locMap.set(lkKey, locRec);
     }
     locRec.rowCount++;
@@ -528,31 +538,42 @@ function buildStoAuditData(rows, meta) {
       locRec.countedCount++;
       locRec.totalFisik += (fis || 0);
       if (!blindMask) locRec.netSelisih += (selisih || 0);
-      if (isDiff) locRec.diffCount++;
-      if (needRecount) locRec.recountCount++;
+      if (!isBatchlessMasterCovered) {
+        if (isDiff) locRec.diffCount++;
+        if (needRecount) locRec.recountCount++;
+      }
+      explicitTsList.forEach(ts => {
+        sessionTsList.push(ts);
+        locRec.tsList.push(ts);
+        if (!locRec.lastAt || String(ts) > String(locRec.lastAt)) locRec.lastAt = ts;
+      });
     }
     opNames.forEach(n => locRec.operators.add(n));
 
-    if (hasValue && ops.length) {
+    if (own && ops.length) {
       ops.forEach(o => {
         const oname = o.op || fallbackOp || 'Operator';
         let opRec = opMap.get(oname.toLowerCase());
         if (!opRec) {
-          opRec = { name: oname, itemCount: 0, totalQty: 0, diffCount: 0, locations: new Set(), lastAt: '' };
+          opRec = { name: oname, itemCount: 0, totalQty: 0, diffCount: 0, locations: new Set(), tsList: [], lastAt: '' };
           opMap.set(oname.toLowerCase(), opRec);
         }
         opRec.itemCount++;
         opRec.totalQty += (o.qty !== null && o.qty !== undefined && !isNaN(Number(o.qty))) ? Number(o.qty) : (own ? (fis || 0) : 0);
         if (isDiff) opRec.diffCount++;
         opRec.locations.add(lkLabel);
+        const explicitOpTs = o.ts || r.countedAt || '';
+        if (explicitOpTs) opRec.tsList.push(explicitOpTs);
         const candTs = o.ts || countedAt;
         if (candTs && (!opRec.lastAt || String(candTs) > String(opRec.lastAt))) opRec.lastAt = candTs;
       });
     }
 
     const multiLocCount = g ? g.rows.length : 1;
-    const multiLocSummary = (!blindMask && wg && multiLocCount > 1)
-      ? `Tersebar di ${multiLocCount} lokasi (Total kode+batch: Fisik ${fmtNumId(g.fisik)} / Sistem ${fmtNumId(g.sistem)})`
+    const multiLocSummary = (!blindMask && wg && (multiLocCount > 1 || (g && g.batchless)))
+      ? ((g && g.batchless)
+        ? `Master tanpa batch · ${g.countedBatchCount ? `${g.countedBatchCount} batch` : `${multiLocCount} baris`} (Total barang: Fisik ${fmtNumId(g.fisik)} / Sistem ${fmtNumId(g.sistem)})`
+        : `Tersebar di ${multiLocCount} lokasi (Total kode+batch: Fisik ${fmtNumId(g.fisik)} / Sistem ${fmtNumId(g.sistem)})`)
       : '';
 
     const hay = [
@@ -590,6 +611,8 @@ function buildStoAuditData(rows, meta) {
       batchAsal: String(r.batchAsal ?? ''),
       rakAdded: !!r.rakAdded,
       isNewItem: !!r.isNewItem,
+      batchless: !!(g && g.batchless),
+      isBatchlessMasterCovered,
       notFoundAtLoc,
       multiLocCount,
       multiLocSummary,
@@ -622,6 +645,78 @@ function buildStoAuditData(rows, meta) {
     };
   });
 
+  const itemSummaries = units.map((u, uIdx) => {
+    const uRows = (u.g && Array.isArray(u.g.rows)) ? u.g.rows : (u.r0 ? [u.r0] : [u.r]);
+    const isBatchless = !!(u.g && u.g.batchless);
+    const activeRows = uRows.filter(x => hasStokValue(x.stokFisik));
+    const refRows = activeRows.length ? activeRows : uRows;
+    const batches = [...new Set(refRows.map(x => String(x['Batch'] || '').trim()).filter(Boolean))];
+    const locs = [...new Set(refRows.map(x => rakLabel(rakKey(x))).filter(Boolean))];
+    const lokasiKeys = [...new Set(uRows.map(x => rakKey(x)).filter(Boolean))];
+    const opNames = [...new Set(refRows.flatMap(x => {
+      const list = [];
+      if (Array.isArray(x.operators)) x.operators.forEach(o => { if (o && o.op) list.push(String(o.op).trim()); });
+      if (x.countedBy) String(x.countedBy).split(',').forEach(p => { if (p.trim()) list.push(p.trim()); });
+      return list;
+    }))];
+    if (!opNames.length && u.counted && fallbackOp) opNames.push(fallbackOp);
+    const tags = [...new Set(uRows.flatMap(x => parseTagTokens(x.tagNo || '')))];
+    const uSis = blindMask ? null : Number(u.r.stokSistem || 0);
+    const uFis = u.counted ? Number(u.r.stokFisik || 0) : null;
+    const stKey = blindMask ? (u.counted ? 'blind' : 'pending') : (u.counted && u.c ? u.c.status : 'pending');
+    const stMeta = blindMask
+      ? (u.counted ? { label: 'Sudah Dihitung (Blind)', color: 'var(--blue)' } : { label: 'Belum dihitung', color: 'var(--tx3)' })
+      : (u.counted && u.c ? (VARIANCE_META[stKey] || { label: stKey, color: 'var(--tx2)' }) : { label: 'Belum dihitung', color: 'var(--tx3)' });
+    const batchLabel = batches.length ? batches.join(', ') : (isBatchless ? 'Tanpa Batch' : '-');
+    const locLabel = locs.length ? locs.join(', ') : '-';
+    const selVal = (!blindMask && u.counted && u.c) ? u.c.selisih : null;
+    const varPct = (!blindMask && u.counted && u.c) ? u.c.variancePercent : null;
+    const isUnitDiff = !blindMask && u.counted && stKey !== 'match';
+    const unitNeedRecount = !blindMask && u.counted && !!(u.c && u.c.needRecount);
+    const batchBreakdown = activeRows
+      .filter(x => String(x['Batch'] || '').trim() !== '' || activeRows.length > 1)
+      .map(x => `${String(x['Batch'] || 'Tanpa Batch').trim()}${x['Lokasi'] ? ' @' + String(x['Lokasi']).trim() : ''}: ${fmtNumId(Number(x.stokFisik) || 0)}`);
+    return {
+      no: uIdx + 1,
+      key: u.g ? u.g.key : gkey(u.r, batchlessCodes),
+      kode: String(u.r['Material Code'] || ''),
+      nama: String(u.r['Material Name'] || ''),
+      spesifikasi: String(u.r['Spesifikasi'] || ''),
+      kategori: String(u.r['Kategori'] || ''),
+      unit: String(u.r['Unit'] || ''),
+      batchless: isBatchless,
+      walkGroup: !!(u.g && (u.g.walk || u.g.batchless)),
+      batches,
+      batchCount: batches.length,
+      batchLabel,
+      batchBreakdown,
+      locs,
+      lokasiKeys,
+      locLabel,
+      rowCount: uRows.length,
+      countedRowCount: activeRows.length,
+      opNames,
+      tags,
+      blindMasked: blindMask,
+      sistem: uSis,
+      fisik: uFis,
+      hasValue: !!u.counted,
+      selisih: selVal,
+      variancePercent: varPct,
+      statusKey: stKey,
+      statusLabel: stMeta.label,
+      statusColor: stMeta.color,
+      isDiff: isUnitDiff,
+      needRecount: unitNeedRecount,
+      recounted: !!u.r.recounted,
+      reasonCode: String(u.r.reasonCode || ''),
+      hay: [
+        u.r['Material Code'], u.r['Material Name'], u.r['Spesifikasi'], u.r['Kategori'],
+        batchLabel, locLabel, tags.join(' '), opNames.join(' '), stMeta.label
+      ].filter(Boolean).join(' ').toLowerCase()
+    };
+  });
+
   const hasLedgerProjection = !blindMask && items.some(it => it.hasLedgerRow && (it.mutNet !== 0 || it.stokMaster !== it.sistem || it.postCutOffCount > 0));
   let accurateVsMaster = 0;
   let countedMasterUnits = 0;
@@ -639,8 +734,28 @@ function buildStoAuditData(rows, meta) {
   }
   const iraMaster = (!blindMask && countedMasterUnits > 0) ? Math.round((accurateVsMaster / countedMasterUnits) * 1000) / 10 : null;
 
-  const locationSummary = computeRakList(rows).map(k => locMap.get(k)).filter(Boolean);
-  const operatorSummary = [...opMap.values()].sort((a, b) => b.itemCount - a.itemCount || String(a.name ?? '').localeCompare(String(b.name ?? '')));
+  const locationSummary = computeRakList(rows).map(k => locMap.get(k)).filter(Boolean).map(locRec => {
+    const dur = calcActiveDurationMs(locRec.tsList);
+    const avgMsPerItem = (dur.activeMs > 0 && locRec.countedCount > 0) ? Math.round(dur.activeMs / locRec.countedCount) : null;
+    return {
+      ...locRec,
+      activeMs: dur.activeMs,
+      durationLabel: formatPaceDurationId(dur.activeMs),
+      avgMsPerItem,
+      avgPerItemLabel: avgMsPerItem !== null ? formatPaceDurationId(avgMsPerItem) : '–'
+    };
+  });
+  const operatorSummary = [...opMap.values()].map(opRec => {
+    const dur = calcActiveDurationMs(opRec.tsList);
+    const avgMsPerItem = (dur.activeMs > 0 && opRec.itemCount > 0) ? Math.round(dur.activeMs / opRec.itemCount) : null;
+    return {
+      ...opRec,
+      activeMs: dur.activeMs,
+      durationLabel: formatPaceDurationId(dur.activeMs),
+      avgMsPerItem,
+      avgPerItemLabel: avgMsPerItem !== null ? formatPaceDurationId(avgMsPerItem) : '–'
+    };
+  }).sort((a, b) => b.itemCount - a.itemCount || String(a.name ?? '').localeCompare(String(b.name ?? '')));
 
   const counts = {
     all: items.length,
@@ -655,12 +770,21 @@ function buildStoAuditData(rows, meta) {
     aged180: items.filter(x => x.isAged180).length,
     bigQtyCount: items.filter(x => x.isBigQty).length
   };
+  const countedLocCount = locationSummary.filter(l => l.countedCount > 0).length;
+  const pace = calcCountingPaceMetrics([{
+    tsList: sessionTsList,
+    itemCount: counts.counted,
+    locCount: countedLocCount,
+    cutOffAt: meta.cutOffAt || '',
+    fallbackEndAt: fallbackTs || ''
+  }]);
   const scopeLabel = formatSamplingScope(meta);
   const durationLabel = formatDurationId(meta.cutOffAt, fallbackTs);
   const outSummary = blindMask ? { ...sm, ira: null, needRecount: 0, diffs: [] } : sm;
 
   return {
     items,
+    itemSummaries,
     summary: outSummary,
     accurateUnits,
     hasLedgerProjection,
@@ -672,6 +796,7 @@ function buildStoAuditData(rows, meta) {
     locationSummary,
     operatorSummary,
     counts,
+    pace,
     meta: {
       warehouseName: meta.warehouseName || (appState.currentAccount ? appState.currentAccount.name : '-'),
       sheetName: meta.sheetName || (appState.currentAccount ? appState.currentAccount.sheetName : '-'),
@@ -898,11 +1023,14 @@ function paintStoAuditReport(containerId) {
     const diffTx = blindMask ? `${loc.countedCount}/${loc.rowCount} dihitung` : (loc.diffCount ? `${loc.diffCount} selisih` : 'Sesuai semua');
     const opsTx = loc.operators.size ? [...loc.operators].join(', ') : 'Belum ada hitungan';
     const netTx = (loc.netSelisih > 0 ? '+' : '') + fmtNumId(loc.netSelisih);
+    const locPaceTx = loc.activeMs > 0
+      ? ` · Durasi ${esc(loc.durationLabel)} (~${esc(loc.avgPerItemLabel)}/item)`
+      : (loc.lastAt ? ` · ${esc(fmtShortTime(loc.lastAt))}` : '');
     return `
       <button type="button" class="sto-rpt-panel-row ${isAct ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="lokasi" data-val="${esc(isAct ? '' : loc.key)}">
         <div class="sto-rpt-panel-main">
           <div class="sto-rpt-panel-name">${esc(loc.label)}</div>
-          <div class="sto-rpt-panel-detail">${blindMask ? esc(diffTx) : `${loc.countedCount}/${loc.rowCount} item · ${esc(diffTx)}`} · Oleh: ${esc(opsTx)}</div>
+          <div class="sto-rpt-panel-detail">${blindMask ? esc(diffTx) : `${loc.countedCount}/${loc.rowCount} item · ${esc(diffTx)}`} · Oleh: ${esc(opsTx)}${locPaceTx}</div>
         </div>
         <div class="sto-rpt-panel-num">
           <b>${blindMask ? `${fmtNumId(loc.totalFisik)} / Tertutup` : `${fmtNumId(loc.totalFisik)} / ${fmtNumId(loc.totalSistem)}`}</b>
@@ -916,11 +1044,12 @@ function paintStoAuditReport(containerId) {
     const locsArr = [...op.locations];
     const locPreview = locsArr.length > 3 ? `${locsArr.slice(0, 3).join(', ')} (+${locsArr.length - 3} rak)` : locsArr.join(', ');
     const lastTx = fmtShortTime(op.lastAt);
+    const opPaceTx = op.activeMs > 0 ? ` · ~${esc(op.avgPerItemLabel)}/item` : '';
     return `
       <button type="button" class="sto-rpt-panel-row ${isAct ? 'active' : ''}" data-act="sto-rpt-click" data-patch="filter" data-cid="${eid}" data-field="operator" data-val="${esc(isAct ? '' : op.name)}">
         <div class="sto-rpt-panel-main">
           <div class="sto-rpt-panel-name">${esc(op.name)}</div>
-          <div class="sto-rpt-panel-detail">${locsArr.length} lokasi (${esc(locPreview || '-')})${lastTx ? ' · Terakhir ' + esc(lastTx) : ''}</div>
+          <div class="sto-rpt-panel-detail">${locsArr.length} lokasi (${esc(locPreview || '-')})${opPaceTx}${lastTx ? ' · Terakhir ' + esc(lastTx) : ''}</div>
         </div>
         <div class="sto-rpt-panel-num">
           <b>${op.itemCount} item</b>
@@ -960,9 +1089,10 @@ function paintStoAuditReport(containerId) {
   const renderLocCell = (it) => {
     const tags = [];
     if (it.lokasiAsal && it.lokasiAsal !== it.lokasi) tags.push(`Pindah dari ${esc(it.lokasiAsal)}`);
-    if (it.rakAdded) tags.push('Temuan lokasi baru');
+    if (it.rakAdded) tags.push(it.batchless ? 'Rincian batch fisik' : 'Temuan lokasi baru');
     if (it.isNewItem) tags.push('Item baru');
-    if (it.notFoundAtLoc) tags.push('Tidak ditemukan di rak ini');
+    if (it.isBatchlessMasterCovered) tags.push('Master tanpa batch (digabung ke rincian batch)');
+    else if (it.notFoundAtLoc) tags.push('Tidak ditemukan di rak ini');
     if (it.multiLocSummary) tags.push(esc(it.multiLocSummary));
     return `<div style="font-weight:700">${esc(it.lokasi)}</div>${tags.length ? `<div class="sto-rpt-sub">${tags.join(' · ')}</div>` : ''}`;
   };
@@ -1032,10 +1162,102 @@ function paintStoAuditReport(containerId) {
   }).join('') : `<div style="padding:24px 16px;text-align:center;color:var(--tx3)">Tidak ada item yang cocok dengan filter saat ini.</div>`;
 
   const rptTagSpotlightHtml = buildTagSpotlightHtml(filtered, state.query, { showSessionBtn: false });
+  const sumFiltered = (audit.itemSummaries || []).filter(s => {
+    if (state.tab === 'counted' && !s.hasValue) return false;
+    if (state.tab === 'diff' && !s.isDiff) return false;
+    if (state.tab === 'recount' && !s.needRecount) return false;
+    if (state.tab === 'match' && !(s.hasValue && s.statusKey === 'match')) return false;
+    if (state.tab === 'pending' && s.hasValue) return false;
+    if (state.tab === 'tagged' && !s.tags.length) return false;
+    if (state.lokasi && !s.lokasiKeys.includes(state.lokasi)) return false;
+    if (state.operator && !s.opNames.some(n => n.toLowerCase() === state.operator.toLowerCase())) return false;
+    if (q && !s.hay.includes(q)) return false;
+    return true;
+  });
+  const sumShown = sumFiltered.slice(0, state.limit);
+  const sumDeskRows = sumShown.length ? sumShown.map((s, idx) => {
+    const unitTx = s.unit ? ' ' + esc(s.unit) : '';
+    const selTx = (blindMask || !s.hasValue || s.selisih === null)
+      ? (blindMask && s.hasValue ? 'Tertutup' : '–')
+      : ((s.selisih > 0 ? '+' : '') + fmtNumId(s.selisih));
+    const pctTx = (!blindMask && s.hasValue && s.variancePercent !== null) ? `${s.variancePercent.toFixed(1)}%` : '';
+    const bSub = s.batchBreakdown && s.batchBreakdown.length
+      ? `<div class="sto-sum-batch-list">${esc(s.batchBreakdown.join(' · '))}</div>`
+      : (s.batchLabel !== '-' ? `<div class="sto-sum-batch-list">Batch: ${esc(s.batchLabel)}</div>` : '');
+    return `<tr>
+      <td class="num" style="color:var(--tx3)">${idx + 1}</td>
+      <td>
+        <div class="sto-rpt-code">${esc(s.kode || '-')}</div>
+        <div class="sto-rpt-name">${esc(s.nama || '-')}</div>
+        ${s.spesifikasi ? `<div class="sto-rpt-sub">${esc(s.spesifikasi)}</div>` : ''}
+      </td>
+      <td>
+        <div style="font-weight:700">${esc(s.batchLabel)}${s.batchCount ? ` (${s.batchCount} batch)` : ''}</div>
+        <div class="sto-rpt-sub">Lokasi: ${esc(s.locLabel)}</div>
+        ${bSub}
+      </td>
+      <td class="num">${blindMask ? '<span style="color:var(--tx3)">Tertutup</span>' : `${fmtNumId(s.sistem)}${unitTx}`}</td>
+      <td class="num" style="font-weight:800">${s.hasValue ? `${fmtNumId(s.fisik)}${unitTx}` : '–'}</td>
+      <td class="num" style="font-weight:800;color:${s.statusColor}">
+        <div>${esc(selTx)}</div>
+        ${pctTx ? `<div class="sto-rpt-sub">${esc(pctTx)}</div>` : ''}
+      </td>
+      <td><div class="sto-rpt-status-tx" style="color:${s.statusColor}">${esc(s.statusLabel)}</div></td>
+    </tr>`;
+  }).join('') : `<tr><td colspan="7" style="text-align:center;padding:20px 14px;color:var(--tx3)">Tidak ada ringkasan barang yang cocok dengan filter saat ini.</td></tr>`;
+  const sumMobCards = sumShown.length ? sumShown.map(s => {
+    const unitTx = s.unit ? ' ' + esc(s.unit) : '';
+    const selTx = (blindMask || !s.hasValue || s.selisih === null)
+      ? (blindMask && s.hasValue ? 'Blind' : '–')
+      : ((s.selisih > 0 ? '+' : '') + fmtNumId(s.selisih));
+    return `<div class="sto-sum-mcard">
+      <div class="sto-sum-mmain">
+        <div class="sto-rpt-code">${esc(s.kode || '-')}</div>
+        <div class="sto-rpt-name">${esc(s.nama || '-')}</div>
+        <div class="sto-rpt-sub">${esc(s.batchLabel)} · ${esc(s.locLabel)}</div>
+        <div class="sto-rpt-sub">${blindMask ? 'Sis <strong>Tertutup</strong>' : `Sis <strong>${fmtNumId(s.sistem)}${unitTx}</strong>`} → Fis <strong>${s.hasValue ? `${fmtNumId(s.fisik)}${unitTx}` : '–'}</strong></div>
+      </div>
+      <div class="sto-sum-mright">
+        <div style="font-weight:800;color:${s.statusColor}">${esc(selTx)}</div>
+        <div class="sto-rpt-status-tx" style="color:${s.statusColor}">${esc(s.statusLabel)}</div>
+      </div>
+    </div>`;
+  }).join('') : `<div style="padding:18px 14px;text-align:center;color:var(--tx3)">Tidak ada ringkasan barang yang cocok.</div>`;
+  const skuSummarySectionHtml = (audit.itemSummaries && audit.itemSummaries.length) ? `
+    <details class="sto-sum-card" open>
+      <summary class="sto-sum-toggle">
+        <div class="sto-sum-title">
+          <span>Ringkasan Evaluasi per Barang (SKU)</span>
+          <span class="sto-sum-sub">${sumFiltered.length} unit barang · Total Sistem vs Total Fisik (semua batch &amp; rak)</span>
+        </div>
+        <span class="sto-sum-chev" aria-hidden="true">›</span>
+      </summary>
+      <div class="mobile-cards-wrap">${sumMobCards}</div>
+      <div class="desktop-table-wrap">
+        <div class="data-table-scroll" style="border:none;border-radius:0;box-shadow:none">
+          <table class="sto-sum-table">
+            <thead>
+              <tr>
+                <th class="num" style="width:40px">No</th>
+                <th>Barang (SKU)</th>
+                <th>Batch Tercatat &amp; Lokasi</th>
+                <th class="num">Total Sistem</th>
+                <th class="num">Total Fisik</th>
+                <th class="num">Selisih</th>
+                <th>Status</th>
+              </tr>
+            </thead>
+            <tbody>${sumDeskRows}</tbody>
+          </table>
+        </div>
+      </div>
+      ${sumFiltered.length > sumShown.length ? `<div class="sto-sum-foot">Menampilkan ${sumShown.length} dari ${sumFiltered.length} barang</div>` : ''}
+    </details>` : '';
+
   const hasMore = sorted.length > shown.length;
   const footHtml = `
     <div class="sto-rpt-foot">
-      <span>Menampilkan <b class="tnum">${shown.length}</b> dari <b class="tnum">${sorted.length}</b> item${sorted.length !== audit.items.length ? ` (disaring dari ${audit.items.length} total)` : ''}</span>
+      <span>Menampilkan <b class="tnum">${shown.length}</b> dari <b class="tnum">${sorted.length}</b> baris rincian${sorted.length !== audit.items.length ? ` (disaring dari ${audit.items.length} total)` : ''}</span>
       ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" data-act="sto-rpt-click" data-patch="limit" data-cid="${eid}" data-val="${sorted.length}">Tampilkan Semua (${sorted.length})</button>` : ''}
     </div>`;
 
@@ -1094,6 +1316,15 @@ function paintStoAuditReport(containerId) {
           <div class="sto-rpt-kpi-sub">${blindMask ? 'Qty sistem disembunyikan (Blind)' : `Selisih bersih: ${esc(netSign)}${fmtNumId(audit.netSelisih)}`}</div>
         </div>
       </div>
+      ${audit.pace && audit.pace.hasMeasure ? `
+        <div class="sto-rpt-pace-bar" aria-label="Kecepatan hitung STO">
+          <span class="sto-rpt-pace-item">Rata-rata / Item: <b>${esc(audit.pace.avgPerItemLabel)}</b></span>
+          <span class="sto-rpt-pace-item">Rata-rata / Lokasi: <b>${esc(audit.pace.avgPerLocLabel)}</b></span>
+          <span class="sto-rpt-pace-item">Durasi Hitung: <b>${esc(audit.pace.activeLabel)}</b> <span class="sto-rpt-pace-hint">(${audit.pace.measuredItems} item · ${audit.pace.measuredLocs} lokasi)</span></span>
+        </div>` : (sm.counted > 0 ? `
+        <div class="sto-rpt-pace-bar" aria-label="Kecepatan hitung STO">
+          <span class="sto-rpt-pace-hint">Rata-rata waktu / item &amp; / lokasi tampil otomatis setelah ada ≥2 cap waktu hitungan atau waktu Cut-off sesi.</span>
+        </div>` : '')}
     </div>`;
 
   const panelsInnerHtml = `
@@ -1126,6 +1357,7 @@ function paintStoAuditReport(containerId) {
   const resultsInnerHtml = `
     ${activeFilterBar}
     ${rptTagSpotlightHtml}
+    ${skuSummarySectionHtml}
     <div class="mobile-cards-wrap">
       <div class="list-card">${mobileCardsHtml}${footHtml}</div>
     </div>
@@ -1238,6 +1470,7 @@ function renderSamplingResult(ts) {
 
 // ====== EXCEL UPLOAD, SMART MAPPER & VALIDASI ======
 let _smartImport = null;
+let _stdUploadState = null;
 
 async function downloadTemplate() {
   if (!(await ensureXlsxReady())) {
@@ -1267,6 +1500,7 @@ const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Lokasi', 'Stok 
 function resetUploadState() {
   appState.excelData = null;
   _smartImport = null;
+  _stdUploadState = null;
   const vv = document.getElementById('upload-validation');
   if (vv) vv.innerHTML = '';
   const mw = document.getElementById('upload-mode-wrap'); if (mw) mw.style.display = 'none';
@@ -1607,8 +1841,11 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
 function refreshSmartImportView() {
   if (!_smartImport) return;
   const st = _smartImport;
-  const { rows: normalized, stats } = buildNormalizedMasterRows(st.rawRows, st.mapping, st.options);
-  const mappedCols = Object.keys(st.mapping).filter(k => k !== '__level' && k !== '__status' && st.mapping[k]);
+  const { rows: rawNorm, stats } = buildNormalizedMasterRows(st.rawRows, st.mapping, st.options);
+  const useSum = !!st.options.sumByCode && typeof aggregateMasterRowsByCode === 'function';
+  const agg = useSum ? aggregateMasterRowsByCode(rawNorm) : null;
+  const normalized = agg ? agg.rows : rawNorm;
+  const mappedCols = Object.keys(st.mapping).filter(k => k !== '__level' && k !== '__status' && st.mapping[k] && !(useSum && k === 'Batch'));
   if (st.options.defaultLokasi) mappedCols.push('Lokasi');
   mappedCols.push('Stok Inventory');
   const summary = buildMasterValidationSummary(normalized, mappedCols);
@@ -1662,7 +1899,9 @@ function refreshSmartImportView() {
           ${st.diagnostics.hasServCodes ? `<label class="smap-chk"><input type="checkbox" ${st.options.excludeServ ? 'checked' : ''} data-change="smart-opt" data-opt="excludeServ"><span>Kecualikan kode jasa (SERV* / JASA-*) — saring ${stats.excludedServ} baris</span></label>` : ''}
           <label class="smap-chk"><input type="checkbox" ${st.options.cleanMultiline ? 'checked' : ''} data-change="smart-opt" data-opt="cleanMultiline"><span>Rapikan teks baris baru (multiline)${stats.cleanedMultiline ? ` (${stats.cleanedMultiline} sel dirapikan)` : ''}</span></label>
           <label class="smap-chk"><input type="checkbox" ${st.options.normalizeUnits ? 'checked' : ''} data-change="smart-opt" data-opt="normalizeUnits"><span>Seragamkan satuan (Pc/PZ → Pcs, SETS → Set)${stats.normalizedUnits ? ` (${stats.normalizedUnits} satuan)` : ''}</span></label>
+          <label class="smap-chk"><input type="checkbox" ${st.options.sumByCode ? 'checked' : ''} data-change="smart-opt" data-opt="sumByCode"><span>Gabungkan (Sum) setiap batch per item — upload total tanpa Batch (operator isi batch saat hitung)</span></label>
         </div>
+        ${agg ? `<div class="settings-status success" style="margin-top:8px">${SVG.check}<span>Sum per item aktif: <b>${agg.stats.sourceRows}</b> baris digabung menjadi <b>${agg.stats.groupedItems}</b> item unik tanpa Batch (Total Stok <b>${fmtNumId(agg.stats.totalStok)}</b>).</span></div>` : ''}
 
         ${(missingStock || missingLokasi) ? `
           <div class="smap-dual-box">
@@ -1705,11 +1944,13 @@ function onSmartDefaultChange(field, val) {
   if (!_smartImport) return;
   if (field === 'defaultLokasi') _smartImport.options.defaultLokasi = val || 'GUDANG-UTAMA';
   else if (field === 'defaultQty') _smartImport.options.defaultQty = (val === '' || isNaN(Number(val))) ? 0 : Math.max(0, Number(val));
-  const { rows: normalized, stats } = buildNormalizedMasterRows(_smartImport.rawRows, _smartImport.mapping, _smartImport.options);
+  const { rows: rawNorm } = buildNormalizedMasterRows(_smartImport.rawRows, _smartImport.mapping, _smartImport.options);
+  const useSum = !!_smartImport.options.sumByCode && typeof aggregateMasterRowsByCode === 'function';
+  const normalized = useSum ? aggregateMasterRowsByCode(rawNorm).rows : rawNorm;
   appState.excelData = normalized.length ? normalized : null;
   const upBtn = document.getElementById('upload-btn');
   if (upBtn && normalized.length) {
-    upBtn.dataset.defaultLabel = `Simpan Data Barang (${stats.keptCount} Baris)`;
+    upBtn.dataset.defaultLabel = `Simpan Data Barang (${normalized.length} Baris)`;
     const span = upBtn.querySelector('span');
     if (span) span.textContent = upBtn.dataset.defaultLabel;
   }
@@ -1830,20 +2071,60 @@ function handleExcelUpload(event) {
             normalizeUnits: true,
             defaultLokasi: 'GUDANG-UTAMA',
             defaultQty: 0,
-            fillEmptyQtyZero: false
+            fillEmptyQtyZero: false,
+            sumByCode: false
           }
         };
         refreshSmartImportView();
         return;
       }
 
-      renderUploadPreviewAndGaps(file.name, data, summary, '');
+      _stdUploadState = {
+        fileName: file.name,
+        rawData: data,
+        header: Array.isArray(header) ? header : [],
+        sumByCode: false
+      };
+      refreshStdUploadView();
     } catch (err) {
       validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>Error membaca file: ${escapeHtml(err.message)}</span></div>`;
     }
   };
   reader.onerror = () => { input.value = ''; validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak bisa dibaca</span></div>`; };
   reader.readAsArrayBuffer(file);
+}
+
+function refreshStdUploadView() {
+  if (!_stdUploadState) return;
+  const st = _stdUploadState;
+  const raw = Array.isArray(st.rawData) ? st.rawData : [];
+  const rawCodes = new Set(raw.map(r => String((r && r['Material Code']) || '').trim().toLowerCase()).filter(Boolean));
+  const hasMultiPerItem = raw.length > rawCodes.size;
+  const hasBatchValues = raw.some(r => String((r && r['Batch']) || '').trim() !== '');
+
+  const useSum = !!st.sumByCode && typeof aggregateMasterRowsByCode === 'function';
+  const agg = useSum ? aggregateMasterRowsByCode(raw) : null;
+  const effectiveData = agg ? agg.rows : raw;
+  const effHeader = useSum ? st.header.filter(h => h !== 'Batch') : st.header;
+  const summary = buildMasterValidationSummary(effectiveData, effHeader);
+
+  let prefixHtml = '';
+  if (hasMultiPerItem || hasBatchValues || useSum) {
+    prefixHtml = `<div class="list-card smap-card" style="margin-bottom:12px"><div style="padding:12px 16px">
+      <label class="smap-chk" style="margin:0"><input type="checkbox" ${useSum ? 'checked' : ''} data-change="std-upload-sum-toggle"><span><b>Gabungkan (Sum) setiap batch per item</b> — upload 1 total stok tanpa Batch per Kode Barang</span></label>
+      <div style="font-size:12px;color:var(--tx2);margin-top:6px;line-height:1.45">${agg
+        ? `Aktif: <b>${agg.stats.sourceRows}</b> baris digabung menjadi <b>${agg.stats.groupedItems}</b> item unik (kolom Batch dikosongkan, Total Stok <b>${fmtNumId(agg.stats.totalStok)}</b>). Operator akan menambahkan Batch saat hitung STO.`
+        : 'Centang opsi ini jika file Excel masih berisi baris per batch dan Anda ingin menjumlahkan stoknya per Kode Barang tanpa Batch (operator akan mengisi Batch saat hitung di lapangan).'
+      }</div>
+    </div></div>`;
+  }
+  renderUploadPreviewAndGaps(st.fileName, effectiveData, summary, prefixHtml);
+}
+
+function onStdUploadSumToggle(checked) {
+  if (!_stdUploadState) return;
+  _stdUploadState.sumByCode = !!checked;
+  refreshStdUploadView();
 }
 
 async function confirmAndUploadExcel() {
@@ -2012,14 +2293,16 @@ async function confirmAndUploadExcel() {
 function buildStoExportRows(rows, exportMeta) {
   const tol = getTol(exportMeta && exportMeta.tolerancePercent, appState.config.tolerancePercent);
   const blindMask = !!(exportMeta && exportMeta.blindMask);
-  const gm = groupMap(rows);
+  const { gm, batchlessCodes } = ensureGroupCaches(rows);
   const seen = new Set();
   return rows.map((r, i) => {
     const rawSistem = Number(r.stokSistem) || 0;
-    const g = gm.get(gkey(r));
-    const wg = !!(g && g.walk);
+    const g = gm.get(gkey(r, batchlessCodes));
+    const wg = !!(g && (g.walk || g.batchless));
+    const isBatchlessMasterCovered = isBatchlessMasterPlaceholder(r, g);
     const own = r.stokFisik !== '' && r.stokFisik !== undefined && r.stokFisik !== null;
-    const hasValue = own || (wg && g.counted);
+    const isWalkOrBatchCovered = !!(g && (g.walk || isBatchlessMasterCovered));
+    const hasValue = own || (isWalkOrBatchCovered && g.counted);
     let selisih = '-', variancePercent = null, status = blindMask ? (hasValue ? 'blind' : 'pending') : 'pending', needRecount = false;
     const fis = own ? Number(r.stokFisik) : 0;
     if (hasValue && !blindMask) {
@@ -2033,8 +2316,10 @@ function buildStoExportRows(rows, exportMeta) {
     }
     let unitFirst = true;
     if (wg) { unitFirst = !seen.has(g.key); seen.add(g.key); }
-    let cara = r.calcNote || (hasValue && !own ? 'Tidak ditemukan di lokasi ini' : '-');
-    if (!blindMask && wg && g.counted && unitFirst) cara += (cara === '-' ? '' : ' | ') + `Total kode+batch: fisik ${g.fisik} / sistem ${g.sistem}`;
+    let cara = r.calcNote || (isBatchlessMasterCovered ? 'Master tanpa batch (digabung ke rincian batch)' : (hasValue && !own ? 'Tidak ditemukan di lokasi ini' : '-'));
+    if (!blindMask && wg && g.counted && unitFirst) {
+      cara += (cara === '-' ? '' : ' | ') + (g.batchless ? `Total barang: fisik ${g.fisik} / sistem ${g.sistem}` : `Total kode+batch: fisik ${g.fisik} / sistem ${g.sistem}`);
+    }
     const refAgeDate = (exportMeta && (exportMeta.date || exportMeta.updatedAt || exportMeta.cutOffAt)) || new Date().toISOString();
     const ageDays = calcStockAgeDays(r['Tanggal Kedatangan'], refAgeDate);
     return {
@@ -2065,6 +2350,8 @@ function buildStoExportRows(rows, exportMeta) {
       reasonCode: String(r.reasonCode || ''),
       recounted: !!r.recounted,
       blindMasked: blindMask,
+      batchless: !!(g && g.batchless),
+      isBatchlessMasterCovered,
       selisih, variancePercent, status, needRecount, unitFirst
     };
   });
@@ -2150,9 +2437,13 @@ async function exportPdf(rowsArg, exportMeta) {
   doc.text(pdfClean(`Gudang: ${whLabelName} (${whLabelSheet})  ·  Operator: ${metaOps}  ·  Tanggal: ${metaDateStr}`), marginX, 19);
   doc.text(pdfClean(`Cakupan: ${scopeStr}  ·  Toleransi: ${exportTol}%  ·  Periode: ${periodStr}  ·  Cut-off: ${cutOffStr}`), marginX, 23.8);
 
+  const pdfAudit = buildStoAuditData(rows, effectiveMeta);
+  const paceSummaryPart = (pdfAudit && pdfAudit.pace && pdfAudit.pace.hasMeasure)
+    ? `  ·  Rata-rata: ${pdfAudit.pace.avgPerItemLabel}/item, ${pdfAudit.pace.avgPerLocLabel}/lokasi`
+    : '';
   const summaryLine = maskBlind
-    ? `Total Item: ${total}  ·  Terisi: ${filled}  ·  Mode Blind Count aktif (angka sistem & selisih disembunyikan)`
-    : `Total Item: ${total}  ·  Terisi: ${filled}  ·  Sesuai: ${matchCount}  ·  Toleransi: ${minorCount}  ·  Perlu Ulang: ${majorCount}${majorCount ? ` (Verif: ${verifiedRecountCount})` : ''}  ·  IRA: ${ira === null ? '-' : ira + '%'}`;
+    ? `Total Item: ${total}  ·  Terisi: ${filled}  ·  Mode Blind Count aktif (angka sistem & selisih disembunyikan)${paceSummaryPart}`
+    : `Total Item: ${total}  ·  Terisi: ${filled}  ·  Sesuai: ${matchCount}  ·  Toleransi: ${minorCount}  ·  Perlu Ulang: ${majorCount}${majorCount ? ` (Verif: ${verifiedRecountCount})` : ''}  ·  IRA: ${ira === null ? '-' : ira + '%'}${paceSummaryPart}`;
   doc.setFillColor(241, 245, 249);
   doc.roundedRect(marginX, 26.5, usableW, 7, 1.2, 1.2, 'F');
   doc.setFont('helvetica', 'bold');
@@ -2175,6 +2466,19 @@ async function exportPdf(rowsArg, exportMeta) {
     { label: 'Catatan / Alasan', w: 42, align: 'left' }
   ];
 
+  const sumCols = [
+    { label: 'No', w: 9, align: 'right' },
+    { label: 'Kode Material', w: 30, align: 'left' },
+    { label: 'Nama Material', w: 54, align: 'left' },
+    { label: 'Batch Tercatat', w: 46, align: 'left' },
+    { label: 'Lokasi', w: 34, align: 'left' },
+    { label: 'Unit', w: 12, align: 'left' },
+    { label: 'Total Sistem', w: 20, align: 'right' },
+    { label: 'Total Fisik', w: 20, align: 'right' },
+    { label: 'Selisih', w: 20, align: 'right' },
+    { label: 'Status', w: 32, align: 'left' }
+  ];
+
   const fit = (txt, maxW) => {
     let s = pdfClean(txt).replace(/[\r\n]+/g, ' ');
     if (doc.getTextWidth(s) <= maxW) return s;
@@ -2182,22 +2486,81 @@ async function exportPdf(rowsArg, exportMeta) {
     return s + '..';
   };
 
-  const drawHead = (yy) => {
+  const drawColsHead = (yy, colDef) => {
     doc.setFillColor(10, 93, 176);
     doc.rect(marginX, yy, usableW, 7.5, 'F');
     doc.setTextColor(255, 255, 255);
     doc.setFont('helvetica', 'bold');
     doc.setFontSize(7.4);
     let cx = marginX;
-    cols.forEach(c => {
+    colDef.forEach(c => {
       const tx = c.align === 'right' ? cx + c.w - 1.8 : cx + 1.8;
       doc.text(c.label, tx, yy + 5, { align: c.align });
       cx += c.w;
     });
     return yy + 7.5;
   };
+  const drawHead = (yy) => drawColsHead(yy, cols);
 
-  let y = drawHead(36);
+  let y = 36;
+  const pdfSumList = (pdfAudit && Array.isArray(pdfAudit.itemSummaries)) ? pdfAudit.itemSummaries : [];
+  if (pdfSumList.length) {
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(8.5);
+    doc.setTextColor(15, 30, 51);
+    doc.text(pdfClean('1. Ringkasan Evaluasi per Barang (SKU)'), marginX, y + 3.5);
+    y += 5.5;
+    y = drawColsHead(y, sumCols);
+    doc.setFont('helvetica', 'normal');
+    doc.setFontSize(7.3);
+    pdfSumList.forEach((s, idx) => {
+      if (y > pageH - 14) {
+        doc.addPage();
+        y = drawColsHead(12, sumCols);
+        doc.setFont('helvetica', 'normal');
+        doc.setFontSize(7.3);
+      }
+      if (idx % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(marginX, y, usableW, 6.6, 'F');
+      }
+      doc.setDrawColor(230, 235, 242);
+      doc.line(marginX, y + 6.6, marginX + usableW, y + 6.6);
+      doc.setTextColor(15, 30, 51);
+      const selTx = maskBlind ? (s.hasValue ? 'Blind' : '-') : (!s.hasValue || s.selisih === null ? '-' : ((Number(s.selisih) > 0 ? '+' : '') + fmtNumId(s.selisih)));
+      const stTx = maskBlind ? (s.hasValue ? 'Terisi' : 'Belum') : ((statusLabel[s.statusKey] || s.statusLabel || s.statusKey) + (s.recounted ? ' (Verif)' : ''));
+      const vals = [
+        String(idx + 1),
+        s.kode || '-',
+        s.nama || '-',
+        s.batchLabel || '-',
+        s.locLabel || '-',
+        s.unit || '-',
+        maskBlind ? '-' : fmtNumId(s.sistem),
+        s.hasValue ? fmtNumId(s.fisik) : '-',
+        selTx,
+        stTx
+      ];
+      let cx = marginX;
+      sumCols.forEach((c, ci) => {
+        const tx = c.align === 'right' ? cx + c.w - 1.8 : cx + 1.8;
+        doc.text(fit(vals[ci], c.w - 3.2), tx, y + 4.5, { align: c.align });
+        cx += c.w;
+      });
+      y += 6.6;
+    });
+    y += 5;
+  }
+
+  if (y > pageH - 22) {
+    doc.addPage();
+    y = 12;
+  }
+  doc.setFont('helvetica', 'bold');
+  doc.setFontSize(8.5);
+  doc.setTextColor(15, 30, 51);
+  doc.text(pdfClean('2. Rincian per Batch & Lokasi'), marginX, y + 3.5);
+  y = drawHead(y + 5.5);
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(7.3);
 
@@ -2301,6 +2664,7 @@ async function exportErpReconciliationExcel(rowsArg, exportMeta) {
     ['Material Code', 'Material Name', 'Batch', 'Lokasi', 'Unit', 'Qty Master ERP', 'Qty Fisik STO', 'Selisih Adj ERP (Fisik - Master)', 'Sumber Penyesuaian']
   ];
 
+  const batchlessAdjMap = new Map();
   enriched.forEach(r => {
     const fisNum = r.hasValue ? r.fisikNum : '';
     const adjMaster = blindMask ? (r.hasValue ? 'Tertutup (Blind)' : '') : (r.hasValue ? (r.fisikNum - r.stokMaster) : '');
@@ -2310,12 +2674,43 @@ async function exportErpReconciliationExcel(rowsArg, exportMeta) {
       fisNum, r.hasValue ? r.selisih : '', adjMaster,
       [r.reasonCode, r.caraHitung !== '-' ? r.caraHitung : ''].filter(Boolean).join(' | ')
     ]);
-    if (!blindMask && r.hasValue && adjMaster !== 0) {
-      const sourceNote = (r.fisikNum === r.sistem && r.mutNet !== 0)
-        ? 'Sesuai dengan mutasi harian (belum terposting ke ERP)'
-        : (r.reasonCode || 'Selisih fisik hasil STO');
-      rawAdjAoa.push([r.kode, r.nama, r.batch, r.lokasi, r.unit, r.stokMaster, r.fisikNum, adjMaster, sourceNote]);
+    if (!blindMask && r.hasValue) {
+      if (r.batchless) {
+        const k = String(r.kode || '').trim().toLowerCase();
+        let agg = batchlessAdjMap.get(k);
+        if (!agg) {
+          agg = {
+            kode: r.kode, nama: r.nama, unit: r.unit,
+            batches: new Set(), locs: new Set(),
+            stokMaster: 0, mutNet: 0, sistem: 0, fisikNum: 0,
+            reasons: new Set()
+          };
+          batchlessAdjMap.set(k, agg);
+        }
+        if (r.batch) agg.batches.add(r.batch);
+        if (r.lokasi) agg.locs.add(r.lokasi);
+        agg.stokMaster += Number(r.stokMaster || 0);
+        agg.mutNet += Number(r.mutNet || 0);
+        agg.sistem += Number(r.sistem || 0);
+        agg.fisikNum += Number(r.fisikNum || 0);
+        if (r.reasonCode) agg.reasons.add(r.reasonCode);
+      } else if (adjMaster !== 0) {
+        const sourceNote = (r.fisikNum === r.sistem && r.mutNet !== 0)
+          ? 'Sesuai dengan mutasi harian (belum terposting ke ERP)'
+          : (r.reasonCode || 'Selisih fisik hasil STO');
+        rawAdjAoa.push([r.kode, r.nama, r.batch, r.lokasi, r.unit, r.stokMaster, r.fisikNum, adjMaster, sourceNote]);
+      }
     }
+  });
+  batchlessAdjMap.forEach(agg => {
+    const adjMaster = agg.fisikNum - agg.stokMaster;
+    if (adjMaster === 0) return;
+    const batchesTx = [...agg.batches].join(', ') || 'Tanpa Batch';
+    const locsTx = [...agg.locs].join(', ') || '-';
+    const sourceNote = (agg.fisikNum === agg.sistem && agg.mutNet !== 0)
+      ? 'Sesuai dengan mutasi harian (belum terposting ke ERP)'
+      : ([...agg.reasons].join(' | ') || 'Selisih fisik hasil STO (gabungan master tanpa batch)');
+    rawAdjAoa.push([agg.kode, agg.nama, batchesTx, locsTx, agg.unit, agg.stokMaster, agg.fisikNum, adjMaster, sourceNote]);
   });
 
   const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
@@ -2390,9 +2785,45 @@ async function exportExcel(rowsArg, exportMeta) {
   const cutOffStr = (exportMeta && exportMeta.cutOffAt) ? fmtTs(exportMeta.cutOffAt) : '-';
   const companyLabel = (exportMeta && exportMeta.company) || appState.config.company || APP_NAME;
 
+  const effectiveMeta = exportMeta ? { ...exportMeta, blindMask } : { blindMask };
+  const auditExcel = buildStoAuditData(rows, effectiveMeta);
+  const sumExcelRows = (auditExcel && Array.isArray(auditExcel.itemSummaries)) ? auditExcel.itemSummaries : [];
+
+  const sumAoaRaw = [
+    [companyLabel],
+    ['Ringkasan Evaluasi per Barang (SKU)'],
+    [],
+    ['Gudang', `${whLabelName} (${whLabelSheet})`, '', 'Tanggal STO', metaDateStr],
+    ['Operator', metaOp, '', 'Toleransi Selisih', `${exportTol}%`],
+    ['Cakupan', scopeStr, '', 'Cut-off Master', cutOffStr],
+    [],
+    ['No', 'Kode Material', 'Nama Material', 'Spesifikasi', 'Kategori', 'Batch Tercatat', 'Lokasi', 'Unit', 'Total Sistem', 'Total Fisik', 'Selisih', 'Selisih %', 'Status', 'Alasan / Verifikasi']
+  ];
+  sumExcelRows.forEach((s, idx) => {
+    const sisCell = blindMask ? 'Tertutup (Blind)' : s.sistem;
+    const fisCell = s.hasValue ? s.fisik : '-';
+    const selCell = blindMask ? (s.hasValue ? 'Tertutup (Blind)' : '-') : (s.hasValue && s.selisih !== null ? s.selisih : '-');
+    const pctCell = (!blindMask && s.hasValue && s.variancePercent !== null) ? (Math.round(s.variancePercent * 10) / 10) : '-';
+    const verifParts = [s.reasonCode || '', s.recounted ? 'Hitung Ulang Terverifikasi' : (s.needRecount ? 'Perlu Hitung Ulang' : '')].filter(Boolean).join(' | ') || '-';
+    sumAoaRaw.push([
+      idx + 1, s.kode, s.nama, s.spesifikasi || '-', s.kategori || '-', s.batchLabel, s.locLabel, s.unit || '-',
+      sisCell, fisCell, selCell, pctCell, s.statusLabel, verifParts
+    ]);
+  });
+  sumAoaRaw.push([]);
+  sumAoaRaw.push(['Ringkasan Sesi']);
+  sumAoaRaw.push(['Total Unit Evaluasi', total]);
+  sumAoaRaw.push(['Terisi', filled]);
+  sumAoaRaw.push(['Sesuai', blindMask ? 'Tertutup (Blind)' : matchCount]);
+  sumAoaRaw.push(['Toleransi', blindMask ? 'Tertutup (Blind)' : minorCount]);
+  sumAoaRaw.push(['Perlu Ulang', blindMask ? 'Tertutup (Blind)' : majorCount]);
+  sumAoaRaw.push(['Ulang Terverifikasi', blindMask ? 'Tertutup (Blind)' : (majorCount > 0 ? `${verifiedRecountCount} / ${majorCount}` : '-')]);
+  sumAoaRaw.push(['Stok Lama (>=180 hari)', aged180Count]);
+  sumAoaRaw.push(['IRA (%)', blindMask ? 'Blind' : (ira === null ? '-' : ira)]);
+
   const rawAoa = [
     [companyLabel],
-    ['Laporan Stock Take Opname (STO)'],
+    ['Rincian Stock Take Opname (STO) per Batch & Lokasi'],
     [],
     ['Gudang', `${whLabelName} (${whLabelSheet})`, '', 'Tanggal STO', metaDateStr],
     ['Operator', metaOp, '', 'Toleransi Selisih', `${exportTol}%`],
@@ -2426,6 +2857,11 @@ async function exportExcel(rowsArg, exportMeta) {
   rawAoa.push(['IRA (%)', blindMask ? 'Blind' : (ira === null ? '-' : ira)]);
 
   const san = typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell : (v => v);
+  const wsSum = XLSX.utils.aoa_to_sheet(sumAoaRaw.map(row => row.map(san)));
+  wsSum['!cols'] = [
+    { wch: 5 }, { wch: 16 }, { wch: 28 }, { wch: 18 }, { wch: 14 }, { wch: 26 }, { wch: 18 },
+    { wch: 8 }, { wch: 13 }, { wch: 13 }, { wch: 11 }, { wch: 10 }, { wch: 18 }, { wch: 26 }
+  ];
   const aoa = rawAoa.map(row => row.map(san));
   const ws = XLSX.utils.aoa_to_sheet(aoa);
   ws['!cols'] = [
@@ -2435,7 +2871,8 @@ async function exportExcel(rowsArg, exportMeta) {
   ];
 
   const wb = XLSX.utils.book_new();
-  XLSX.utils.book_append_sheet(wb, ws, 'STO');
+  XLSX.utils.book_append_sheet(wb, wsSum, 'Ringkasan per Barang');
+  XLSX.utils.book_append_sheet(wb, ws, 'Rincian Batch & Lokasi');
   const xlsSafeSheet = String(whLabelSheet || 'STO').replace(/[^\w.-]+/g, '_');
   XLSX.writeFile(wb, `STO_${xlsSafeSheet}_${new Date().toISOString().slice(0, 10)}.xlsx`);
   if (typeof playTxSound === 'function') playTxSound('info', 'export-xls');

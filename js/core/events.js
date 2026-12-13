@@ -81,6 +81,15 @@ function handleDelegatedAction(actEl, evt) {
     case 'toggle-admin-user':
       toggleAdminUserActive(actEl.dataset.user, actEl.dataset.nextActive === '1', actEl);
       return true;
+    case 'open-reset-pw':
+      openResetPasswordModal(actEl.dataset.user);
+      return true;
+    case 'close-reset-pw':
+      closeResetPasswordModal();
+      return true;
+    case 'submit-reset-pw':
+      submitResetPassword(actEl && actEl.id ? actEl : document.getElementById('reset-pw-submit-btn'));
+      return true;
 
     // Warehouse Accounts
     case 'open-new-account': openNewAccountModal(); return true;
@@ -376,6 +385,8 @@ function initEventDelegation() {
       case 'smart-map-col': onSmartMapColChange(el.dataset.target, el.value); break;
       case 'smart-preset-select': loadSmartMappingPreset(el.value); break;
       case 'smart-opt': onSmartOptionChange(el.dataset.opt, el.checked); break;
+      case 'std-upload-sum-toggle': onStdUploadSumToggle(el.checked); break;
+      case 'item-field-commit': commitItemField(Number(el.dataset.idx), el.dataset.field, el.value); break;
       case 'mut-reason': onMutInputChange('reason', el.value); break;
       case 'mut-filter-type':
         _mutState.filterType = el.value || 'ALL';
@@ -470,6 +481,7 @@ function initEventDelegation() {
     if (document.getElementById('modal-session-detail')?.classList.contains('open')) { closeSessionDetail(); return; }
     if (document.getElementById('modal-ios-install')?.classList.contains('open')) { closeIosInstallModal(); return; }
     if (document.getElementById('modal-new-item')?.classList.contains('open')) { closeNewItemModal(); return; }
+    if (document.getElementById('modal-reset-pw')?.classList.contains('open')) { closeResetPasswordModal(); return; }
     if (document.getElementById('modal-new-account')?.classList.contains('open')) { closeNewAccountModal(); return; }
     if (document.getElementById('modal-settings')?.classList.contains('open')) { toggleSettingsMenu(); return; }
     if (document.getElementById('mut-sku-results')?.style.display === 'block') {

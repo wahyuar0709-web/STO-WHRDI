@@ -571,6 +571,191 @@ const StoLedgerDB = (function () {
   };
 })();
 
+// ====== ANTREAN & ANOTASI SESI BERSAMA (IndexedDB rdi_sto_shared v1 + migrasi localStorage) ======
+const StoSharedDB = (function () {
+  const DB_NAME = 'rdi_sto_shared';
+  const STORE = 'sharedKv';
+  let dbPromise = null;
+  let preloadPromise = null;
+  const memMap = new Map();
+  const dirtyKeys = new Set();
+
+  function open() {
+    if (typeof indexedDB === 'undefined') return Promise.resolve(null);
+    if (dbPromise) return dbPromise;
+    dbPromise = new Promise((resolve) => {
+      try {
+        const req = indexedDB.open(DB_NAME, 1);
+        req.onupgradeneeded = () => {
+          const db = req.result;
+          if (!db.objectStoreNames.contains(STORE)) {
+            db.createObjectStore(STORE, { keyPath: 'key' });
+          }
+        };
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => {
+          dbPromise = null;
+          reportLocalError('idb_shared_open', req.error);
+          resolve(null);
+        };
+      } catch (e) {
+        dbPromise = null;
+        reportLocalError('idb_shared_open', e);
+        resolve(null);
+      }
+    });
+    return dbPromise;
+  }
+
+  function _readLegacyLs(key) {
+    if (typeof lsGet !== 'function') return null;
+    const raw = lsGet(key, null);
+    if (raw === null || raw === '') return null;
+    try {
+      return JSON.parse(raw);
+    } catch (e) {
+      reportLocalError('idb_shared_legacy_parse:' + key, e);
+      return null;
+    }
+  }
+
+  function _clearLegacyLs(key) {
+    try {
+      if (typeof lsGet === 'function' && lsGet(key, null) !== null && typeof lsRemove === 'function') {
+        lsRemove(key);
+      }
+    } catch (e) {
+      reportLocalError('idb_shared_clear_ls:' + key, e);
+    }
+  }
+
+  async function _writeIdb(rec) {
+    try {
+      const db = await open();
+      if (!db) return true;
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).put(rec);
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { reportLocalError('idb_shared_put', tx.error); resolve(false); };
+      });
+    } catch (e) {
+      reportLocalError('idb_shared_put', e);
+      return false;
+    }
+  }
+
+  async function _deleteIdb(key) {
+    try {
+      const db = await open();
+      if (!db) return true;
+      return await new Promise((resolve) => {
+        const tx = db.transaction(STORE, 'readwrite');
+        tx.objectStore(STORE).delete(String(key));
+        tx.oncomplete = () => resolve(true);
+        tx.onerror = () => { reportLocalError('idb_shared_del', tx.error); resolve(false); };
+      });
+    } catch (e) {
+      reportLocalError('idb_shared_del', e);
+      return false;
+    }
+  }
+
+  function setJson(key, val) {
+    if (!key) return Promise.resolve(false);
+    const k = String(key);
+    dirtyKeys.add(k);
+    const rec = { key: k, val, updatedAt: Date.now() };
+    memMap.set(k, rec);
+    _clearLegacyLs(k);
+    return _writeIdb(rec);
+  }
+
+  function remove(key) {
+    if (!key) return Promise.resolve(false);
+    const k = String(key);
+    dirtyKeys.add(k);
+    memMap.delete(k);
+    _clearLegacyLs(k);
+    return _deleteIdb(k);
+  }
+
+  function getJson(key, fallback) {
+    if (!key) return fallback;
+    const k = String(key);
+    if (memMap.has(k)) {
+      const rec = memMap.get(k);
+      return (rec && rec.val !== undefined) ? rec.val : fallback;
+    }
+    if (!dirtyKeys.has(k)) {
+      const legacy = _readLegacyLs(k);
+      if (legacy !== null) {
+        setJson(k, legacy);
+        return legacy;
+      }
+    }
+    return fallback;
+  }
+
+  async function preload() {
+    if (preloadPromise) return preloadPromise;
+    preloadPromise = (async () => {
+      try {
+        const db = await open();
+        if (db) {
+          const all = await new Promise((resolve) => {
+            const tx = db.transaction(STORE, 'readonly');
+            const req = tx.objectStore(STORE).getAll();
+            req.onsuccess = () => resolve(req.result || []);
+            req.onerror = () => { reportLocalError('idb_shared_preload', req.error); resolve([]); };
+          });
+          (all || []).forEach(rec => {
+            if (rec && rec.key && !dirtyKeys.has(rec.key) && !memMap.has(rec.key)) {
+              memMap.set(rec.key, rec);
+            }
+          });
+        }
+        // Migrasi otomatis antrean/anotasi legacy dari localStorage agar bebas batas kuota 5 MB
+        if (typeof localStorage !== 'undefined' && typeof localStorage.length === 'number') {
+          const lsKeys = [];
+          for (let i = 0; i < localStorage.length; i++) {
+            const k = localStorage.key(i);
+            if (k && (k.indexOf('sto_shq_') === 0 || k.indexOf('sto_shann_') === 0)) lsKeys.push(k);
+          }
+          for (let i = 0; i < lsKeys.length; i++) {
+            const k = lsKeys[i];
+            if (!dirtyKeys.has(k) && !memMap.has(k)) {
+              const legacy = _readLegacyLs(k);
+              if (legacy !== null) await setJson(k, legacy);
+              else _clearLegacyLs(k);
+            }
+          }
+        }
+        return true;
+      } catch (e) {
+        reportLocalError('idb_shared_preload', e);
+        return false;
+      } finally {
+        preloadPromise = null;
+      }
+    })();
+    return preloadPromise;
+  }
+
+  function getPendingCountForUser(username) {
+    const suffix = '_' + String(username || '').trim().toLowerCase();
+    let total = 0;
+    memMap.forEach((rec, k) => {
+      if (k.indexOf('sto_shq_') === 0 && (!username || k.toLowerCase().endsWith(suffix))) {
+        if (rec && Array.isArray(rec.val)) total += rec.val.length;
+      }
+    });
+    return total;
+  }
+
+  return { preload, getJson, setJson, remove, getPendingCountForUser };
+})();
+
 // ====== SERIALISASI BARIS SESI (__v:2 COMPACT PROTOCOL) ======
 function unpackSessionRowsClient(raw) {
   if (!raw) return null;
@@ -778,6 +963,110 @@ function formatDurationId(startIso, endIso) {
   const h = Math.floor(mins / 60);
   const m = mins % 60;
   return m ? `${h} jam ${m} mnt` : `${h} jam`;
+}
+
+function formatPaceDurationId(ms) {
+  if (ms === null || ms === undefined || !isFinite(ms) || ms <= 0) return '–';
+  const sec = Math.round(ms / 1000);
+  if (sec < 1) return '<1 dtk';
+  if (sec < 60) return `${sec} dtk`;
+  if (sec < 3600) {
+    const m = Math.floor(sec / 60);
+    const s = sec % 60;
+    return s > 0 ? `${m} mnt ${s} dtk` : `${m} mnt`;
+  }
+  const h = Math.floor(sec / 3600);
+  const m = Math.round((sec % 3600) / 60);
+  return m > 0 ? `${h} jam ${m} mnt` : `${h} jam`;
+}
+
+function calcActiveDurationMs(tsList, opts) {
+  const o = opts || {};
+  const maxGapMs = Number(o.maxGapMs) > 0 ? Number(o.maxGapMs) : (4 * 3600 * 1000);
+  const nums = [];
+  (Array.isArray(tsList) ? tsList : []).forEach(v => {
+    if (v === null || v === undefined || v === '') return;
+    let ms = NaN;
+    if (typeof v === 'number') ms = v;
+    else {
+      const d = parseSafeDate(v);
+      if (d) ms = d.getTime();
+    }
+    if (isFinite(ms) && ms > 0) nums.push(ms);
+  });
+  nums.sort((a, b) => a - b);
+
+  const cutOffD = o.cutOffAt ? parseSafeDate(o.cutOffAt) : null;
+  const cutOffMs = (cutOffD && isFinite(cutOffD.getTime())) ? cutOffD.getTime() : null;
+  const fallbackD = o.fallbackEndAt ? parseSafeDate(o.fallbackEndAt) : null;
+  const fallbackEndMs = (fallbackD && isFinite(fallbackD.getTime())) ? fallbackD.getTime() : null;
+
+  if (nums.length >= 1) {
+    let activeMs = 0;
+    let firstMs = nums[0];
+    if (cutOffMs !== null && cutOffMs < nums[0] && (nums[0] - cutOffMs) <= maxGapMs) {
+      activeMs += (nums[0] - cutOffMs);
+      firstMs = cutOffMs;
+    }
+    for (let i = 1; i < nums.length; i++) {
+      const dt = nums[i] - nums[i - 1];
+      if (dt > 0 && dt <= maxGapMs) activeMs += dt;
+    }
+    return { activeMs, firstMs, lastMs: nums[nums.length - 1], sampleCount: nums.length };
+  }
+
+  if (cutOffMs !== null && fallbackEndMs !== null && fallbackEndMs > cutOffMs && (fallbackEndMs - cutOffMs) <= 12 * 3600 * 1000) {
+    return { activeMs: fallbackEndMs - cutOffMs, firstMs: cutOffMs, lastMs: fallbackEndMs, sampleCount: 0 };
+  }
+  return { activeMs: 0, firstMs: null, lastMs: null, sampleCount: 0 };
+}
+
+function calcCountingPaceMetrics(sessionBuckets) {
+  const buckets = Array.isArray(sessionBuckets) ? sessionBuckets : [];
+  let totalActiveMs = 0;
+  let measuredItems = 0;
+  let measuredLocs = 0;
+  let totalItems = 0;
+  let totalLocs = 0;
+  let firstMs = null;
+  let lastMs = null;
+
+  buckets.forEach(b => {
+    if (!b) return;
+    const itemCount = Math.max(0, Number(b.itemCount) || 0);
+    const locCount = Math.max(0, Number(b.locCount) || 0);
+    totalItems += itemCount;
+    totalLocs += locCount;
+    const dur = calcActiveDurationMs(b.tsList, {
+      cutOffAt: b.cutOffAt || '',
+      fallbackEndAt: b.fallbackEndAt || ''
+    });
+    if (dur.activeMs > 0) {
+      totalActiveMs += dur.activeMs;
+      measuredItems += itemCount;
+      measuredLocs += locCount;
+      if (dur.firstMs !== null && (firstMs === null || dur.firstMs < firstMs)) firstMs = dur.firstMs;
+      if (dur.lastMs !== null && (lastMs === null || dur.lastMs > lastMs)) lastMs = dur.lastMs;
+    }
+  });
+
+  const avgMsPerItem = (totalActiveMs > 0 && measuredItems > 0) ? Math.round(totalActiveMs / measuredItems) : null;
+  const avgMsPerLoc = (totalActiveMs > 0 && measuredLocs > 0) ? Math.round(totalActiveMs / measuredLocs) : null;
+  return {
+    activeMs: totalActiveMs,
+    activeLabel: formatPaceDurationId(totalActiveMs),
+    avgMsPerItem,
+    avgMsPerLoc,
+    avgPerItemLabel: avgMsPerItem !== null ? formatPaceDurationId(avgMsPerItem) : '–',
+    avgPerLocLabel: avgMsPerLoc !== null ? formatPaceDurationId(avgMsPerLoc) : '–',
+    measuredItems,
+    measuredLocs,
+    totalItems,
+    totalLocs,
+    firstAt: firstMs !== null ? new Date(firstMs).toISOString() : '',
+    lastAt: lastMs !== null ? new Date(lastMs).toISOString() : '',
+    hasMeasure: totalActiveMs > 0
+  };
 }
 
 function fmtShortTime(ts) {

@@ -1,11 +1,15 @@
 // ====== APP STATE, NAVIGATION, HOME, GUDANG, SETTINGS, ADMIN & AUTH ======
+const _embeddedGasUrl = (typeof CLOUD_URL === 'string') ? CLOUD_URL.trim() : '';
+const _hasEmbeddedGasUrl = !!(_embeddedGasUrl && (typeof isValidGasUrl !== 'function' || isValidGasUrl(_embeddedGasUrl)));
 const _storedGasUrl = lsGet('sto_cloud_sync_url', '');
 if (_storedGasUrl && typeof isValidGasUrl === 'function' && !isValidGasUrl(_storedGasUrl)) {
   lsRemove('sto_cloud_sync_url');
 }
 const appState = {
   config: {
-    cloudSyncUrl: (_storedGasUrl && (typeof isValidGasUrl !== 'function' || isValidGasUrl(_storedGasUrl))) ? _storedGasUrl : CLOUD_URL,
+    cloudSyncUrl: _hasEmbeddedGasUrl
+      ? _embeddedGasUrl
+      : ((_storedGasUrl && (typeof isValidGasUrl !== 'function' || isValidGasUrl(_storedGasUrl))) ? _storedGasUrl : CLOUD_URL),
     company: (lsGet('sto_company', '') || '').trim() || DEFAULT_COMPANY,
     username: lsGet('sto_username', '') || lsGet('sto_auth_username', '') || '',
     tolerancePercent: getTol(lsGet('sto_tolerance_percent', ''), 2),
@@ -138,14 +142,27 @@ function syncDesktopReportWidth() {
 
 // ====== PAGE NAVIGATION ======
 function showPage(pageId) {
+  if (pageId === 'page-mutasi' && (!appState.auth || appState.auth.role !== 'admin')) {
+    if (typeof showToast === 'function') showToast('Fitur Mutasi sementara dinonaktifkan untuk operator', 'info');
+    pageId = 'page-home';
+  }
   document.querySelectorAll('.page').forEach(p => p.classList.remove('active'));
   document.getElementById(pageId)?.classList.add('active');
+  const NAV_PARENT = { 'page-admin-users': 'page-settings' };
+  const navPage = NAV_PARENT[pageId] || pageId;
   document.querySelectorAll('.bnav-item').forEach(b => {
-    const active = b.dataset.page === pageId;
+    const active = b.dataset.page === navPage;
     b.classList.toggle('active', active);
     if (active) b.setAttribute('aria-current', 'page');
     else b.removeAttribute('aria-current');
   });
+  const railUserBtn = document.getElementById('rail-user-btn');
+  if (railUserBtn) {
+    const userActive = navPage === 'page-settings';
+    railUserBtn.classList.toggle('active', userActive);
+    if (userActive) railUserBtn.setAttribute('aria-current', 'page');
+    else railUserBtn.removeAttribute('aria-current');
+  }
   if (pageId !== 'page-sampling') stopSamplingVisibilityRefresh();
   if (pageId !== 'page-home') stopHomeLivePoll();
   if (pageId === 'page-home') { refreshHomeSummary(); startHomeLivePoll(); }
@@ -1003,9 +1020,23 @@ function syncRoleBodyClass() {
   const isAdmin = appState.auth.role === 'admin';
   document.body.classList.toggle('is-admin', isAdmin);
   document.body.classList.toggle('is-operator', !isAdmin);
+  const rawUser = appState.auth.username || appState.config.username || 'Operator';
+  const roleTx = isAdmin ? 'Admin' : 'Operator';
+  const railAv = document.getElementById('rail-user-avatar');
+  const railNm = document.getElementById('rail-user-name');
+  const railRl = document.getElementById('rail-user-role');
+  const railBtn = document.getElementById('rail-user-btn');
+  if (railAv) railAv.textContent = homeInitials(rawUser);
+  if (railNm) railNm.textContent = rawUser;
+  if (railRl) railRl.textContent = roleTx;
+  if (railBtn) {
+    const tip = `${rawUser} (${roleTx}) · Akun & Pengaturan`;
+    railBtn.title = tip;
+    railBtn.setAttribute('aria-label', tip);
+  }
 }
 
-function refreshHomeSummary() {
+function refreshHomeSummary(opts) {
   syncRoleBodyClass();
   const nameEl = document.getElementById('home-acc-name');
   const badgeEl = document.getElementById('home-acc-badge');
@@ -1077,10 +1108,12 @@ function refreshHomeSummary() {
     }
   }
 
-  renderHomeMutasiSlot(false);
-  renderHomeResumeSlot();
-  homeLoadLiveSessions(false);
-  homeLoadRecentActivity(false);
+  if (!opts || !opts.statusOnly) {
+    renderHomeMutasiSlot(false);
+    renderHomeResumeSlot();
+    homeLoadLiveSessions(false);
+    homeLoadRecentActivity(false);
+  }
 }
 
 let _homeMutSeq = 0;
@@ -1089,6 +1122,10 @@ let _homeMutCache = { sheetName: '', ts: 0, summary: null };
 async function renderHomeMutasiSlot(force) {
   const slot = document.getElementById('home-mutasi-slot');
   if (!slot) return;
+  if (!appState.auth || appState.auth.role !== 'admin') {
+    slot.innerHTML = '';
+    return;
+  }
   const acc = appState.currentAccount;
   if (!acc || !acc.sheetName) {
     slot.innerHTML = isWarehouseBootSyncing() ? renderSkeletonCards(1, 'compact') : '';
@@ -1162,9 +1199,12 @@ async function renderHomeMutasiSlot(force) {
     if (res && res.ok) {
       _homeMutCache = { sheetName, ts: Date.now(), summary: res };
       paint(res.mutations || [], res.activePeriod || null, res.pendingCount || 0);
+    } else if (!painted) {
+      paint([], null, 0);
     }
   } catch (e) {
     reportLocalError('home_mut_cloud', e);
+    if (!painted) paint([], null, 0);
   }
 }
 
@@ -1536,7 +1576,7 @@ async function pullAccountsFromCloud(triggerBtn, opts) {
         if (document.getElementById('page-history')?.classList.contains('active')) {
           enterHistoryPage();
         }
-        if (document.getElementById('page-mutasi')?.classList.contains('active') && typeof enterMutasiPage === 'function' && !_mutState.sheetName) {
+        if (appState.auth && appState.auth.role === 'admin' && document.getElementById('page-mutasi')?.classList.contains('active') && typeof enterMutasiPage === 'function' && !_mutState.sheetName) {
           enterMutasiPage();
         }
       }
@@ -1754,8 +1794,11 @@ function renderAdminUsers(users) {
   listEl.innerHTML = `<div class="list-card">` + users.map(u => `
     <div class="list-row" style="cursor:default">
       <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
-      <div class="list-row-tx"><div class="t">${escapeHtml(u.username)}</div><div class="s">${u.role === 'admin' ? 'Admin' : 'Operator'}</div></div>
-      <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="toggle-admin-user" data-user="${escapeHtml(u.username)}" data-next-active="${!u.active ? '1' : '0'}">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
+      <div class="list-row-tx"><div class="t">${escapeHtml(u.username)}</div><div class="s">${u.role === 'admin' ? 'Admin' : 'Operator'}${u.active ? '' : ' · Nonaktif'}</div></div>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0">
+        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="open-reset-pw" data-user="${escapeHtml(u.username)}">Reset PW</button>
+        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="toggle-admin-user" data-user="${escapeHtml(u.username)}" data-next-active="${!u.active ? '1' : '0'}">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
+      </div>
     </div>`).join('') + `</div>`;
 }
 
@@ -1843,6 +1886,86 @@ async function toggleAdminUserActive(targetUsername, active, triggerBtn) {
   }
 }
 
+let _adminResetPwBusy = false;
+function openResetPasswordModal(username) {
+  if (appState.auth.role !== 'admin') { showToast('Khusus Admin', 'error'); return; }
+  const target = String(username || '').trim();
+  if (!target) return;
+  const m = document.getElementById('modal-reset-pw');
+  if (!m) return;
+  const userIn = document.getElementById('reset-pw-username');
+  const lbl = document.getElementById('reset-pw-user-label');
+  const nw = document.getElementById('reset-pw-new');
+  const cf = document.getElementById('reset-pw-confirm');
+  const st = document.getElementById('reset-pw-status');
+  if (userIn) userIn.value = target;
+  if (lbl) lbl.textContent = target;
+  if (nw) nw.value = '';
+  if (cf) cf.value = '';
+  if (st) st.innerHTML = '';
+  m.classList.add('open');
+  resetModalScroll('modal-reset-pw');
+  focusModalOnOpen('modal-reset-pw', '#reset-pw-new');
+}
+
+function closeResetPasswordModal() {
+  document.getElementById('modal-reset-pw')?.classList.remove('open');
+  restoreModalFocus('modal-reset-pw');
+}
+
+async function submitResetPassword(triggerBtn) {
+  if (_adminResetPwBusy) return;
+  if (appState.auth.role !== 'admin') { showToast('Khusus Admin', 'error'); return; }
+  const targetUsername = (document.getElementById('reset-pw-username')?.value || '').trim();
+  const nwEl = document.getElementById('reset-pw-new');
+  const cfEl = document.getElementById('reset-pw-confirm');
+  const stEl = document.getElementById('reset-pw-status');
+  const newPassword = nwEl ? nwEl.value : '';
+  const confirmPassword = cfEl ? cfEl.value : '';
+  if (stEl) stEl.innerHTML = '';
+
+  if (!targetUsername) {
+    showToast('Akun target tidak valid', 'error');
+    return;
+  }
+  if (newPassword.length < 8) {
+    const msg = 'Password baru minimal 8 karakter';
+    if (stEl) showError('reset-pw-status', msg);
+    showToast(msg, 'error');
+    nwEl?.focus();
+    return;
+  }
+  if (newPassword !== confirmPassword) {
+    const msg = 'Konfirmasi password tidak cocok';
+    if (stEl) showError('reset-pw-status', msg);
+    showToast(msg, 'error');
+    cfEl?.focus();
+    return;
+  }
+
+  const btn = triggerBtn || document.getElementById('reset-pw-submit-btn');
+  const origHtml = btn ? btn.innerHTML : '';
+  _adminResetPwBusy = true;
+  if (btn) { btn.disabled = true; btn.innerHTML = `${SVG.loader}<span>Menyimpan...</span>`; }
+  try {
+    const res = await callApi('adminResetUserPassword', { targetUsername, newPassword });
+    if (res && res.authExpired) { closeResetPasswordModal(); return; }
+    if (!res || !res.ok) {
+      const msg = (res && res.error) || 'Gagal mereset password';
+      if (stEl) showError('reset-pw-status', msg);
+      showToast(msg, 'error');
+      return;
+    }
+    closeResetPasswordModal();
+    showToast(`Password untuk "${res.username || targetUsername}" berhasil direset`, 'success');
+    if (typeof playTxSound === 'function') playTxSound('done', 'admin-reset-pw');
+    loadAdminAuditLog();
+  } finally {
+    _adminResetPwBusy = false;
+    if (btn) { btn.disabled = false; btn.innerHTML = origHtml; }
+  }
+}
+
 // ====== AUTH: LOGIN / LOGOUT ======
 function saveLoginCloudUrl() {
   const url = document.getElementById('login-cloud-url').value.trim();
@@ -1923,14 +2046,19 @@ async function doLogin() {
 
 async function doLogout() {
   try { flushAutosaveNow(); } catch (e) { reportLocalError('logout_autosave', e); }
+  const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
   let shPend = 0;
   try {
+    if (typeof StoSharedDB !== 'undefined' && StoSharedDB.preload) {
+      await StoSharedDB.preload();
+    }
     if (typeof SH !== 'undefined' && SH && SH.queue && SH.queue.size) {
       if (navigator.onLine && appState.auth.token) { SH.pushing = false; await shFlush(); }
       shPend = SH && SH.queue ? SH.queue.size : 0;
+    } else if (typeof StoSharedDB !== 'undefined' && StoSharedDB.getPendingCountForUser) {
+      shPend = StoSharedDB.getPendingCountForUser(myLow);
     }
   } catch (e) { reportLocalError('logout_sh_flush', e); }
-  const myLow = (appState.auth.username || appState.config.username || '').toLowerCase();
   let pending = [];
   try {
     pending = (await StoLocalDB.getAllPending()).filter(rec => {
@@ -2297,6 +2425,9 @@ function initApp() {
   if (_appLifecycleInited) return;
   _appLifecycleInited = true;
 
+  if (typeof StoSharedDB !== 'undefined' && StoSharedDB.preload) {
+    StoSharedDB.preload().catch(err => reportLocalError('init_shared_preload', err));
+  }
   if (typeof syncSoundToggleUi === 'function' && typeof isSoundEnabled === 'function') {
     syncSoundToggleUi(isSoundEnabled());
   }

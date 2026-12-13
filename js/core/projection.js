@@ -472,6 +472,102 @@ function buildNormalizedMasterRows(rawObjects, mapping, options = {}) {
   return { rows: out, stats };
 }
 
+function aggregateMasterRowsByCode(rows) {
+  const list = Array.isArray(rows) ? rows : [];
+  const groups = new Map();
+  let sourceWithBatch = 0;
+
+  for (let i = 0; i < list.length; i++) {
+    const src = list[i];
+    if (!src || typeof src !== 'object') continue;
+    const rawCode = String(src['Material Code'] === undefined || src['Material Code'] === null ? '' : src['Material Code']).trim();
+    const key = normProjKey(rawCode) || ('__row_' + i);
+    const batchStr = String(src['Batch'] === undefined || src['Batch'] === null ? '' : src['Batch']).trim();
+    if (batchStr) sourceWithBatch++;
+
+    const rawQty = src['Stok Inventory'];
+    const numQty = (rawQty === '' || rawQty === null || rawQty === undefined)
+      ? NaN
+      : (typeof rawQty === 'number' ? rawQty : parseLocaleNumberString(rawQty));
+    const hasNum = isFinite(numQty);
+    const lok = String(src['Lokasi'] === undefined || src['Lokasi'] === null ? '' : src['Lokasi']).trim();
+    const tgl = String(src['Tanggal Kedatangan'] === undefined || src['Tanggal Kedatangan'] === null ? '' : src['Tanggal Kedatangan']).trim();
+
+    let g = groups.get(key);
+    if (!g) {
+      g = {
+        row: {
+          'Material Code': rawCode,
+          'Material Name': String(src['Material Name'] ?? '').trim(),
+          'Spesifikasi': String(src['Spesifikasi'] ?? '').trim(),
+          'Kategori': String(src['Kategori'] ?? '').trim(),
+          'Tanggal Kedatangan': tgl,
+          'Batch': '',
+          'Lokasi': lok,
+          'Stok Inventory': hasNum ? numQty : '',
+          'Unit': String(src['Unit'] ?? '').trim(),
+          'Supplier': String(src['Supplier'] ?? '').trim()
+        },
+        hasNumeric: hasNum,
+        sumQty: hasNum ? numQty : 0,
+        rowCount: 1,
+        lokStock: new Map(),
+        dates: new Set()
+      };
+      if (lok) g.lokStock.set(lok, hasNum ? numQty : 0);
+      if (tgl) g.dates.add(tgl);
+      groups.set(key, g);
+    } else {
+      g.rowCount++;
+      if (hasNum) {
+        g.hasNumeric = true;
+        g.sumQty += numQty;
+      }
+      if (!g.row['Material Name'] && src['Material Name']) g.row['Material Name'] = String(src['Material Name']).trim();
+      if (!g.row['Spesifikasi'] && src['Spesifikasi']) g.row['Spesifikasi'] = String(src['Spesifikasi']).trim();
+      if (!g.row['Kategori'] && src['Kategori']) g.row['Kategori'] = String(src['Kategori']).trim();
+      if (!g.row['Unit'] && src['Unit']) g.row['Unit'] = String(src['Unit']).trim();
+      if (!g.row['Supplier'] && src['Supplier']) g.row['Supplier'] = String(src['Supplier']).trim();
+      if (lok) g.lokStock.set(lok, (g.lokStock.get(lok) || 0) + (hasNum ? numQty : 0));
+      if (tgl) g.dates.add(tgl);
+    }
+  }
+
+  const out = [];
+  let totalStok = 0;
+  let mergedRowCount = 0;
+  groups.forEach((g) => {
+    if (g.hasNumeric) {
+      const cleanSum = Math.round(g.sumQty * 1000000) / 1000000;
+      g.row['Stok Inventory'] = cleanSum;
+      totalStok += cleanSum;
+    }
+    if (g.lokStock.size > 0) {
+      let bestLok = '';
+      let bestQty = -Infinity;
+      g.lokStock.forEach((q, lk) => {
+        if (q > bestQty) { bestQty = q; bestLok = lk; }
+      });
+      if (bestLok) g.row['Lokasi'] = bestLok;
+    }
+    g.row['Tanggal Kedatangan'] = g.dates.size === 1 ? [...g.dates][0] : '';
+    g.row['Batch'] = '';
+    if (g.rowCount > 1) mergedRowCount += (g.rowCount - 1);
+    out.push(g.row);
+  });
+
+  return {
+    rows: out,
+    stats: {
+      sourceRows: list.length,
+      groupedItems: out.length,
+      collapsedCount: mergedRowCount,
+      sourceWithBatch,
+      totalStok: Math.round(totalStok * 1000000) / 1000000
+    }
+  };
+}
+
 // ====== LEDGER STOCK PROJECTION ======
 function _resolveMutTimeMs(m) {
   const raw = m && (m.effectiveAt || m.createdAt);
