@@ -1245,6 +1245,8 @@ function paintStoAuditReport(containerId) {
       const rowHit = q && it.hay.includes(q);
       const recs = (Array.isArray(it.records) && it.records.length > 1) ? it.records : null;
 
+      const fmtStackCell = (parts) => parts.map((p, idx) => idx === 0 ? `<div>${p}</div>` : `<div class="sto-rpt-sub">${p}</div>`).join('');
+
       if (recs) {
         totalDetailLines += recs.length;
         const rSpan = recs.length;
@@ -1262,7 +1264,7 @@ function paintStoAuditReport(containerId) {
           const recNoteTx = rec.note ? `<div class="sto-rpt-sub">${esc(rec.note)}</div>` : '';
           const trCls = [rIdx > 0 ? 'sto-child-split-sub' : ''].filter(Boolean).join(' ');
           return `<tr${trCls ? ` class="${trCls}"` : ''}${rowHit ? ' style="background:var(--warn-lt)"' : ''}>
-            <td>${recBatchParts.join('<div class="sto-rpt-sub">')}${recBatchParts.length > 1 ? '</div>' : ''}</td>
+            <td>${fmtStackCell(recBatchParts)}</td>
             ${rIdx === 0 ? `<td rowspan="${rSpan}">${renderLocCell(it)}</td>` : ''}
             <td>
               <div style="font-weight:700;color:var(--tx)">${esc(rec.op || '-')}</div>
@@ -1290,7 +1292,7 @@ function paintStoAuditReport(containerId) {
       if (it.batchAsal && it.batchAsal !== it.batch) bParts.push(`Asal: ${esc(it.batchAsal)}`);
       if (it.ageDays !== null) bParts.push(`<span style="${it.isAged180 ? 'color:var(--warn);font-weight:700' : ''}">Umur ${it.ageDays}h${it.isAged180 ? ' (Stok Lama)' : ''}</span>`);
       return `<tr${rowHit ? ' style="background:var(--warn-lt)"' : ''}>
-        <td>${bParts.join('<div class="sto-rpt-sub">')}${bParts.length > 1 ? '</div>' : ''}</td>
+        <td>${fmtStackCell(bParts)}</td>
         <td>${renderLocCell(it)}</td>
         <td>${renderOpCell(it)}</td>
         <td class="num">${blindMask ? '<span style="color:var(--tx3)">Tertutup</span>' : `${fmtNumId(it.sistem)}${unitTx}`}</td>

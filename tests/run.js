@@ -5460,6 +5460,118 @@ async function main() {
     assert.ok(res.logCompleted.includes('Perlu Hitung Ulang') && res.logCompleted.includes('Konfirmasi Hitung Ulang'), 'Setelah seluruh item selesai dihitung (pending 0), selisih kurang wajib memunculkan Perlu Hitung Ulang');
   });
 
+  await test('Reg-32 (E2E Hardening): SW subpath Network-First, balanced Audit Drawer HTML, escaped Unit placeholder, Shared reason refresh & calm in-progress sound', async () => {
+    // 1. SW subpath Network-First matching
+    const swCode = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
+    assert.ok(swCode.includes("/(?:^|\\\/)(?:js|styles)\\\//.test(url.pathname)"), 'sw.js wajib mencocokkan /js/ dan /styles/ termasuk pada subpath deployment');
+    assert.ok(swCode.includes("url.pathname.endsWith('/app-config.json')"), 'sw.js wajib melewati cache untuk app-config.json pada root maupun subpath');
+
+    // 2. Runtime E2E checks
+    const { ctx, ensureEl } = createAppSandbox({
+      fetch: async () => ({ ok: true, status: 200, json: async () => ({ ok: true, seq: 1 }) })
+    });
+    ensureEl('sd-body', 'div');
+    ensureEl('wk-entry', 'div');
+    ensureEl('wk-log', 'div');
+
+    const res = await vm.runInContext(`
+      (async () => {
+        confirmDialog = async () => 'ok';
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        appState.config.cloudSyncUrl = CLOUD_URL;
+        appState.currentAccount = { id: 'g1', name: 'Gudang E2E', sheetName: 'Gudang_E2E' };
+        appState.sessionId = 'S-REG32';
+        appState.sessionDocConfig = { status: 'draft', tolerancePercent: 2, blindCount: false };
+
+        // Escaped Unit placeholder
+        appState.rows = [
+          { 'Material Code': 'QUOT-1', 'Material Name': 'Pipa 12"', Lokasi: 'A1', Batch: 'B1', Unit: '12" pcs', stokSistem: 50, stokFisik: '' }
+        ];
+        invalidateGroups();
+        const detailHtml = renderItemDetailPanel(0);
+
+        // Balanced Audit Drawer HTML with 3+ stacked cell parts
+        const auditRows = [
+          { 'Material Code': 'DIV-1', 'Material Name': 'Item Div', Lokasi: 'A1', Batch: 'B1', 'Tanggal Kedatangan': '2025-01-01', Unit: 'Pcs', stokSistem: 100, stokFisik: 40, tagNo: 'T-1', operators: [{ op: 'a', qty: 20, tagNo: 'T-1A' }, { op: 'b', qty: 20, tagNo: 'T-1B' }] },
+          { 'Material Code': 'DIV-1', 'Material Name': 'Item Div', Lokasi: 'A1', Batch: 'B1', 'Tanggal Kedatangan': '2025-01-01', Unit: 'Pcs', stokSistem: 0, stokFisik: 60, tagNo: 'T-2' }
+        ];
+        renderStoAuditReport('sd-body', auditRows, { status: 'final' }, {});
+        const skuKey = buildStoAuditData(auditRows, { status: 'final' }).itemSummaries[0].key;
+        toggleStoReportSku('sd-body', skuKey);
+        const rptHtml = document.getElementById('sd-body').innerHTML;
+        const openDivs = (rptHtml.match(/<div(?:\\s|>)/g) || []).length;
+        const closeDivs = (rptHtml.match(/<\\/div>/g) || []).length;
+
+        // Shared Mode setRowReasonCode refreshes #wk-gsum immediately
+        appState.shared = true;
+        SH = {
+          sid: 'SH-REG32', creator: 'admin', status: 'shared',
+          master: [{ 'Material Code': 'A02010010140', 'Material Name': 'Paper Foil', Lokasi: '', Batch: '', Unit: 'm', stokSistem: 37550 }],
+          docConfig: { status: 'shared', tolerancePercent: 2, blindCount: false },
+          entries: new Map(), queue: new Map(), annotations: new Map(),
+          parts: [{ u: 'admin', ago: 1, done: true }],
+          myDone: true, readyBusy: false, lastSync: Date.now()
+        };
+        walkReset();
+        walkMode = true;
+        shRebuild();
+        walkSel = { code: 'A02010010140', name: 'Paper Foil', spek: '', unit: 'm', supplier: '' };
+        renderWalkEntry();
+        document.getElementById('wk-batch').value = '2604';
+        document.getElementById('wk-lok').value = 'C8';
+        document.getElementById('wk-tag').value = 'TAG-1';
+        document.getElementById('wk-qty').value = '125';
+        await walkSave();
+        const gSh = [...groupMap().values()][0];
+        const pIdx = appState.rows.findIndex(r => hasStokValue(r.stokFisik));
+        document.getElementById('wk-gsum-' + wkId(gSh.key)).innerHTML = '';
+        setRowReasonCode(pIdx, 'Salah Satuan / Konversi');
+        const gsumAfterReason = document.getElementById('wk-gsum-' + wkId(gSh.key)).innerHTML;
+        shStop();
+
+        // Calm sound during in-progress Walk Mode counting
+        appState.shared = false;
+        appState.rows = [
+          { 'Material Code': 'A02010010140', 'Material Name': 'Paper Foil', Lokasi: '', Batch: '', Unit: 'm', stokSistem: 37550, stokFisik: '' },
+          { 'Material Code': 'B02010010999', 'Material Name': 'Other', Lokasi: 'D1', Batch: 'B1', Unit: 'm', stokSistem: 500, stokFisik: '' }
+        ];
+        invalidateGroups();
+        walkReset();
+        walkMode = true;
+        walkSel = { code: 'A02010010140', name: 'Paper Foil', spek: '', unit: 'm', supplier: '' };
+        renderWalkEntry();
+        document.getElementById('wk-batch').value = '2604';
+        document.getElementById('wk-lok').value = 'C8';
+        document.getElementById('wk-tag').value = 'TAG-1';
+        document.getElementById('wk-qty').value = '125';
+        await walkSave();
+        let inProgSound = '';
+        const origPlay = playTxSound;
+        playTxSound = (kind) => { inProgSound = kind; return true; };
+        const rIdx = appState.rows.findIndex(r => hasStokValue(r.stokFisik));
+        _rowSoundAt.delete(appState.rows[rIdx]);
+        notifyIfBadVariance(rIdx);
+        playTxSound = origPlay;
+
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return {
+          unitEscaped: detailHtml.includes('placeholder="Jumlah 12&quot; pcs..."'),
+          openDivs,
+          closeDivs,
+          gsumAfterReasonHasSelected: gsumAfterReason.includes('Salah Satuan / Konversi') && gsumAfterReason.includes('selected'),
+          inProgSound
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.unitEscaped, true, 'Atribut placeholder Unit wajib di-escape agar tanda kutip tidak merusak HTML');
+    assert.strictEqual(res.openDivs, res.closeDivs, 'Drawer rincian Audit STO wajib memiliki tag <div> dan </div> yang seimbang');
+    assert.strictEqual(res.gsumAfterReasonHasSelected, true, 'setRowReasonCode di Sesi Bersama wajib langsung menyegarkan ringkasan #wk-gsum');
+    assert.strictEqual(res.inProgSound, 'count', 'notifyIfBadVariance wajib memakai bunyi normal (bukan warn) saat penghitungan Mode Jalan masih berjalan');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

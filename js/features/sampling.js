@@ -3457,7 +3457,7 @@ function renderItemDetailPanel(i) {
 
       <label class="smp-fisik-label" for="smp-input-${i}">Stok Fisik Aktual ${r['Unit'] ? `<span style="color:var(--blue);font-weight:800">(${escapeHtml(r['Unit'])})</span>` : ''}</label>
       <div style="display:flex;align-items:center;gap:8px">
-        <input type="number" id="smp-input-${i}" class="field-input tnum" min="0" step="any" inputmode="decimal" placeholder="${r['Unit'] ? 'Jumlah ' + r['Unit'] + '...' : 'Input hasil hitung...'}" value="${hasValue ? r.stokFisik : ''}"
+        <input type="number" id="smp-input-${i}" class="field-input tnum" min="0" step="any" inputmode="decimal" placeholder="${r['Unit'] ? 'Jumlah ' + escapeHtml(r['Unit']) + '...' : 'Input hasil hitung...'}" value="${hasValue ? r.stokFisik : ''}"
           data-input="stok-fisik" data-idx="${i}"
           style="flex:1;min-width:0;font-weight:800;background:var(--card)">
         <button type="button" class="calc-btn" data-act="open-calc" data-idx="${i}" title="Buka kalkulator (termasuk hitung per kemasan)" aria-label="Buka kalkulator">${SVG_CALC}</button>
@@ -3857,8 +3857,10 @@ function setRowReasonCode(idx, val) {
       });
     }
   });
-  if (appState.shared && SH) shSaveAnn();
-  else {
+  if (appState.shared && SH) {
+    shSaveAnn();
+    refreshWalkGroupFor(r);
+  } else {
     refreshItemBadge(idx);
     scheduleAutosave();
   }
@@ -3879,7 +3881,9 @@ function notifyIfBadVariance(idx) {
   const blind = isSessionBlind();
   const lastExplicit = _rowSoundAt.get(r) || 0;
   const recentlyChimed = (Date.now() - lastExplicit) < 1600;
-  if (!c.needRecount) {
+  const g = (r.walk || isCodeBatchless(r['Material Code'])) ? groupMap().get(gkey(r)) : null;
+  const inProgressShort = !!(g && isWalkGroupCountingInProgress(g, c));
+  if (!c.needRecount || inProgressShort) {
     _recountAlerted.delete(r);
     if (!recentlyChimed && playTxSound('count', 'var-ok-' + idx)) _rowSoundAt.set(r, Date.now());
     return;

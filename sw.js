@@ -1,4 +1,4 @@
-const CACHE_NAME = 'sto-app-v5.3.0'; // rev: 5.3.0-r4
+const CACHE_NAME = 'sto-app-v5.3.0'; // rev: 5.3.0-r5
 const APP_SHELL = [
   './',
   './index.html',
@@ -54,7 +54,7 @@ self.addEventListener('fetch', (event) => {
 
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  if (url.pathname === '/app-config.json') return;
+  if (url.pathname.endsWith('/app-config.json')) return;
 
   // Navigation requests (HTML shell): Network-First with cache & offline fallback
   if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('/index.html')) {
@@ -80,7 +80,7 @@ self.addEventListener('fetch', (event) => {
   }
 
   // Same-origin app code, worker & stylesheets (/js/, /xlsx-worker.js, /styles/): Network-First with offline cache fallback
-  if (url.pathname.startsWith('/js/') || url.pathname.endsWith('/xlsx-worker.js') || url.pathname.startsWith('/styles/')) {
+  if (/(?:^|\/)(?:js|styles)\//.test(url.pathname) || url.pathname.endsWith('/xlsx-worker.js')) {
     event.respondWith(
       fetch(req, { cache: 'no-cache' })
         .then((res) => {
