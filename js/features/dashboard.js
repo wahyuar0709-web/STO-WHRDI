@@ -46,7 +46,9 @@ const _dash = {
   mutProjection: null,
   mutLoadedSheet: '',
   mutLoading: false,
-  mobileFilterOpen: false
+  mobileFilterOpen: false,
+  opsExpanded: false,
+  lastLiveSyncAt: ''
 };
 let _dashReqSeq = 0;
 let _dashCollectMemo = null;
@@ -55,7 +57,144 @@ let _dashDerivedMemo = null;
 let _dashAuditViewMemo = null;
 let _dashSearchTimer = null;
 let _dashLastKpiAnimKey = '';
+let _dashLivePollTimer = null;
+const _dashOpSeenKeys = new Set();
+const _dashOpPrevVals = new Map();
 const _dashZoneHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {}, delete: () => {} };
+
+function dashIsActivePage() {
+  return !!(typeof document !== 'undefined' && document.getElementById('page-dashboard')?.classList.contains('active'));
+}
+
+function stopDashLivePoll() {
+  if (_dashLivePollTimer) {
+    clearTimeout(_dashLivePollTimer);
+    _dashLivePollTimer = null;
+  }
+}
+
+function startDashLivePoll() {
+  stopDashLivePoll();
+  if (!dashIsActivePage()) return;
+  if (typeof document !== 'undefined' && document.hidden) return;
+  if (typeof appState === 'undefined' || !appState.auth || !appState.auth.token) return;
+  if (!appState.config || !appState.config.cloudSyncUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  _dashLivePollTimer = setTimeout(() => {
+    if (!dashIsActivePage() || (typeof document !== 'undefined' && document.hidden)) return;
+    dashPollLiveUpdate().finally(() => {
+      if (dashIsActivePage() && !(typeof document !== 'undefined' && document.hidden)) startDashLivePoll();
+    });
+  }, 15000);
+}
+
+async function dashPollLiveUpdate() {
+  const sheetName = _dash.warehouseKey;
+  if (!sheetName || _dash.loadingList || _dash.loadingRows) return;
+  if (typeof appState === 'undefined' || !appState.config || !appState.config.cloudSyncUrl || (typeof navigator !== 'undefined' && navigator.onLine === false)) return;
+  const startSeq = _dashReqSeq;
+  try {
+    const [localMap, res] = await Promise.all([
+      dashReadLocalSessionsForWarehouse(sheetName),
+      callApi('listGroupSessions', {
+        groupId: sheetName,
+        tolerancePercent: appState.config.tolerancePercent,
+        summaryOnly: true
+      }, { timeout: 25000 })
+    ]);
+    if (startSeq !== _dashReqSeq || _dash.warehouseKey !== sheetName) return;
+    if (!res || !res.ok || !Array.isArray(res.sessions)) return;
+
+    const merged = [];
+    const seen = new Set();
+    res.sessions.forEach(s => {
+      seen.add(s.sessionId);
+      const loc = localMap.get(s.sessionId);
+      const isLocShared = !!(loc && loc.status === 'shared');
+      const upd = (loc && !loc.synced && !isLocShared) ? loc.updatedAt : (resolveSessionTs(s) || (loc && loc.updatedAt) || '');
+      const effStatus = (loc && !loc.synced && !isLocShared) ? loc.status : (s.status || 'final');
+      const effDocCfg = s.docConfig || (loc && loc.docConfig) || null;
+      merged.push({
+        sessionId: s.sessionId,
+        sheetName: s.sheetName || sheetName,
+        status: effStatus,
+        operator: (loc && !loc.synced && loc.operator) ? loc.operator : (s.operator || ''),
+        area: s.area || '',
+        updatedAt: upd,
+        dateKey: dashDateKey(upd),
+        docConfig: effDocCfg,
+        stats: s.stats || null,
+        activeNow: Number(s.activeNow) || 0,
+        operatorStats: Array.isArray(s.operatorStats) ? s.operatorStats : [],
+        pace: s.pace || null,
+        hasLocalUnsynced: !!(loc && !loc.synced)
+      });
+    });
+    localMap.forEach((loc, sid) => {
+      if (seen.has(sid)) return;
+      merged.push({
+        sessionId: sid,
+        sheetName,
+        status: loc.status,
+        operator: loc.operator,
+        area: '',
+        updatedAt: loc.updatedAt,
+        dateKey: loc.dateKey,
+        docConfig: loc.docConfig || null,
+        stats: null,
+        activeNow: 0,
+        operatorStats: [],
+        pace: null,
+        hasLocalUnsynced: true
+      });
+    });
+    merged.sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
+    _dash.sessions = merged;
+
+    const scopeMode = (_dash.f && _dash.f.scopeMode) || 'latest';
+    const matching = merged.filter(s => dashSessionMatchesDate(s));
+    const activeScoped = scopeMode === 'multi'
+      ? matching.filter(s => s.status === 'shared' || s.status === 'draft')
+      : dashSelectAuthoritativeSessions(matching, { scopeMode, sessionId: _dash.f && _dash.f.sessionId });
+
+    const toFetch = activeScoped.filter(s => {
+      if (!s || !s.sessionId || s.status === 'aborted') return false;
+      const c = _dash.cache.get(s.sessionId);
+      if (!c) return true;
+      if (c.fromLocal && (s.hasLocalUnsynced || s.status !== 'shared')) return false;
+      if (s.status === 'shared') return true;
+      return !!(s.updatedAt && c.updatedAt !== s.updatedAt);
+    }).slice(0, 2);
+
+    for (let i = 0; i < toFetch.length; i++) {
+      const s = toFetch[i];
+      const lRes = await callApi('loadSession', { sessionId: s.sessionId }, { timeout: 30000 });
+      if (startSeq !== _dashReqSeq || _dash.warehouseKey !== sheetName) return;
+      if (lRes && lRes.ok) {
+        const docCfg = (lRes.docConfig && typeof lRes.docConfig === 'object') ? lRes.docConfig : (s.docConfig || {});
+        const rowsArr = Array.isArray(lRes.rows) ? lRes.rows : [];
+        const upd = resolveSessionTs({ updatedAt: lRes.updatedAt, docConfig: docCfg, rows: rowsArr }) || s.updatedAt || '';
+        const blindM = typeof isBlindLiveSession === 'function' ? isBlindLiveSession(lRes.status || s.status, docCfg) : false;
+        _dash.cache.set(s.sessionId, {
+          sessionId: s.sessionId,
+          sheetName: s.sheetName || sheetName,
+          updatedAt: upd,
+          dateKey: dashDateKey(upd) || s.dateKey,
+          status: lRes.status || s.status,
+          operator: s.operator || docCfg.operator || '',
+          rows: rowsArr,
+          docConfig: docCfg,
+          blindMask: blindM,
+          fromLocal: false
+        });
+      }
+    }
+    _dash.lastLiveSyncAt = new Date().toISOString();
+    dashInvalidateMemo();
+    if (dashIsActivePage()) renderDashboard({ fromAsync: true });
+  } catch (e) {
+    reportLocalError('dash_live_poll', e);
+  }
+}
 
 function dashAnimateKpiNumbers(root, animKey) {
   if (!root || !animKey || animKey === _dashLastKpiAnimKey) return;
@@ -100,6 +239,43 @@ function dashAnimateKpiNumbers(root, animKey) {
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i];
         item.el.textContent = item.hasDecimal ? item.target.toFixed(1) : String(item.target);
+      }
+    }
+  };
+  requestAnimationFrame(step);
+}
+
+function dashAnimateOpCards(root) {
+  if (!root || typeof root.querySelectorAll !== 'function') return;
+  if (typeof window === 'undefined' || typeof requestAnimationFrame !== 'function') return;
+  if (typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+  const nums = root.querySelectorAll('.dash-op-num-val[data-from][data-to]');
+  if (!nums.length) return;
+  const targets = [];
+  for (let i = 0; i < nums.length; i++) {
+    const el = nums[i];
+    const fromVal = Number(el.dataset.from);
+    const toVal = Number(el.dataset.to);
+    if (isFinite(fromVal) && isFinite(toVal) && fromVal !== toVal) {
+      targets.push({ el, fromVal, toVal });
+      el.textContent = fmtNumId(fromVal);
+    }
+  }
+  if (!targets.length) return;
+  const dur = 520;
+  const start = performance && typeof performance.now === 'function' ? performance.now() : Date.now();
+  const step = (now) => {
+    const t = Math.min(1, Math.max(0, (now - start) / dur));
+    const eased = 1 - Math.pow(1 - t, 3);
+    for (let i = 0; i < targets.length; i++) {
+      const item = targets[i];
+      const cur = Math.round(item.fromVal + (item.toVal - item.fromVal) * eased);
+      item.el.textContent = fmtNumId(cur);
+    }
+    if (t < 1) requestAnimationFrame(step);
+    else {
+      for (let i = 0; i < targets.length; i++) {
+        targets[i].el.textContent = fmtNumId(targets[i].toVal);
       }
     }
   };
@@ -399,6 +575,7 @@ async function enterDashboardPage(forceReload) {
   } else {
     renderDashboard();
   }
+  startDashLivePoll();
 }
 
 async function dashSelectWarehouse(sheetName) {
@@ -415,6 +592,7 @@ async function dashSelectWarehouse(sheetName) {
   _dash.f.covTab = 'all';
   _dash.expandedItems = new Set();
   _dash.expandedLocs = new Set();
+  _dash.opsExpanded = false;
   _dash.limit = 100;
   _dash.mutProjection = null;
   _dash.mutations = [];
@@ -423,6 +601,7 @@ async function dashSelectWarehouse(sheetName) {
   _dash.mutLoadedSheet = '';
   dashInvalidateMemo();
   await dashLoadWarehouseSessions(false);
+  startDashLivePoll();
 }
 
 async function dashReadLocalSessionsForWarehouse(sheetName) {
@@ -605,6 +784,9 @@ async function dashLoadWarehouseSessions(forceRefresh) {
       dateKey: dashDateKey(upd),
       docConfig: effDocCfg,
       stats: s.stats || null,
+      activeNow: Number(s.activeNow) || 0,
+      operatorStats: Array.isArray(s.operatorStats) ? s.operatorStats : [],
+      pace: s.pace || null,
       hasLocalUnsynced: !!(loc && !loc.synced)
     });
     if (loc && !loc.synced) {
@@ -636,6 +818,9 @@ async function dashLoadWarehouseSessions(forceRefresh) {
       dateKey: loc.dateKey,
       docConfig: loc.docConfig || null,
       stats: null,
+      activeNow: 0,
+      operatorStats: [],
+      pace: null,
       hasLocalUnsynced: true
     });
     _dash.cache.set(sid, {
@@ -654,6 +839,7 @@ async function dashLoadWarehouseSessions(forceRefresh) {
   merged.sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
   _dash.sessions = merged;
   _dash.loadingList = false;
+  _dash.lastLiveSyncAt = new Date().toISOString();
   dashInvalidateMemo();
   renderDashboard();
 
@@ -1146,6 +1332,14 @@ function dashHandleClick(el, kind) {
         live: st === 'draft' || st === 'shared'
       });
     }
+  } else if (kind === 'toggleOperatorCard') {
+    const opName = String(el.dataset.val || '').trim();
+    if (!opName) return;
+    const curLow = String((_dash.f && _dash.f.operator) || '').trim().toLowerCase();
+    dashUpdateFilter({ operator: curLow === opName.toLowerCase() ? '' : opName }, true);
+  } else if (kind === 'toggleOpsExpand') {
+    _dash.opsExpanded = !_dash.opsExpanded;
+    renderDashboard();
   }
 }
 
@@ -2302,6 +2496,400 @@ function dashComputeCountingPace(flatRows) {
   return calcCountingPaceMetrics(buckets);
 }
 
+function dashInitials(name) {
+  const parts = String(name || 'OP').trim().split(/[\s._-]+/).filter(Boolean);
+  if (!parts.length) return 'OP';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[1][0]).toUpperCase();
+}
+
+function dashComputeOperatorStats(flatRows, activeScopeSessions, opts) {
+  const o = opts || {};
+  const rows = Array.isArray(flatRows) ? flatRows : [];
+  const sessions = Array.isArray(activeScopeSessions) ? activeScopeSessions : [];
+
+  const activeSet = new Set();
+  const liveSessionSids = new Set();
+  sessions.forEach(s => {
+    if (!s) return;
+    const st = String(s.status || '').toLowerCase();
+    if (st === 'shared' || st === 'draft') liveSessionSids.add(s.sessionId);
+    if (Array.isArray(s.operatorStats)) {
+      s.operatorStats.forEach(os => {
+        if (os && os.activeNow && os.name) activeSet.add(dashNorm(os.name));
+      });
+    }
+  });
+  if (typeof SH !== 'undefined' && SH && SH.sid && liveSessionSids.has(SH.sid) && Array.isArray(SH.parts)) {
+    SH.parts.forEach(p => {
+      const nm = p && (p.u || p.user || (typeof p === 'string' ? p : ''));
+      if (nm && (p.ago === undefined || Number(p.ago) < 90)) activeSet.add(dashNorm(nm));
+    });
+  }
+
+  const sessionOpsMap = new Map();
+  const opMap = new Map();
+  const teamRakSet = new Set();
+  let totalTx = 0;
+
+  const ensureOp = (rawName) => {
+    const nm = String(rawName || 'Petugas').trim() || 'Petugas';
+    const low = nm.toLowerCase();
+    let rec = opMap.get(low);
+    if (!rec) {
+      rec = {
+        name: nm,
+        txCount: 0,
+        rakMap: new Map(),
+        rowSet: new Set(),
+        bySess: new Map(),
+        lastAt: ''
+      };
+      opMap.set(low, rec);
+    }
+    return rec;
+  };
+
+  rows.forEach((it, rowIdx) => {
+    if (!it || it.isBatchlessMasterCovered) return;
+    const rawRow = it._rawRow || null;
+    const own = rawRow
+      ? (typeof hasStokValue === 'function' ? hasStokValue(rawRow.stokFisik) : (rawRow.stokFisik !== '' && rawRow.stokFisik !== null && rawRow.stokFisik !== undefined && !isNaN(Number(rawRow.stokFisik))))
+      : (!!it.hasValue && !it.notFoundAtLoc);
+    if (!own) return;
+
+    const sid = it.sessionId || '__single__';
+    let sOps = sessionOpsMap.get(sid);
+    if (!sOps) {
+      sOps = new Set();
+      sessionOpsMap.set(sid, sOps);
+    }
+
+    const rowLok = String(it.lokasi || (rawRow && rawRow['Lokasi']) || '').trim();
+    const rowTs = (rawRow ? rawRow.countedAt : it.countedAt) || it.sessionUpdatedAt || '';
+
+    let entries = [];
+    const activeRawOps = (rawRow && Array.isArray(rawRow.operators))
+      ? rawRow.operators.filter(x => x && !x.del && (x.op || (x.qty !== null && x.qty !== undefined && !isNaN(Number(x.qty)))))
+      : [];
+    const activeRawWalk = (!activeRawOps.length && rawRow && Array.isArray(rawRow.countRecords))
+      ? rawRow.countRecords.filter(cr => cr && cr.qty !== undefined && cr.qty !== null && !isNaN(Number(cr.qty)))
+      : [];
+
+    if (activeRawOps.length) {
+      entries = activeRawOps.map(x => ({ op: String(x.op || rawRow.countedBy || it.sessionOperator || 'Petugas').trim(), ts: x.ts || rowTs, lok: rowLok }));
+    } else if (activeRawWalk.length) {
+      entries = activeRawWalk.map(cr => ({ op: String(cr.op || rawRow.countedBy || it.sessionOperator || 'Petugas').trim(), ts: cr.ts || rowTs, lok: cr.lokasi || rowLok }));
+    } else if (Array.isArray(it.countRecords) && it.countRecords.length) {
+      it.countRecords.filter(cr => cr && !cr.isWalkInferred).forEach(cr => {
+        const rawOpStr = String(cr.op || it.sessionOperator || 'Petugas').trim();
+        if (rawOpStr.includes(',')) {
+          rawOpStr.split(',').forEach(p => {
+            const nm = p.trim();
+            if (nm && nm !== '-') entries.push({ op: nm, ts: cr.ts || rowTs, lok: cr.lokasi || rowLok });
+          });
+        } else if (rawOpStr && rawOpStr !== '-') {
+          entries.push({ op: rawOpStr, ts: cr.ts || rowTs, lok: cr.lokasi || rowLok });
+        }
+      });
+    }
+    if (!entries.length) {
+      const fb = String((rawRow && rawRow.countedBy) || it.sessionOperator || 'Petugas').trim();
+      fb.split(',').forEach(p => {
+        const nm = p.trim();
+        if (nm && nm !== '-') entries.push({ op: nm, ts: rowTs, lok: rowLok });
+      });
+    }
+    if (!entries.length) entries.push({ op: 'Petugas', ts: rowTs, lok: rowLok });
+
+    entries.forEach(ent => {
+      const rec = ensureOp(ent.op);
+      const low = rec.name.toLowerCase();
+      sOps.add(low);
+      rec.txCount += 1;
+      totalTx += 1;
+      rec.rowSet.add(sid + '\u0001' + rowIdx);
+
+      const lokText = String(ent.lok || rowLok || '').trim();
+      const lokNorm = (lokText && lokText !== '-') ? dashNorm(lokText) : '';
+      if (lokNorm) {
+        if (!rec.rakMap.has(lokNorm)) rec.rakMap.set(lokNorm, lokText);
+        teamRakSet.add(lokNorm);
+      }
+
+      let sb = rec.bySess.get(sid);
+      if (!sb) {
+        sb = {
+          tsList: [],
+          itemKeys: new Set(),
+          locKeys: new Set(),
+          cutOffAt: it.sessionCutOffAt || '',
+          fallbackEndAt: it.sessionUpdatedAt || ''
+        };
+        rec.bySess.set(sid, sb);
+      }
+      sb.itemKeys.add(sid + '\u0001' + rowIdx);
+      if (lokNorm) sb.locKeys.add(lokNorm);
+      if (!sb.cutOffAt && it.sessionCutOffAt) sb.cutOffAt = it.sessionCutOffAt;
+      if (it.sessionUpdatedAt && (!sb.fallbackEndAt || String(it.sessionUpdatedAt) > String(sb.fallbackEndAt))) sb.fallbackEndAt = it.sessionUpdatedAt;
+
+      const d = ent.ts ? parseSafeDate(ent.ts) : null;
+      if (d) {
+        const iso = d.toISOString();
+        sb.tsList.push(iso);
+        if (!rec.lastAt || iso > rec.lastAt) rec.lastAt = iso;
+      }
+    });
+  });
+
+  if (!opMap.size && !o.hasNonOpFilter && sessions.length) {
+    const previewMap = new Map();
+    sessions.forEach(s => {
+      if (!s || !Array.isArray(s.operatorStats)) return;
+      s.operatorStats.forEach(os => {
+        if (!os || !os.name) return;
+        const low = dashNorm(os.name);
+        let p = previewMap.get(low);
+        if (!p) {
+          p = {
+            name: os.name,
+            initials: dashInitials(os.name),
+            txCount: 0,
+            rakCount: 0,
+            itemCount: 0,
+            activeMs: 0,
+            avgMsPerItem: null,
+            avgPerItemLabel: '–',
+            activeLabel: '–',
+            rakPreview: '',
+            lastAt: os.lastAt || '',
+            activeNow: false
+          };
+          previewMap.set(low, p);
+        }
+        p.txCount += Number(os.txCount) || 0;
+        p.rakCount += Number(os.rakCount) || 0;
+        p.itemCount += Number(os.itemCount) || 0;
+        p.activeMs += Number(os.activeMs) || 0;
+        if (os.activeNow || activeSet.has(low)) p.activeNow = true;
+        if (os.lastAt && (!p.lastAt || String(os.lastAt) > String(p.lastAt))) p.lastAt = os.lastAt;
+      });
+    });
+    const list = [...previewMap.values()].map(p => {
+      const avgMs = (p.activeMs > 0 && p.itemCount > 0) ? Math.round(p.activeMs / p.itemCount) : null;
+      return {
+        ...p,
+        avgMsPerItem: avgMs,
+        avgPerItemLabel: avgMs !== null ? formatPaceDurationId(avgMs) : '–',
+        activeLabel: p.activeMs > 0 ? formatPaceDurationId(p.activeMs) : '–'
+      };
+    }).sort((a, b) => (b.txCount - a.txCount) || (b.rakCount - a.rakCount) || (b.activeNow ? 1 : 0) - (a.activeNow ? 1 : 0) || String(a.name).localeCompare(String(b.name)));
+    const sumTx = list.reduce((s, x) => s + x.txCount, 0);
+    const maxRaks = sessions.reduce((s, x) => s + ((x && x.pace && Number(x.pace.totalRaks)) || 0), 0);
+    return { list, totalTx: sumTx, totalRaks: maxRaks, hasLiveSession: liveSessionSids.size > 0, isPreview: true };
+  }
+
+  if (!o.hasNonOpFilter) {
+    activeSet.forEach(low => {
+      if (!opMap.has(low)) {
+        let disp = low;
+        sessions.forEach(s => {
+          const hit = Array.isArray(s && s.operatorStats) ? s.operatorStats.find(x => x && dashNorm(x.name) === low) : null;
+          if (hit && hit.name) disp = hit.name;
+        });
+        if (typeof SH !== 'undefined' && SH && Array.isArray(SH.parts)) {
+          const hp = SH.parts.find(x => x && dashNorm(x.u || x.user || x) === low);
+          if (hp && (hp.u || hp.user)) disp = hp.u || hp.user;
+        }
+        ensureOp(disp);
+      }
+    });
+  }
+
+  const list = [];
+  opMap.forEach((b, low) => {
+    const itemCount = b.rowSet.size;
+    const rakNames = [...b.rakMap.values()].sort((a, c) => String(a).localeCompare(String(c), undefined, { numeric: true, sensitivity: 'base' }));
+    const rakCount = rakNames.length;
+    const rakPreview = rakNames.length > 2
+      ? `${rakNames[0]}, ${rakNames[1]} (+${rakNames.length - 2})`
+      : rakNames.join(', ');
+
+    const buckets = [];
+    b.bySess.forEach((sb, sid) => {
+      const sOpsCount = sessionOpsMap.get(sid) ? sessionOpsMap.get(sid).size : 1;
+      buckets.push({
+        tsList: sb.tsList,
+        itemCount: sb.itemKeys.size,
+        locCount: sb.locKeys.size,
+        cutOffAt: sOpsCount <= 1 ? sb.cutOffAt : '',
+        fallbackEndAt: sOpsCount <= 1 ? sb.fallbackEndAt : ''
+      });
+    });
+    const pace = (typeof calcCountingPaceMetrics === 'function')
+      ? calcCountingPaceMetrics(buckets)
+      : { activeMs: 0, activeLabel: '–', avgMsPerItem: null, avgPerItemLabel: '–' };
+
+    list.push({
+      name: b.name,
+      initials: dashInitials(b.name),
+      txCount: b.txCount,
+      rakCount,
+      itemCount,
+      rakPreview,
+      activeMs: pace.activeMs || 0,
+      activeLabel: pace.activeLabel || '–',
+      avgMsPerItem: pace.avgMsPerItem !== undefined ? pace.avgMsPerItem : null,
+      avgPerItemLabel: pace.avgPerItemLabel || '–',
+      lastAt: b.lastAt || '',
+      activeNow: activeSet.has(low)
+    });
+  });
+
+  list.sort((a, b) => {
+    if (b.txCount !== a.txCount) return b.txCount - a.txCount;
+    if (b.rakCount !== a.rakCount) return b.rakCount - a.rakCount;
+    if (b.itemCount !== a.itemCount) return b.itemCount - a.itemCount;
+    if (b.activeNow !== a.activeNow) return b.activeNow ? 1 : -1;
+    return String(a.name).localeCompare(String(b.name));
+  });
+
+  return {
+    list,
+    totalTx,
+    totalRaks: teamRakSet.size,
+    hasLiveSession: liveSessionSids.size > 0,
+    isPreview: false
+  };
+}
+
+function dashBuildOperatorCardsHtml(opStatModel, opts) {
+  const m = opStatModel || { list: [], totalTx: 0, totalRaks: 0, hasLiveSession: false };
+  const list = Array.isArray(m.list) ? m.list : [];
+  if (!list.length) return '';
+
+  const o = opts || {};
+  const esc = escapeHtml;
+  const selectedOpLow = dashNorm(o.selectedOperator || '');
+  const myLow = dashNorm((typeof appState !== 'undefined' && appState && appState.auth && appState.auth.username) || '');
+  const scopePrefix = String(o.warehouseKey || '') + '|' + String(o.scopeKey || '');
+  const isLive = !!m.hasLiveSession;
+  const maxTx = Math.max(1, ...list.map(x => Number(x.txCount) || Number(x.itemCount) || 0));
+  const limit = 6;
+  const isExpanded = !!_dash.opsExpanded;
+  const visible = (!isExpanded && list.length > limit) ? list.slice(0, limit) : list;
+  const syncTime = _dash.lastLiveSyncAt ? fmtShortTime(_dash.lastLiveSyncAt) : '';
+  const opRenderSig = scopePrefix + '|' + selectedOpLow + '|' + (isExpanded ? '1' : '0') + '|' + (isLive ? '1' : '0') + '|' + syncTime;
+
+  const nextSeen = new Set();
+  const cardsHtml = visible.map((op, idx) => {
+    const opKey = scopePrefix + '::' + dashNorm(op.name);
+    nextSeen.add(opKey);
+    const txVal = Number(op.txCount) || 0;
+    const rakVal = Number(op.rakCount) || 0;
+    const itemVal = Number(op.itemCount) || 0;
+    const prevObj = _dashOpPrevVals.get(opKey);
+    const isSameStatic = !!(prevObj && prevObj.tx === txVal && prevObj.rak === rakVal && prevObj.sig === opRenderSig);
+    const isEntering = isSameStatic ? (prevObj.anim === 'enter') : !_dashOpSeenKeys.has(opKey);
+    const isBumped = isSameStatic ? (prevObj.anim === 'bump') : (!isEntering && !!prevObj && (prevObj.tx !== txVal || prevObj.rak !== rakVal));
+    const txFrom = isEntering ? 0 : (prevObj ? prevObj.tx : txVal);
+    const rakFrom = isEntering ? 0 : (prevObj ? prevObj.rak : rakVal);
+    const animMode = isEntering ? 'enter' : (isBumped ? 'bump' : '');
+    _dashOpSeenKeys.add(opKey);
+    _dashOpPrevVals.set(opKey, { tx: txVal, rak: rakVal, anim: animMode, sig: opRenderSig });
+
+    const isMe = !!(myLow && dashNorm(op.name) === myLow);
+    const isSelected = !!(selectedOpLow && dashNorm(op.name) === selectedOpLow);
+    const sharePct = m.totalTx > 0 ? Math.round((txVal / m.totalTx) * 100) : 0;
+    const barPct = txVal > 0 ? Math.max(8, Math.min(100, Math.round((txVal / maxTx) * 100))) : 0;
+    const hasPace = !!(op.avgPerItemLabel && op.avgPerItemLabel !== '–');
+    const paceDisp = hasPace ? `~${op.avgPerItemLabel}` : '–';
+    const footLeft = op.rakPreview ? `${itemVal} item · ${op.rakPreview}` : `${itemVal} item unik`;
+    const footRight = op.activeMs > 0
+      ? `Durasi ${op.activeLabel}`
+      : (op.lastAt ? `Update ${fmtShortTime(op.lastAt)}` : (op.activeNow ? 'Sedang online' : 'Menunggu hitungan'));
+
+    const cardCls = [
+      'dash-op-card',
+      isSelected ? 'is-selected' : '',
+      isMe ? 'is-me' : '',
+      op.activeNow ? 'is-active-now' : '',
+      isEntering ? 'is-entering' : '',
+      isBumped ? 'is-bumped' : ''
+    ].filter(Boolean).join(' ');
+
+    return `
+      <button type="button" class="${cardCls}" style="--op-delay:${Math.min(idx, 7) * 55}ms"
+        data-act="dash-click" data-kind="toggleOperatorCard" data-val="${esc(op.name)}"
+        aria-pressed="${isSelected ? 'true' : 'false'}"
+        title="Filter item berdasarkan petugas ${esc(op.name)}">
+        <div class="dash-op-head">
+          <div class="dash-op-ident">
+            <span class="dash-op-avatar${isMe ? ' is-me' : ''}" aria-hidden="true">${esc(op.initials)}</span>
+            <div class="dash-op-title-wrap">
+              <div class="dash-op-name-row">
+                ${op.activeNow ? '<span class="dash-op-live-dot" title="Sedang aktif" aria-hidden="true"></span>' : ''}
+                <span class="dash-op-name">${esc(op.name)}</span>
+                ${isMe ? '<span class="dash-op-tag is-me">Anda</span>' : ''}
+              </div>
+              <div class="dash-op-role">${op.activeNow ? 'Online aktif' : (isLive ? 'Tercatat di sesi' : 'Petugas STO')}</div>
+            </div>
+          </div>
+          <span class="dash-op-share tnum">${sharePct}%</span>
+        </div>
+        <div class="dash-op-metrics tnum">
+          <div class="dash-op-metric">
+            <b class="dash-op-num-val" data-from="${txFrom}" data-to="${txVal}">${fmtNumId(txVal)}</b>
+            <span>Transaksi</span>
+          </div>
+          <div class="dash-op-metric">
+            <b class="dash-op-num-val" data-from="${rakFrom}" data-to="${rakVal}">${fmtNumId(rakVal)}</b>
+            <span>Rak Dihitung</span>
+          </div>
+          <div class="dash-op-metric is-pace${hasPace ? ' has-val' : ''}">
+            <b>${esc(paceDisp)}</b>
+            <span>Rata² / Item</span>
+          </div>
+        </div>
+        <div class="dash-op-bar" aria-hidden="true">
+          <div class="dash-op-bar-fill${(isLive && txVal > 0) ? ' is-live' : ''}${isMe ? ' is-me' : ''}" style="width:${barPct}%"></div>
+        </div>
+        <div class="dash-op-foot tnum">
+          <span class="dash-op-foot-l">${esc(footLeft)}</span>
+          <span class="dash-op-foot-r">${esc(footRight)}</span>
+        </div>
+      </button>`;
+  }).join('');
+
+  [..._dashOpSeenKeys].forEach(k => { if (!k.startsWith(scopePrefix + '::') || !nextSeen.has(k)) _dashOpSeenKeys.delete(k); });
+  [..._dashOpPrevVals.keys()].forEach(k => { if (!k.startsWith(scopePrefix + '::') || !nextSeen.has(k)) _dashOpPrevVals.delete(k); });
+
+  const toggleBtnHtml = list.length > limit
+    ? `<button type="button" class="dash-ops-toggle" data-act="dash-click" data-kind="toggleOpsExpand">${
+        isExpanded ? 'Tampilkan lebih ringkas' : `Lihat semua ${list.length} petugas (+${list.length - limit} lainnya)`
+      }</button>`
+    : '';
+
+  return `
+    <section class="dash-ops-panel" role="region" aria-label="Aktivitas petugas real-time">
+      <div class="dash-ops-panel-head">
+        <div class="dash-ops-panel-title-wrap">
+          <div class="dash-ops-panel-title">
+            ${isLive ? '<span class="dash-op-live-dot" aria-hidden="true"></span>' : ''}
+            <span>${isLive ? 'Aktivitas Petugas Real-Time' : 'Ringkasan Aktivitas Petugas'}</span>
+          </div>
+          <div class="dash-ops-panel-sub tnum"><b>${list.length}</b> petugas · <b>${fmtNumId(m.totalTx)}</b> transaksi · <b>${fmtNumId(m.totalRaks)}</b> rak${syncTime ? ` · Update ${esc(syncTime)}` : ''}</div>
+        </div>
+        <div class="dash-ops-panel-acts">
+          ${isLive ? `<span class="dash-ops-live-badge"><span class="dash-op-live-dot" aria-hidden="true"></span>Real-time · 15 dtk</span>` : ''}
+          ${selectedOpLow ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="clearFilterKey" data-val="operator">Semua Petugas</button>` : ''}
+        </div>
+      </div>
+      <div class="dash-ops-grid${visible.length === 1 ? ' is-single' : ''}">${cardsHtml}</div>
+      ${toggleBtnHtml}
+    </section>`;
+}
+
 function renderDashboard(renderOpts) {
   const isAsyncRender = !!(renderOpts && renderOpts.fromAsync);
   const root = document.getElementById('dashboard-root');
@@ -2376,6 +2964,7 @@ function renderDashboard(renderOpts) {
     const validScopedRows = invalidDateRange ? [] : scopedRows;
     const sessionOpModel = dashBuildOperationalModel(validScopedRows, { blindContext: isBlind });
     const sessionPace = dashComputeCountingPace(validScopedRows);
+    const opStatModel = dashComputeOperatorStats(validScopedRows, activeScopeSessions, { hasNonOpFilter: false });
     let sUnmaskedSistem = 0, sUnmaskedFisik = 0, sHasUnmaskedSistem = false;
     let sCountedRows = 0, sAccurateRows = 0, sLedgerRowCount = 0;
     validScopedRows.forEach(it => {
@@ -2399,13 +2988,14 @@ function renderDashboard(renderOpts) {
     sessionMeta = {
       sessionOpModel,
       sessionPace,
+      opStatModel,
       sessionIraVal,
       sessionTotalSistem: sUnmaskedSistem,
       sessionNetSelisih
     };
     _dashSessionOpMemo = { key: sessionMemoKey, val: sessionMeta };
   }
-  const { sessionOpModel, sessionPace, sessionIraVal, sessionTotalSistem, sessionNetSelisih } = sessionMeta;
+  const { sessionOpModel, sessionPace, opStatModel, sessionIraVal, sessionTotalSistem, sessionNetSelisih } = sessionMeta;
 
   const q = (f.query || '').trim().toLowerCase();
   const mutMasterLen = _dash.mutMasterRows ? _dash.mutMasterRows.length : 0;
@@ -2466,17 +3056,12 @@ function renderDashboard(renderOpts) {
     const itemCodeLow = f.itemCode ? f.itemCode.trim().toLowerCase() : '';
     const katLow = f.kategori ? f.kategori.trim().toLowerCase() : '';
     const opLow = f.operator ? f.operator.toLowerCase() : '';
-    const hasRowFilter = !!(itemCodeLow || katLow || f.lokasi || opLow || f.rowCondition || q);
-    const baseRowFiltered = invalidDateRange ? [] : (hasRowFilter ? scopedRows.filter(it => {
+    const hasNonOpFilter = !!(itemCodeLow || katLow || f.lokasi || f.rowCondition || q);
+    const hasRowFilter = !!(hasNonOpFilter || opLow);
+    const nonOpRowFiltered = invalidDateRange ? [] : (hasNonOpFilter ? scopedRows.filter(it => {
       if (itemCodeLow && String(it.kode || '').trim().toLowerCase() !== itemCodeLow) return false;
       if (katLow && String(it.kategori || '').trim().toLowerCase() !== katLow) return false;
       if (f.lokasi && it.lokasiKey !== f.lokasi) return false;
-      if (opLow) {
-        const matchOp = it.opNames.length
-          ? it.opNames.some(n => n.toLowerCase() === opLow)
-          : (String(it.sessionOperator || '').toLowerCase() === opLow);
-        if (!matchOp) return false;
-      }
       if (!dashMatchesCondition(it, f.rowCondition)) return false;
       if (q) {
         const extraHay = `${it.hay} ${it.kategori || ''} ${it.sessionDateLabel} ${it.sessionDateKey} ${it.sessionOperator}`.toLowerCase();
@@ -2484,6 +3069,11 @@ function renderDashboard(renderOpts) {
       }
       return true;
     }) : scopedRows);
+    const baseRowFiltered = opLow ? nonOpRowFiltered.filter(it => {
+      return it.opNames.length
+        ? it.opNames.some(n => n.toLowerCase() === opLow)
+        : (String(it.sessionOperator || '').toLowerCase() === opLow);
+    }) : nonOpRowFiltered;
 
     const opModel = hasRowFilter
       ? dashBuildOperationalModel(baseRowFiltered, { blindContext: isBlind })
@@ -2761,6 +3351,12 @@ function renderDashboard(renderOpts) {
       <span class="sto-rpt-pace-item">Durasi: <b>${esc(activePace.activeLabel)}</b> <span class="sto-rpt-pace-hint">(${activePace.measuredItems} item · ${activePace.measuredLocs} lokasi)</span></span>
     </div>` : '';
 
+  const dashOpsHtml = dashBuildOperatorCardsHtml(opStatModel, {
+    selectedOperator: f.operator,
+    warehouseKey: _dash.warehouseKey,
+    scopeKey: activeScopeMode + ':' + activeScopeSessions.map(s => s.sessionId).join(',')
+  });
+
   const needPartialBanner = unloadedCount > 0 && (activeScopeMode === 'multi' || (!activeScopeSessions.length && matchingSessions.length > 0));
   const dashTopHtml = `
     <div class="dash-hero dash-op-hero">
@@ -2785,7 +3381,8 @@ function renderDashboard(renderOpts) {
     ${_dash.error ? `<div class="error-box"><h4>${SVG.warn} Catatan</h4><div style="font-size:12.5px">${esc(_dash.error)}</div></div>` : ''}
     ${invalidDateRange ? `<div class="error-box"><h4>${SVG.warn} Rentang tanggal tidak valid</h4><div style="font-size:12.5px">Tanggal "Dari Tanggal" lebih besar dari "Sampai Tanggal". <button type="button" class="dash-row-btn" data-act="dash-click" data-kind="clearDates">Reset Rentang</button></div></div>` : ''}
     ${(isBlind || hasBlindMaskedSession) ? `<div class="dash-load-notice"><span>${SVG.info} <b>Mode Blind Count aktif</b> — Qty Sistem, Proyeksi, Selisih, dan IRA disembunyikan dari operator hingga sesi selesai/diverifikasi.</span></div>` : ''}
-    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (<span id="dash-load-prog">${_dash.loadDone}/${_dash.loadTotal}</span> sesi)</span></div>` : (needPartialBanner ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}`;
+    ${_dash.loadingRows ? `<div class="dash-load-notice"><span>${SVG.loader} Memuat rincian sesi STO... (<span id="dash-load-prog">${_dash.loadDone}/${_dash.loadTotal}</span> sesi)</span></div>` : (needPartialBanner ? `<div class="dash-load-notice"><span>Baru dimuat <b>${loadedSessions.length}</b> dari <b>${matchingSessions.length}</b> sesi (${unloadedCount} sesi lainnya belum dimuat).</span><button type="button" class="btn btn-secondary btn-sm" data-act="dash-load-all">Muat Semua Sesi (${unloadedCount})</button></div>` : '')}
+    ${dashOpsHtml}`;
 
   const hasAnyFilter = !!(f.datePreset !== 'all' || f.dateExact || f.dateFrom || f.dateTo || (f.sessionStatus && f.sessionStatus !== 'all') || f.sessionId || f.scopeMode !== 'latest' || f.itemCode || f.kategori || f.query || f.covTab !== 'all' || f.lokasi || f.operator || f.rowCondition);
   const dashAdvFilterCount =
@@ -3201,6 +3798,7 @@ function renderDashboard(renderOpts) {
     dashSyncSearchClearBtn(deskInp.value);
     dashSetZoneHtml(zRes, bodyResultsHtml, isAsyncRender, false);
     dashAnimateKpiNumbers(root, kpiAnimKey);
+    dashAnimateOpCards(zTop);
     return;
   }
 
@@ -3253,6 +3851,7 @@ function renderDashboard(renderOpts) {
   if (nSec3) _dashZoneHtml.set(nSec3, dashAdvSec3Html);
   if (nRes) _dashZoneHtml.set(nRes, bodyResultsHtml);
   dashAnimateKpiNumbers(root, kpiAnimKey);
+  dashAnimateOpCards(nTop || root);
 }
 
 async function dashExportExcel() {

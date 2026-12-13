@@ -165,6 +165,7 @@ function showPage(pageId) {
   }
   if (pageId !== 'page-sampling') stopSamplingVisibilityRefresh();
   if (pageId !== 'page-home') stopHomeLivePoll();
+  if (pageId !== 'page-dashboard' && typeof stopDashLivePoll === 'function') stopDashLivePoll();
   if (pageId === 'page-home') { refreshHomeSummary(); startHomeLivePoll(); }
   if (pageId === 'page-mutasi' && typeof enterMutasiPage === 'function') enterMutasiPage();
   if (pageId === 'page-dashboard') enterDashboardPage();
@@ -2761,6 +2762,7 @@ function initApp() {
   document.addEventListener('visibilitychange', () => {
     if (document.hidden) {
       stopHomeLivePoll();
+      if (typeof stopDashLivePoll === 'function') stopDashLivePoll();
       try { flushAutosaveNow(); } catch (e) { reportLocalError('vis_hide_autosave', e); }
       try {
         if (typeof SH !== 'undefined' && SH && SH.dirty) shSaveLocalSnap();
@@ -2769,6 +2771,10 @@ function initApp() {
       if (homeIsActivePage() && appState.auth.token) {
         homeLoadLiveSessions(true);
         startHomeLivePoll();
+      }
+      if (typeof dashIsActivePage === 'function' && dashIsActivePage() && appState.auth.token) {
+        if (typeof dashPollLiveUpdate === 'function') dashPollLiveUpdate();
+        if (typeof startDashLivePoll === 'function') startDashLivePoll();
       }
       if (appState.shared && typeof SH !== 'undefined' && SH && SH.status === 'shared' && appState.auth.token) {
         shSchedulePoll(150);

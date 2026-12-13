@@ -576,11 +576,11 @@
         <div style="padding:14px 16px">
           <div style="font-weight:800;font-size:13.5px;color:var(--tx);margin-bottom:8px">Cara Simpan ke Gudang</div>
           <label style="display:flex;align-items:flex-start;gap:10px;min-height:40px;font-size:13px;color:var(--tx);cursor:pointer;margin-bottom:6px">
-            <input type="radio" name="upload-mode" value="upsert" checked style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
+            <input type="radio" name="upload-mode" value="upsert" checked data-change="upload-mode-change" style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
             <span><b>Tambah / Perbarui Data</b> — perbarui barang yang cocok dan tambahkan barang baru. Data lain tetap ada.</span>
           </label>
           <label style="display:flex;align-items:flex-start;gap:10px;min-height:40px;font-size:13px;color:var(--tx);cursor:pointer">
-            <input type="radio" name="upload-mode" value="replace" style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
+            <input type="radio" name="upload-mode" value="replace" data-change="upload-mode-change" style="width:18px;height:18px;margin-top:2px;flex-shrink:0">
             <span><b>Ganti Semua Data Barang</b> — hapus daftar barang lama di gudang ini dan ganti dengan file baru (riwayat hitung lama tetap aman).</span>
           </label>
         </div>

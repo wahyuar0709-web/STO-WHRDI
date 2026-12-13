@@ -4918,7 +4918,8 @@ async function main() {
 
     const grpRes = gasCtx.handleListGroupSessions({ groupId: 'WH_A', activeOnly: true, summaryOnly: true }, { username: 'admin', role: 'admin' });
     assert.strictEqual(grpRes.ok, true);
-    assert.ok(grpRes.sessions[0] && grpRes.sessions[0].operatorStats.length === 2);
+    assert.ok(grpRes.sessions[0] && grpRes.sessions[0].operatorStats.length === 3);
+    assert.ok(grpRes.sessions[0].operatorStats.some(o => o.name.toLowerCase() === 'rida' && o.activeNow === true));
 
     // 2. Frontend app.js: computeHomeSessionActivity, renderHomeLiveList, bump animation, XSS escape & toggle expand
     const { ctx, ensureEl } = createAppSandbox();
@@ -5002,6 +5003,370 @@ async function main() {
     assert.ok(uiRes.expandedHtml.includes('Kendro'), 'Setelah expand seluruh petugas harus tampil');
     assert.ok(uiRes.expandedHtml.includes('Tampilkan lebih ringkas'));
     assert.ok(!uiRes.expandedHtml.includes('<img src=x'), 'Nama operator wajib di-escape untuk mencegah XSS');
+  });
+
+  await test('Reg-29 (Dashboard Per-Operator Animated Cards & Real-Time Polling): metrics accuracy, Walk Mode & Blind safety, enter/bump states, card click filtering, & 15s polling lifecycle', async () => {
+    // 1. Backend Code.gs: handleListGroupSessions summaryOnly overlays shPresence online-only operators onto shared session without rebuilding authoritative rows
+    const sharedRows = [
+      { 'Material Code': 'M-1', 'Material Name': 'Baut 10', Batch: 'B1', Lokasi: 'RAK-A1', stokSistem: 10, stokFisik: '' },
+      { 'Material Code': 'M-2', 'Material Name': 'Mur 10', Batch: 'B2', Lokasi: 'RAK-A2', stokSistem: 5, stokFisik: '' }
+    ];
+    const { gasCtx } = createGasHarness({
+      _Users: [
+        ['username', 'passwordHash', 'salt', 'role', 'active', 'createdAt'],
+        ['admin', 'h', 's', 'admin', true, '2026-01-01'],
+        ['satria', 'h', 's', 'operator', true, '2026-01-01']
+      ],
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['SH-D1', 'WH_DASH', 'shared', JSON.stringify({ blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' }), JSON.stringify(sharedRows), 'satria', 'WH_DASH', 'ALL', 'shared', 'yes', '2026-06-01T08:02:00.000Z']
+      ],
+      _Counts: [
+        ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'reason', 'deleted', 'op', 'ts', 'tagNo'],
+        ['ed1', 'SH-D1', 1, 'M-1', 'Baut 10', '', 'Pcs', '', 'B1', 'RAK-A1', 10, '', '', '', 'satria', '2026-06-01T08:01:00.000Z', ''],
+        ['ed2', 'SH-D1', 2, 'M-2', 'Mur 10', '', 'Pcs', '', 'B2', 'RAK-A2', 5, '', '', '', 'satria', '2026-06-01T08:01:30.000Z', '']
+      ],
+      WH_DASH: [
+        ['Material Code', 'Material Name', 'Batch', 'Lokasi', 'Stok Inventory'],
+        ['M-1', 'Baut 10', 'B1', 'RAK-A1', 10],
+        ['M-2', 'Mur 10', 'B2', 'RAK-A2', 5]
+      ]
+    });
+    gasCtx.shPresence('SH-D1', 'yuli');
+    const grpRes = gasCtx.handleListGroupSessions({ groupId: 'WH_DASH', summaryOnly: true }, { username: 'satria', role: 'operator' });
+    assert.strictEqual(grpRes.ok, true);
+    assert.strictEqual(grpRes.sessions[0].activeNow, 1);
+    assert.strictEqual(grpRes.sessions[0].operatorStats.length, 2, 'Online zero-count operator harus ditambahkan dari shPresence');
+    assert.ok(grpRes.sessions[0].operatorStats.some(o => o.name === 'yuli' && o.activeNow === true && o.txCount === 0));
+    assert.strictEqual(grpRes.sessions[0].stats.blindMasked, true, 'Blind count mask wajib tetap berlaku pada ringkasan sesi');
+
+    // 2. Frontend: dashComputeOperatorStats accuracy (excl. isWalkInferred), instant preview fallback, card rendering, enter vs bump animations, click-filter, expand >6, & live poll lifecycle
+    let loadSessionCount = 0;
+    let pollListCount = 0;
+    const livePayloadRows = [
+      {
+        'Material Code': 'K-1', 'Material Name': 'Item 1', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 10, stokFisik: 10,
+        operators: [
+          { op: 'Satria', qty: 6, ts: '2026-06-01T08:00:20.000Z' },
+          { op: 'Satria', qty: 4, ts: '2026-06-01T08:00:40.000Z' }
+        ]
+      },
+      {
+        'Material Code': 'K-2', 'Material Name': 'Item 2', Lokasi: 'R2', Unit: 'Pcs', stokSistem: 8, stokFisik: 8,
+        operators: [
+          { op: 'Dewa', qty: 8, ts: '2026-06-01T08:01:00.000Z' }
+        ]
+      },
+      {
+        // Walk Mode untouched bin auto-zeroed at finish (isWalkInferred = true via countRecords OR empty rawRow? Verify Walk flatRow with countRecords fallback)
+        'Material Code': 'K-3', 'Material Name': 'Item Walk', Lokasi: 'R3', Unit: 'Pcs', stokSistem: 4, stokFisik: '', walk: true
+      }
+    ];
+    const { ctx, ensureEl } = createAppSandbox({
+      fetch: async (_u, init) => {
+        const b = JSON.parse(init.body || '{}');
+        if (b.action === 'listGroupSessions') {
+          pollListCount++;
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              sessions: [{
+                sessionId: 'SH-POLL-1',
+                sheetName: 'WH_POLL',
+                status: 'shared',
+                operator: 'Satria',
+                updatedAt: '2026-06-01T08:02:00.000Z',
+                docConfig: { blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' },
+                activeNow: 2,
+                operatorStats: [
+                  { name: 'Satria', rakCount: 2, txCount: 3, itemCount: 2, activeMs: 40000, avgMsPerItem: 20000, avgPerItemLabel: '20 dtk', activeNow: true, lastAt: '2026-06-01T08:02:00.000Z' },
+                  { name: 'Dewa', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: true, lastAt: '2026-06-01T08:01:00.000Z' }
+                ]
+              }]
+            })
+          };
+        }
+        if (b.action === 'loadSession') {
+          loadSessionCount++;
+          const rowsResp = livePayloadRows.slice();
+          if (loadSessionCount >= 2) {
+            rowsResp[0] = {
+              ...rowsResp[0],
+              stokFisik: 15,
+              operators: [
+                ...rowsResp[0].operators,
+                { op: 'Satria', qty: 5, ts: '2026-06-01T08:02:00.000Z' }
+              ]
+            };
+          }
+          return {
+            ok: true,
+            json: async () => ({
+              ok: true,
+              status: 'shared',
+              updatedAt: loadSessionCount >= 2 ? '2026-06-01T08:02:00.000Z' : '2026-06-01T08:01:00.000Z',
+              docConfig: { blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' },
+              rows: rowsResp
+            })
+          };
+        }
+        return { ok: true, json: async () => ({ ok: true }) };
+      }
+    });
+
+    const dashEl = ensureEl('dashboard-root', 'div');
+    ensureEl('page-dashboard').classList.add('active');
+
+    const unitRes = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Satria', role: 'operator' };
+        appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
+        appState.accounts = [{ id: 'wp', name: 'Gudang Poll', sheetName: 'WH_POLL' }];
+        _dash.warehouseKey = 'WH_POLL';
+
+        // Preview mode when flatRows is still empty while session summary has operatorStats
+        const prevM = dashComputeOperatorStats([], [{
+          sessionId: 'SH-PREV', status: 'shared',
+          operatorStats: [{ name: 'Satria', rakCount: 2, txCount: 4, itemCount: 3, activeMs: 45000, activeNow: true }]
+        }], { hasNonOpFilter: false });
+
+        // Excludes isWalkInferred flatRows
+        const walkExcluded = dashComputeOperatorStats([
+          {
+            sessionId: 'S-W', hasValue: true, lokasi: 'R1',
+            countRecords: [{ op: 'Dewa', qty: 5, ts: '2026-06-01T08:00:10.000Z' }]
+          },
+          {
+            sessionId: 'S-W', hasValue: true, lokasi: 'R9',
+            countRecords: [{ op: 'Dewa', qty: 0, isWalkInferred: true, ts: '2026-06-01T08:01:00.000Z' }]
+          }
+        ], [{ sessionId: 'S-W', status: 'final' }], {});
+
+        // Direct 8-operator card HTML: initial entering, then bump on Satria, XSS escape, & expand toggle
+        const sess = {
+          sessionId: 'SH-POLL-1',
+          sheetName: 'WH_POLL',
+          status: 'shared',
+          operator: 'Satria',
+          dateKey: '2026-06-01',
+          updatedAt: '2026-06-01T08:01:00.000Z',
+          docConfig: { blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' },
+          activeNow: 2,
+          operatorStats: [
+            { name: 'Satria', rakCount: 2, txCount: 2, itemCount: 2, activeMs: 20000, avgMsPerItem: 10000, avgPerItemLabel: '10 dtk', activeNow: true },
+            { name: 'Dewa', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: true },
+            { name: 'Yuli', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false },
+            { name: 'Rida', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false },
+            { name: 'Nadila', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false },
+            { name: 'Titi', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false },
+            { name: 'Kendro', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false },
+            { name: 'Xss<img src=x onerror=alert(1)>', rakCount: 1, txCount: 1, itemCount: 1, activeMs: 0, avgMsPerItem: null, avgPerItemLabel: '–', activeNow: false }
+          ]
+        };
+        _dash.sessions = [sess];
+        _dash.cache.set('SH-POLL-1', {
+          sessionId: 'SH-POLL-1',
+          sheetName: 'WH_POLL',
+          status: 'shared',
+          dateKey: '2026-06-01',
+          updatedAt: '2026-06-01T08:01:00.000Z',
+          docConfig: { blindCount: true, cutOffAt: '2026-06-01T08:00:00.000Z' },
+          rows: [
+            { 'Material Code': 'K-1', 'Material Name': 'Item 1', Lokasi: 'R1', Unit: 'Pcs', stokSistem: 999, stokFisik: 10, operators: [{ op: 'Satria', qty: 6, ts: '2026-06-01T08:00:20.000Z' }, { op: 'Satria', qty: 4, ts: '2026-06-01T08:00:40.000Z' }] },
+            { 'Material Code': 'K-2', 'Material Name': 'Item 2', Lokasi: 'R2', Unit: 'Pcs', stokSistem: 8, stokFisik: 8, operators: [{ op: 'Dewa', qty: 5, ts: '2026-06-01T08:00:50.000Z' }, { op: 'Dewa', qty: 3, ts: '2026-06-01T08:01:00.000Z' }] },
+            { 'Material Code': 'K-3', 'Material Name': 'Item 3', Lokasi: 'R3', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Yuli', qty: 2, ts: '2026-06-01T08:01:02.000Z' }, { op: 'Yuli', qty: 3, ts: '2026-06-01T08:01:05.000Z' }] },
+            { 'Material Code': 'K-4', 'Material Name': 'Item 4', Lokasi: 'R4', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Rida', qty: 2, ts: '2026-06-01T08:01:08.000Z' }, { op: 'Rida', qty: 3, ts: '2026-06-01T08:01:10.000Z' }] },
+            { 'Material Code': 'K-5', 'Material Name': 'Item 5', Lokasi: 'R5', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Nadila', qty: 2, ts: '2026-06-01T08:01:12.000Z' }, { op: 'Nadila', qty: 3, ts: '2026-06-01T08:01:15.000Z' }] },
+            { 'Material Code': 'K-6', 'Material Name': 'Item 6', Lokasi: 'R6', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Titi', qty: 2, ts: '2026-06-01T08:01:18.000Z' }, { op: 'Titi', qty: 3, ts: '2026-06-01T08:01:20.000Z' }] },
+            { 'Material Code': 'K-7', 'Material Name': 'Item 7', Lokasi: 'R7', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Kendro', qty: 5, ts: '2026-06-01T08:01:25.000Z' }] },
+            { 'Material Code': 'K-8', 'Material Name': 'Item 8', Lokasi: 'R8', Unit: 'Pcs', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Xss<img src=x onerror=alert(1)>', qty: 5, ts: '2026-06-01T08:01:30.000Z' }] }
+          ]
+        });
+        renderDashboard();
+        const html1 = document.getElementById('dashboard-root').innerHTML;
+
+        // Click Dewa card -> sets operator filter & keeps all cards visible with Dewa selected
+        dashHandleClick({ dataset: { val: 'Dewa' } }, 'toggleOperatorCard');
+        const opFilterAfterClick = _dash.f.operator;
+        const filteredRowsCount = _dash.lastFilteredOpItems.length;
+        const htmlSelected = document.getElementById('dashboard-root').innerHTML;
+
+        // Clear filter back & toggle expand -> Kendro appears
+        dashHandleClick({ dataset: { val: 'Dewa' } }, 'toggleOperatorCard');
+        dashHandleClick({ dataset: {} }, 'toggleOpsExpand');
+        const htmlExpanded = document.getElementById('dashboard-root').innerHTML;
+
+        return { prevM, walkExcluded, html1, opFilterAfterClick, filteredRowsCount, htmlSelected, htmlExpanded };
+      })()
+    `, ctx);
+
+    assert.strictEqual(unitRes.prevM.isPreview, true);
+    assert.strictEqual(unitRes.prevM.list[0].avgPerItemLabel, '15 dtk');
+    assert.strictEqual(unitRes.walkExcluded.list[0].txCount, 1, 'Row walk auto-zeroed (isWalkInferred) tidak boleh dihitung sebagai transaksi operator');
+    assert.strictEqual(unitRes.walkExcluded.list[0].rakCount, 1);
+
+    const opsPanel1 = unitRes.html1.slice(unitRes.html1.indexOf('class="dash-ops-panel"'), unitRes.html1.indexOf('</section>'));
+    const opsPanelExpanded = unitRes.htmlExpanded.slice(unitRes.htmlExpanded.indexOf('class="dash-ops-panel"'), unitRes.htmlExpanded.indexOf('</section>'));
+    assert.ok(opsPanel1.includes('dash-ops-panel'));
+    assert.ok(opsPanel1.includes('Aktivitas Petugas Real-Time'));
+    assert.ok(opsPanel1.includes('dash-op-card is-me is-active-now is-entering'));
+    assert.ok(opsPanel1.includes('dash-op-bar-fill is-live is-me'));
+    assert.ok(opsPanel1.includes('<span>Transaksi</span>'));
+    assert.ok(opsPanel1.includes('<span>Rak Dihitung</span>'));
+    assert.ok(opsPanel1.includes('<span>Rata² / Item</span>'));
+    assert.ok(opsPanel1.includes('(+2 lainnya)'), 'Lebih dari 6 petugas wajib dilipat dengan tombol Lihat semua');
+    assert.ok(!opsPanel1.includes('Kendro'), 'Petugas ke-7 belum tampil sebelum expand');
+    assert.ok(!unitRes.html1.includes('999'), 'Nilai sistem tidak boleh bocor ke kartu saat Mode Blind Count');
+
+    assert.strictEqual(unitRes.opFilterAfterClick, 'Dewa');
+    assert.strictEqual(unitRes.filteredRowsCount, 1);
+    assert.ok(unitRes.htmlSelected.includes('dash-op-card is-selected is-active-now'), 'Kartu petugas terpilih wajib ditandai is-selected');
+    assert.ok(unitRes.htmlSelected.includes('>Satria<'), 'Kartu petugas lain tetap terlihat agar operator bisa pindah filter');
+
+    assert.ok(opsPanelExpanded.includes('Kendro'));
+    assert.ok(opsPanelExpanded.includes('Tampilkan lebih ringkas'));
+    assert.ok(!unitRes.htmlExpanded.includes('<img src=x'), 'Nama operator wajib di-escape untuk XSS');
+
+    // 3. Test silent live polling: reset cache & animation state, run dashPollLiveUpdate twice, verify no skeleton & bump happens on 2nd poll
+    vm.runInContext(`
+      _dash.cache.clear();
+      _dash.opsExpanded = false;
+      _dashOpSeenKeys.clear();
+      _dashOpPrevVals.clear();
+      dashInvalidateMemo();
+    `, ctx);
+    await ctx.dashPollLiveUpdate();
+    assert.strictEqual(vm.runInContext(`_dash.loadingList || _dash.loadingRows`, ctx), false);
+    const poll1Html = dashEl.innerHTML;
+    assert.ok(poll1Html.includes('data-to="2"') && poll1Html.includes('~20 dtk'));
+
+    await ctx.dashPollLiveUpdate(); // loadSessionCount === 2 bumps Satria tx 2 -> 3
+    const poll2Html = dashEl.innerHTML;
+    assert.ok(poll2Html.includes('is-bumped'), 'Pembaruan real-time harus memicu animasi is-bumped pada petugas yang bertumbuh');
+    assert.ok(poll2Html.includes('data-from="2" data-to="3"'), 'Counter transaksi harus menganimasikan angka dari nilai sebelumnya ke nilai baru');
+    assert.ok(pollListCount >= 2 && loadSessionCount >= 2);
+
+    // 4. Navigating away from dashboard stops live polling timer cleanly
+    ctx.startDashLivePoll();
+    const timerRunning = vm.runInContext(`_dashLivePollTimer !== null`, ctx);
+    assert.strictEqual(timerRunning, true);
+    ctx.showPage('page-home');
+    const timerStopped = vm.runInContext(`_dashLivePollTimer === null`, ctx);
+    assert.strictEqual(timerStopped, true);
+    if (typeof ctx.stopHomeLivePoll === 'function') ctx.stopHomeLivePoll();
+    ctx.stopDashLivePoll();
+  });
+
+  await test('Reg-30 (Empty Batch/Tgl/Lokasi Upload CTA + Animated Progress + Worker Fallback + Error Recovery)', async () => {
+    const XLSX = require(path.join(ROOT, 'xlsx.min.js'));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, XLSX.utils.aoa_to_sheet([
+      ['Material Code', 'Material Name', 'Batch', 'Tanggal Kedatangan', 'Lokasi', 'Stok Inventory', 'Unit'],
+      ['NB-01', 'Mur M10', '', '', '', 25, 'Pcs'],
+      ['NB-02', 'Baut M10', '', '', '', 40, 'Pcs']
+    ]), 'Master');
+    const ab = new Uint8Array(XLSX.write(wb, { type: 'buffer', bookType: 'xlsx' })).buffer;
+
+    // 1. Worker hang/timeout fallback never hangs forever & parses empty optional fields cleanly
+    const origSetTimeout = global.setTimeout;
+    const origClearTimeout = global.clearTimeout;
+    const { ctx, ensureEl } = createAppSandbox({
+      fetch: async () => {
+        // Check mid-flight animated progress bar while request is still running!
+        return new Promise((resolve) => {
+          origSetTimeout(() => {
+            resolve({
+              ok: true,
+              status: 200,
+              json: async () => ({ ok: true, updated: 0, inserted: 2, removed: 0 })
+            });
+          }, 550);
+        });
+      }
+    });
+    ctx.XLSX = XLSX;
+    ctx.__testAb = ab;
+    let workerTerminated = false;
+    ctx.Worker = function HangingWorker() {
+      return {
+        onmessage: null,
+        onerror: null,
+        postMessage: () => { /* intentionally silent hang */ },
+        terminate: () => { workerTerminated = true; }
+      };
+    };
+    // Compress the 15s watchdog in test only so fallback executes in 25ms
+    ctx.setTimeout = (fn, ms, ...args) => origSetTimeout(fn, ms >= 15000 ? 25 : ms, ...args);
+    ctx.clearTimeout = (id) => origClearTimeout(id);
+
+    vm.runInContext(`
+      appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+      appState.currentAccount = { id: 'g1', name: 'Gudang Utama', sheetName: 'Gudang_Utama' };
+    `, ctx);
+
+    const parsed = await ctx.parseExcelInWorker(ab);
+    assert.strictEqual(workerTerminated, true, 'Worker yang macet wajib dihentikan dan dialihkan ke parser cadangan');
+    assert.strictEqual(parsed.mode, 'standard');
+    assert.strictEqual(parsed.summary.problems.length, 0);
+    assert.strictEqual(parsed.data.length, 2);
+
+    // 2. Render preview & verify inline Lanjutkan Upload CTA appears BEFORE gap details
+    ctx.__parsedData = parsed.data;
+    ctx.__parsedSummary = parsed.summary;
+    const previewRes = vm.runInContext(`
+      (() => {
+        renderUploadPreviewAndGaps('Tanpa_Batch_Tgl_Lok.xlsx', __parsedData, __parsedSummary);
+        const valHtml = document.getElementById('upload-validation').innerHTML;
+        const inlineBtn = document.getElementById('upload-inline-btn');
+        const mainBtn = document.getElementById('upload-btn');
+        return {
+          valHtml,
+          hasReadyBar: valHtml.includes('id="upload-ready-bar"'),
+          readyBeforeGap: valHtml.indexOf('id="upload-ready-bar"') < valHtml.indexOf('class="upload-gap-card"'),
+          hasInlineCta: valHtml.includes('id="upload-inline-btn"') && valHtml.includes('Lanjutkan Upload (2 Baris)') && valHtml.includes('data-act="confirm-upload-excel"'),
+          inlineBtnReady: !!inlineBtn,
+          mainBtnShown: mainBtn.style.display !== 'none' && !mainBtn.disabled && mainBtn.innerHTML.includes('Lanjutkan Upload (2 Baris)'),
+          excelLen: Array.isArray(appState.excelData) ? appState.excelData.length : 0
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(previewRes.hasReadyBar, true);
+    assert.strictEqual(previewRes.readyBeforeGap, true, 'Tombol Lanjutkan Upload wajib tampil di atas daftar catatan kolom kosong');
+    assert.strictEqual(previewRes.hasInlineCta, true, 'Wajib ada tombol inline Lanjutkan Upload di ringkasan validasi');
+    assert.strictEqual(previewRes.mainBtnShown, true);
+    assert.strictEqual(previewRes.excelLen, 2);
+
+    // 3. Single-chunk upload starts non-zero with active shimmer animation (NEVER frozen at 0%) & reaches 100%
+    const uploadPromise = ctx.confirmAndUploadExcel();
+    await new Promise(r => origSetTimeout(r, 40));
+    const midHtml = ensureEl('upload-prog-box').innerHTML;
+    assert.ok(midHtml.includes('upload-prog-wrap is-active'), 'Upload aktif wajib memakai class is-active');
+    assert.ok(midHtml.includes('upload-prog-fill is-active'), 'Bar progres upload wajib punya animasi aktif');
+    assert.ok(!midHtml.includes('width:0%') && !midHtml.includes('>0%<'), 'Progres upload tidak boleh macet di 0% saat sedang mengirim');
+
+    await uploadPromise;
+    const doneHtml = ensureEl('upload-prog-box').innerHTML;
+    assert.ok(doneHtml.includes('upload-prog-wrap is-done') && doneHtml.includes('100%'));
+    assert.strictEqual(vm.runInContext(`_uploadInFlight === false && _uploadProgTimer === null`, ctx), true);
+
+    // 4. API failure recovers buttons cleanly without leaving upload stuck
+    const failBox = createAppSandbox({
+      fetch: async () => { throw new Error('Network down'); }
+    });
+    vm.runInContext(`
+      appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+      appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test123/exec';
+      appState.currentAccount = { id: 'g1', name: 'Gudang Utama', sheetName: 'Gudang_Utama' };
+      appState.excelData = [{ 'Material Code': 'NB-01', 'Material Name': 'Mur M10', Batch: '', 'Tanggal Kedatangan': '', Lokasi: '', 'Stok Inventory': 25, Unit: 'Pcs' }];
+    `, failBox.ctx);
+    await failBox.ctx.confirmAndUploadExcel();
+    const errProgHtml = failBox.ensureEl('upload-prog-box').innerHTML;
+    assert.ok(errProgHtml.includes('upload-prog-wrap is-error'), 'Gagal koneksi wajib menampilkan status error bukan diam');
+    assert.strictEqual(failBox.ensureEl('upload-btn').disabled, false, 'Tombol upload wajib aktif lagi setelah gagal agar user bisa coba lagi');
+    assert.strictEqual(vm.runInContext(`_uploadInFlight === false && _uploadProgTimer === null`, failBox.ctx), true);
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

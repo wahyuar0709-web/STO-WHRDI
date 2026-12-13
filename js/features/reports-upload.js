@@ -1704,8 +1704,82 @@ async function downloadTemplate() {
 }
 
 const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'];
+let _uploadInFlight = false;
+let _uploadProgTimer = null;
+
+function getSelectedUploadModeLabel() {
+  const checked = document.querySelector('input[name="upload-mode"]:checked');
+  return (checked && checked.value === 'replace') ? 'Ganti Semua Data Barang' : 'Tambah / Perbarui Data';
+}
+
+function syncUploadModeSummary() {
+  const el = document.getElementById('upload-ready-mode-txt');
+  if (!el) return;
+  const accName = (appState.currentAccount && appState.currentAccount.name)
+    ? appState.currentAccount.name
+    : 'Belum dipilih (pilih saat lanjut)';
+  el.textContent = `Gudang: ${accName} · Cara simpan: ${getSelectedUploadModeLabel()}`;
+}
+
+function scrollToUploadOptions() {
+  const mw = document.getElementById('upload-mode-wrap');
+  if (mw && typeof mw.scrollIntoView === 'function') {
+    mw.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+}
+
+function renderUploadProgMarkup(opts) {
+  const state = (opts && opts.state) || 'active'; // 'active' | 'done' | 'error'
+  const pct = Math.max(0, Math.min(100, Math.round(Number(opts && opts.pct) || 0)));
+  const label = String((opts && opts.label) || '');
+  const subLabel = String((opts && opts.subLabel) || '');
+  const indeterminate = !!(opts && opts.indeterminate);
+  const ic = state === 'done' ? SVG.check : (state === 'error' ? SVG.warn : SVG.loader);
+  const wrapCls = state === 'done' ? 'is-done' : (state === 'error' ? 'is-error' : 'is-active');
+  const fillCls = state === 'done' ? 'done' : (state === 'error' ? 'is-error' : 'is-active');
+  const trackCls = indeterminate && state === 'active' ? 'upload-prog-track is-indeterminate' : 'upload-prog-track';
+  const pctText = indeterminate && state === 'active' ? 'Memproses' : `${pct}%`;
+  const fillWidth = indeterminate && state === 'active' ? 42 : pct;
+  return `<div class="upload-prog-wrap ${wrapCls}" role="status" aria-live="polite">
+    <div class="upload-prog-head">
+      <span class="upload-prog-head-left">${ic}<span class="upload-prog-lbl">${escapeHtml(label)}</span></span>
+      <span class="upload-prog-pct tnum">${escapeHtml(pctText)}</span>
+    </div>
+    <div class="${trackCls}"><div class="upload-prog-fill ${fillCls}" style="width:${fillWidth}%"></div></div>
+    ${subLabel ? `<div class="upload-prog-sub">${escapeHtml(subLabel)}</div>` : ''}
+  </div>`;
+}
+
+function updateUploadProgBoxes(boxes, opts) {
+  const list = (Array.isArray(boxes) ? boxes : [boxes]).filter(Boolean);
+  const state = (opts && opts.state) || 'active';
+  const pct = Math.max(0, Math.min(100, Math.round(Number(opts && opts.pct) || 0)));
+  const label = String((opts && opts.label) || '');
+  const subLabel = String((opts && opts.subLabel) || '');
+  const indeterminate = !!(opts && opts.indeterminate);
+
+  list.forEach((box) => {
+    box.style.display = 'block';
+    const wrapEl = box.querySelector ? box.querySelector('.upload-prog-wrap') : null;
+    const trackEl = box.querySelector ? box.querySelector('.upload-prog-track') : null;
+    const fillEl = box.querySelector ? box.querySelector('.upload-prog-fill') : null;
+    const lblEl = box.querySelector ? box.querySelector('.upload-prog-lbl') : null;
+    const pctEl = box.querySelector ? box.querySelector('.upload-prog-pct') : null;
+    const subEl = box.querySelector ? box.querySelector('.upload-prog-sub') : null;
+    if (state === 'active' && wrapEl && wrapEl.classList.contains('is-active') && !indeterminate && trackEl && !trackEl.classList.contains('is-indeterminate') && fillEl && lblEl && pctEl) {
+      lblEl.textContent = label;
+      pctEl.textContent = `${pct}%`;
+      fillEl.style.width = `${pct}%`;
+      if (subEl && subLabel) subEl.textContent = subLabel;
+      return;
+    }
+    box.innerHTML = renderUploadProgMarkup(opts);
+  });
+}
 
 function resetUploadState() {
+  if (_uploadProgTimer) { clearInterval(_uploadProgTimer); _uploadProgTimer = null; }
+  _uploadInFlight = false;
   appState.excelData = null;
   _smartImport = null;
   _stdUploadState = null;
@@ -1880,12 +1954,15 @@ function buildMasterValidationSummary(data, header) {
 }
 
 function parseExcelInWorker(arrayBuffer) {
+  const runSyncFallback = (resolve, reject) => {
+    ensureXlsxReady().then((ok) => {
+      if (!ok) return reject(new Error('Library Excel gagal dimuat'));
+      try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
+    });
+  };
   return new Promise((resolve, reject) => {
     if (typeof Worker !== 'function') {
-      ensureXlsxReady().then((ok) => {
-        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
-        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
-      });
+      runSyncFallback(resolve, reject);
       return;
     }
     let worker = null;
@@ -1893,15 +1970,22 @@ function parseExcelInWorker(arrayBuffer) {
       worker = new Worker('xlsx-worker.js');
     } catch (e) {
       reportLocalError('xlsx_worker_init', e);
-      ensureXlsxReady().then((ok) => {
-        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
-        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
-      });
+      runSyncFallback(resolve, reject);
       return;
     }
     const reqId = ++_uploadGapSeq;
     let settled = false;
-    const cleanup = () => { try { worker.terminate(); } catch (e) { reportLocalError('xlsx_worker_term', e); } };
+    let watchdog = null;
+    const cleanup = () => {
+      if (watchdog) { clearTimeout(watchdog); watchdog = null; }
+      try { worker.terminate(); } catch (e) { reportLocalError('xlsx_worker_term', e); }
+    };
+    watchdog = setTimeout(() => {
+      if (settled) return;
+      settled = true;
+      cleanup();
+      runSyncFallback(resolve, reject);
+    }, 15000);
     worker.onmessage = (ev) => {
       const msg = ev.data || {};
       if (msg.id !== reqId || settled) return;
@@ -1914,10 +1998,7 @@ function parseExcelInWorker(arrayBuffer) {
       if (settled) return;
       settled = true;
       cleanup();
-      ensureXlsxReady().then((ok) => {
-        if (!ok) return reject(new Error('Library Excel gagal dimuat'));
-        try { resolve(parseExcelSyncFallback(arrayBuffer)); } catch (err) { reject(err); }
-      });
+      runSyncFallback(resolve, reject);
     };
     worker.postMessage({ id: reqId, type: 'parseExcel', buffer: arrayBuffer });
   });
@@ -2026,17 +2107,42 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
     }
 
     gapItemCount = gapCards.length;
+    const isAdmin = appState.auth && appState.auth.role === 'admin';
+    const readyBtnLabel = gapItemCount ? `Lanjutkan Upload (${data.length} Baris)` : `Simpan Data Barang (${data.length} Baris)`;
+    const accLabel = (appState.currentAccount && appState.currentAccount.name)
+      ? appState.currentAccount.name
+      : 'Belum dipilih (pilih saat lanjut)';
+    const readyTitle = gapItemCount
+      ? `${data.length} baris siap diupload (${gapItemCount} kolom opsional kosong tetap diterima)`
+      : `${data.length} baris lengkap & valid, siap diupload`;
+
+    html += `<div class="upload-ready-bar" id="upload-ready-bar">
+      <div class="upload-ready-top">
+        <div class="upload-ready-main">
+          <span class="upload-ready-ic" aria-hidden="true">${SVG.check}</span>
+          <div>
+            <div class="upload-ready-title">${escapeHtml(readyTitle)}</div>
+            <div class="upload-ready-meta" id="upload-ready-mode-txt">${escapeHtml(`Gudang: ${accLabel} · Cara simpan: ${getSelectedUploadModeLabel()}`)}</div>
+          </div>
+        </div>
+        ${isAdmin ? `<div class="upload-ready-acts">
+          <button type="button" id="upload-inline-btn" class="btn btn-primary btn-sm upload-inline-cta" data-act="confirm-upload-excel" data-default-label="${escapeHtml(readyBtnLabel)}">${SVG.cloud}<span>${escapeHtml(readyBtnLabel)}</span></button>
+          <button type="button" class="btn btn-secondary btn-sm" data-act="scroll-upload-options">Pilih Cara Simpan</button>
+        </div>` : ''}
+      </div>
+      <div id="upload-inline-prog" style="display:none;width:100%"></div>
+    </div>`;
+
     if (gapItemCount) {
       html += `<div class="upload-gap-card">
         <div class="upload-gap-head">
           <span class="upload-gap-title">${SVG.warn} Keterangan Kelengkapan Data</span>
-          <span class="upload-gap-sub">Tetap bisa diupload</span>
+          <span class="upload-gap-sub">Opsional — Tetap bisa diupload</span>
         </div>
-        <div style="font-size:12px;color:var(--tx2);line-height:1.4">Data di bawah ini opsional atau perlu perhatian ringan, file <b>tetap bisa langsung diupload</b> ke gudang:</div>
+        <div style="font-size:12px;color:var(--tx2);line-height:1.4">Kolom seperti <b>Batch</b>, <b>Tanggal Kedatangan</b>, dan <b>Lokasi</b> boleh kosong dan tetap bisa diupload lalu dilengkapi saat hitung STO:</div>
         ${gapCards.join('')}
       </div>`;
     }
-    html += `<div class="settings-status success">${SVG.check}<span>${gapItemCount ? `${data.length} baris valid &amp; siap diupload (${gapItemCount} catatan)` : `${data.length} baris lengkap &amp; valid, siap diupload`}</span></div>`;
   }
   html += `</div></div>`;
   validDiv.innerHTML = html;
@@ -2045,7 +2151,7 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
   if (!problems.length && data.length) {
     appState.excelData = data;
     if (mw) mw.style.display = appState.auth.role === 'admin' ? 'block' : 'none';
-    const btnLabel = gapItemCount ? `Tetap Upload (${data.length} Baris)` : `Simpan Data Barang (${data.length} Baris)`;
+    const btnLabel = gapItemCount ? `Lanjutkan Upload (${data.length} Baris)` : `Simpan Data Barang (${data.length} Baris)`;
     upBtn.innerHTML = `${SVG.cloud}<span>${btnLabel}</span>`;
     upBtn.dataset.defaultLabel = btnLabel;
     upBtn.style.display = 'flex';
@@ -2286,7 +2392,23 @@ function handleExcelUpload(event) {
   resetUploadState();
   _uploadGapStore.clear();
   const validDiv = document.getElementById('upload-validation');
-  validDiv.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Membaca &amp; menganalisa struktur ${escapeHtml(file.name)}...</span></div>`;
+  const progBox = document.getElementById('upload-prog-box');
+  if (validDiv) {
+    validDiv.innerHTML = `<div class="settings-status" style="background:var(--blue-lt);color:var(--blue)">${SVG.loader}<span>Membaca &amp; menganalisa struktur ${escapeHtml(file.name)}...</span></div>`;
+  }
+  if (progBox) {
+    updateUploadProgBoxes([progBox], {
+      state: 'active',
+      pct: 42,
+      indeterminate: true,
+      label: `Membaca file ${file.name}...`,
+      subLabel: 'Menganalisa sheet, header kolom, dan baris data...'
+    });
+  }
+
+  const clearParseProg = () => {
+    if (progBox) { progBox.style.display = 'none'; progBox.innerHTML = ''; }
+  };
 
   const reader = new FileReader();
   reader.onload = async (e) => {
@@ -2294,6 +2416,7 @@ function handleExcelUpload(event) {
     try {
       const parsed = await parseExcelInWorker(e.target.result);
       const { mode, data, empty, summary, header, headerRowIndex } = parsed;
+      clearParseProg();
 
       if (empty || !data || !data.length) {
         validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak punya baris data</span></div>`;
@@ -2324,6 +2447,10 @@ function handleExcelUpload(event) {
           }
         };
         refreshSmartImportView();
+        const readyEl = document.getElementById('upload-ready-bar') || validDiv;
+        if (readyEl && typeof readyEl.scrollIntoView === 'function') {
+          readyEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
         return;
       }
 
@@ -2334,11 +2461,24 @@ function handleExcelUpload(event) {
         sumByCode: false
       };
       refreshStdUploadView();
+      const readyEl = document.getElementById('upload-ready-bar') || validDiv;
+      if (readyEl && typeof readyEl.scrollIntoView === 'function') {
+        readyEl.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+      }
     } catch (err) {
+      clearParseProg();
       validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>Error membaca file: ${escapeHtml(err.message)}</span></div>`;
     }
   };
-  reader.onerror = () => { input.value = ''; validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak bisa dibaca</span></div>`; };
+  reader.onerror = () => {
+    input.value = '';
+    clearParseProg();
+    validDiv.innerHTML = `<div class="settings-status error">${SVG.error}<span>File tidak bisa dibaca</span></div>`;
+  };
+  reader.onabort = () => {
+    input.value = '';
+    clearParseProg();
+  };
   reader.readAsArrayBuffer(file);
 }
 
@@ -2395,6 +2535,10 @@ async function confirmAndUploadExcel() {
     return;
   }
 
+  const btn = document.getElementById('upload-btn');
+  const inlineBtn = document.getElementById('upload-inline-btn');
+  if ((btn && btn.disabled) || (inlineBtn && inlineBtn.disabled) || _uploadInFlight) return;
+
   const mode = document.querySelector('input[name="upload-mode"]:checked')?.value === 'replace' ? 'replace' : 'upsert';
   const rowsAll = appState.excelData;
   const n = rowsAll.length;
@@ -2408,13 +2552,26 @@ async function confirmAndUploadExcel() {
     if (ok !== 'ok') return;
   }
 
-  const btn = document.getElementById('upload-btn');
-  if (btn.disabled) return;
-  btn.disabled = true;
+  _uploadInFlight = true;
+  const setActionBtns = (disabled, innerHtml) => {
+    [btn, inlineBtn].forEach((b) => {
+      if (!b) return;
+      b.disabled = disabled;
+      if (innerHtml) {
+        b.innerHTML = innerHtml;
+      } else {
+        const defLbl = (b.dataset && b.dataset.defaultLabel) || (btn && btn.dataset && btn.dataset.defaultLabel) || 'Lanjutkan Upload';
+        b.innerHTML = `${SVG.cloud}<span>${escapeHtml(defLbl)}</span>`;
+      }
+    });
+  };
+  setActionBtns(true);
 
   const vd = document.getElementById('upload-validation');
   const mw = document.getElementById('upload-mode-wrap');
   const progBox = document.getElementById('upload-prog-box');
+  const inlineProgBox = document.getElementById('upload-inline-prog');
+  const progTargets = [progBox, inlineProgBox].filter(Boolean);
   const CHUNK_SIZE = 350;
   const totalChunks = Math.max(1, Math.ceil(n / CHUNK_SIZE));
   let sentRows = 0;
@@ -2424,117 +2581,169 @@ async function confirmAndUploadExcel() {
   let totalRemoved = 0;
   let failedMsg = '';
   let abortedAuth = false;
+  let visualPct = 12;
+  let activeLabel = `Menyiapkan ${n} baris...`;
+  let activeSubLabel = `Menghubungkan ke server (${appState.currentAccount.name})...`;
 
-  const renderProg = (pct, label, done) => {
-    if (!progBox) return;
-    progBox.style.display = 'block';
-    progBox.innerHTML = `<div class="upload-prog-wrap">
-      <div class="upload-prog-head"><span>${escapeHtml(label)}</span><span class="tnum">${pct}%</span></div>
-      <div class="upload-prog-track"><div class="upload-prog-fill${done ? ' done' : ''}" style="width:${pct}%"></div></div>
-    </div>`;
+  const stopProgTimer = () => {
+    if (_uploadProgTimer) { clearInterval(_uploadProgTimer); _uploadProgTimer = null; }
   };
 
-  let rotatedPeriod = null;
-  const uploadId = (mode === 'replace' && totalChunks > 1)
-    ? ('upl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8))
-    : '';
-  for (let ci = 0; ci < totalChunks; ci++) {
-    const slice = rowsAll.slice(ci * CHUNK_SIZE, (ci + 1) * CHUNK_SIZE);
-    const chunkMode = ci === 0 ? mode : 'upsert';
-    const pct = Math.round((ci / totalChunks) * 100);
-    const stepLabel = totalChunks > 1
-      ? `Mengirim bagian ${ci + 1}/${totalChunks} (${sentRows}/${n} baris)...`
-      : `Mengirim ${n} baris...`;
-    btn.innerHTML = `${SVG.loader}<span>${stepLabel}</span>`;
-    renderProg(pct, stepLabel, false);
+  try {
+    const prevErr = document.getElementById('upload-err');
+    if (prevErr) prevErr.remove();
 
-    const payloadParams = {
-      sheetName: appState.currentAccount.sheetName,
-      rows: slice,
-      mode: chunkMode
-    };
-    if (uploadId) {
-      payloadParams.uploadId = uploadId;
-      payloadParams.chunkIndex = ci;
-      payloadParams.totalChunks = totalChunks;
-      payloadParams.finalizeReplace = (mode === 'replace' && ci === totalChunks - 1);
-    }
+    let rotatedPeriod = null;
+    const uploadId = (mode === 'replace' && totalChunks > 1)
+      ? ('upl_' + Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 8))
+      : '';
 
-    let data = null;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      data = await callApi('upsertMaster', payloadParams, { timeout: 60000 });
-      if ((data && data.ok) || (data && data.authExpired)) break;
-      if (!(data && (data.busy || data.offline)) || attempt === 2) break;
-      await new Promise(r => setTimeout(r, 900 * (attempt + 1)));
-    }
+    for (let ci = 0; ci < totalChunks; ci++) {
+      const slice = rowsAll.slice(ci * CHUNK_SIZE, (ci + 1) * CHUNK_SIZE);
+      const chunkMode = ci === 0 ? mode : 'upsert';
+      const basePct = Math.round((ci / totalChunks) * 100);
+      const floorPct = Math.max(basePct + 6, ci === 0 ? 12 : basePct + 4);
+      const ceilPct = Math.min(92, Math.max(floorPct + 8, Math.round(((ci + 0.85) / totalChunks) * 100)));
+      visualPct = Math.max(visualPct, floorPct);
+      activeLabel = totalChunks > 1
+        ? `Mengirim bagian ${ci + 1}/${totalChunks} (${sentRows}/${n} baris)...`
+        : `Mengirim ${n} baris ke gudang ${appState.currentAccount.name}...`;
+      activeSubLabel = totalChunks > 1
+        ? `Batch ${ci + 1} berisi ${slice.length} baris — sedang diproses server`
+        : `Mengunggah ${slice.length} baris ke server...`;
 
-    if (!data || !data.ok) {
-      if (data && data.authExpired) {
-        abortedAuth = true;
+      setActionBtns(true, `${SVG.loader}<span>${escapeHtml(activeLabel)}</span>`);
+      updateUploadProgBoxes(progTargets, { state: 'active', pct: visualPct, label: activeLabel, subLabel: activeSubLabel });
+
+      if (ci === 0) {
+        const scrollTarget = (inlineProgBox && inlineProgBox.style.display !== 'none') ? inlineProgBox : progBox;
+        if (scrollTarget && typeof scrollTarget.scrollIntoView === 'function') {
+          scrollTarget.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+        }
+      }
+
+      stopProgTimer();
+      _uploadProgTimer = setInterval(() => {
+        if (visualPct < ceilPct) {
+          visualPct = Math.min(ceilPct, visualPct + Math.max(1, Math.ceil((ceilPct - visualPct) * 0.2)));
+          updateUploadProgBoxes(progTargets, { state: 'active', pct: visualPct, label: activeLabel, subLabel: activeSubLabel });
+        }
+      }, 420);
+
+      const payloadParams = {
+        sheetName: appState.currentAccount.sheetName,
+        rows: slice,
+        mode: chunkMode
+      };
+      if (uploadId) {
+        payloadParams.uploadId = uploadId;
+        payloadParams.chunkIndex = ci;
+        payloadParams.totalChunks = totalChunks;
+        payloadParams.finalizeReplace = (mode === 'replace' && ci === totalChunks - 1);
+      }
+
+      let data = null;
+      for (let attempt = 0; attempt < 3; attempt++) {
+        if (attempt > 0) {
+          activeSubLabel = `Server sibuk atau koneksi lambat — mencoba ulang (${attempt + 1}/3)...`;
+          setActionBtns(true, `${SVG.loader}<span>Mencoba ulang bagian ${ci + 1}/${totalChunks} (${attempt + 1}/3)...</span>`);
+          updateUploadProgBoxes(progTargets, { state: 'active', pct: visualPct, label: activeLabel, subLabel: activeSubLabel });
+        }
+        data = await callApi('upsertMaster', payloadParams, { timeout: 60000 });
+        if ((data && data.ok) || (data && data.authExpired)) break;
+        if (!(data && (data.busy || data.offline)) || attempt === 2) break;
+        await new Promise(r => setTimeout(r, 900 * (attempt + 1)));
+      }
+
+      stopProgTimer();
+
+      if (!data || !data.ok) {
+        if (data && data.authExpired) {
+          abortedAuth = true;
+          break;
+        }
+        const errMsg = (data && data.offline)
+          ? `${data.error || 'Koneksi terputus'}.`
+          : ((data && data.error) || 'Upload gagal');
+        const stagedNote = uploadId
+          ? 'Master lama di server masih utuh.'
+          : `${sentRows} baris pertama sudah tersimpan.`;
+        failedMsg = committedChunks > 0
+          ? `Gagal di bagian ${ci + 1}/${totalChunks} (${stagedNote}): ${errMsg}`
+          : `${errMsg}${data && data.offline ? ' Data belum terkirim, file masih siap — coba lagi.' : ''}`;
         break;
       }
-      const errMsg = (data && data.offline)
-        ? `${data.error || 'Koneksi terputus'}.`
-        : ((data && data.error) || 'Upload gagal');
-      const stagedNote = uploadId
-        ? 'Master lama di server masih utuh.'
-        : `${sentRows} baris pertama sudah tersimpan.`;
-      failedMsg = committedChunks > 0
-        ? `Gagal di bagian ${ci + 1}/${totalChunks} (${stagedNote}): ${errMsg}`
-        : `${errMsg}${data && data.offline ? ' Data belum terkirim, file masih siap — coba lagi.' : ''}`;
-      break;
+
+      committedChunks++;
+      sentRows += slice.length;
+      totalUpdated += Number(data.updated || 0);
+      totalInserted += Number(data.inserted !== undefined ? data.inserted : slice.length);
+      totalRemoved += Number(data.removed || 0);
+      if (data.periodRotated) rotatedPeriod = data.periodRotated;
+      visualPct = Math.max(visualPct, Math.min(96, Math.round((committedChunks / totalChunks) * 100)));
     }
 
-    committedChunks++;
-    sentRows += slice.length;
-    totalUpdated += Number(data.updated || 0);
-    totalInserted += Number(data.inserted !== undefined ? data.inserted : slice.length);
-    totalRemoved += Number(data.removed || 0);
-    if (data.periodRotated) rotatedPeriod = data.periodRotated;
-  }
+    if (committedChunks > 0 && typeof StoMasterCache !== 'undefined') {
+      await StoMasterCache.remove(appState.currentAccount.sheetName);
+    }
+    if (rotatedPeriod && typeof StoLedgerDB !== 'undefined') {
+      await StoLedgerDB.putCache(appState.currentAccount.sheetName, {
+        periodId: (rotatedPeriod.newPeriod && rotatedPeriod.newPeriod.periodId) || '',
+        mutVer: String(Date.now()),
+        mutations: []
+      });
+      if (rotatedPeriod.newPeriod) {
+        await StoLedgerDB.putPeriods(appState.currentAccount.sheetName, {
+          activePeriod: rotatedPeriod.newPeriod,
+          periods: [rotatedPeriod.newPeriod]
+        });
+      }
+    }
 
-  if (committedChunks > 0 && typeof StoMasterCache !== 'undefined') {
-    await StoMasterCache.remove(appState.currentAccount.sheetName);
-  }
-  if (rotatedPeriod && typeof StoLedgerDB !== 'undefined') {
-    await StoLedgerDB.putCache(appState.currentAccount.sheetName, {
-      periodId: (rotatedPeriod.newPeriod && rotatedPeriod.newPeriod.periodId) || '',
-      mutVer: String(Date.now()),
-      mutations: []
-    });
-    if (rotatedPeriod.newPeriod) {
-      await StoLedgerDB.putPeriods(appState.currentAccount.sheetName, {
-        activePeriod: rotatedPeriod.newPeriod,
-        periods: [rotatedPeriod.newPeriod]
+    if (!failedMsg && !abortedAuth) {
+      const perTxt = (rotatedPeriod && rotatedPeriod.newPeriod) ? ` · Periode baru ${rotatedPeriod.newPeriod.periodId} dimulai` : '';
+      const detailTxt = mode === 'replace'
+        ? `Snapshot diganti total: ${totalInserted} baris baru (${totalRemoved} baris lama diganti)${perTxt}`
+        : `${sentRows} baris diproses (${totalUpdated} diperbarui, ${totalInserted} baru)`;
+      updateUploadProgBoxes(progTargets, { state: 'done', pct: 100, label: `Selesai mengirim ${n} baris`, subLabel: detailTxt });
+      appState.excelData = null;
+      _smartImport = null;
+      _stdUploadState = null;
+      if (btn) btn.style.display = 'none';
+      if (mw) mw.style.display = 'none';
+      if (typeof playTxSound === 'function') playTxSound('done', 'upload-master');
+      showToast(detailTxt, 'success');
+      if (vd) {
+        vd.innerHTML = `<div class="list-card" style="border-color:var(--green)"><div style="padding:14px 16px">
+          <div class="settings-status success" style="margin-bottom:10px">${SVG.check}<span>${escapeHtml(detailTxt)} · ${new Date().toLocaleString('id-ID')}</span></div>
+          <button type="button" class="btn btn-primary" style="margin-bottom:8px" data-page="page-mutasi">Buka Buku Mutasi Harian</button>
+          <button type="button" class="btn btn-secondary" style="margin-bottom:8px" data-page="page-sampling">Lanjut ke STO</button>
+          <button type="button" class="btn btn-ghost" data-act="reset-upload">Upload File Lain</button></div></div>`;
+      }
+    } else if (!abortedAuth && failedMsg) {
+      updateUploadProgBoxes(progTargets, {
+        state: 'error',
+        pct: Math.max(8, visualPct),
+        label: 'Upload terhenti',
+        subLabel: failedMsg
+      });
+      showToast(failedMsg, 'error');
+      if (vd) {
+        vd.insertAdjacentHTML('afterbegin', `<div class="error-box" id="upload-err"><h4>${SVG.warn} Upload gagal</h4><div style="font-size:12px;color:var(--tx2)">${escapeHtml(failedMsg)}</div></div>`);
+      }
+    } else if (abortedAuth) {
+      updateUploadProgBoxes(progTargets, {
+        state: 'error',
+        pct: Math.max(8, visualPct),
+        label: 'Sesi login berakhir',
+        subLabel: 'Silakan login ulang lalu tekan Lanjutkan Upload.'
       });
     }
+  } finally {
+    stopProgTimer();
+    _uploadInFlight = false;
+    setActionBtns(false);
   }
-
-  if (!failedMsg && !abortedAuth) {
-    renderProg(100, `Selesai mengirim ${n} baris`, true);
-    appState.excelData = null;
-    _smartImport = null;
-    btn.style.display = 'none';
-    if (mw) mw.style.display = 'none';
-    const perTxt = (rotatedPeriod && rotatedPeriod.newPeriod) ? ` · Periode baru ${rotatedPeriod.newPeriod.periodId} dimulai` : '';
-    const detailTxt = mode === 'replace'
-      ? `Snapshot diganti total: ${totalInserted} baris baru (${totalRemoved} baris lama diganti)${perTxt}`
-      : `${sentRows} baris diproses (${totalUpdated} diperbarui, ${totalInserted} baru)`;
-    if (typeof playTxSound === 'function') playTxSound('done', 'upload-master');
-    showToast(detailTxt, 'success');
-    vd.innerHTML = `<div class="list-card" style="border-color:var(--green)"><div style="padding:14px 16px">
-      <div class="settings-status success" style="margin-bottom:10px">${SVG.check}<span>${escapeHtml(detailTxt)} · ${new Date().toLocaleString('id-ID')}</span></div>
-      <button type="button" class="btn btn-primary" style="margin-bottom:8px" data-page="page-mutasi">Buka Buku Mutasi Harian</button>
-      <button type="button" class="btn btn-secondary" style="margin-bottom:8px" data-page="page-sampling">Lanjut ke STO</button>
-      <button type="button" class="btn btn-ghost" data-act="reset-upload">Upload File Lain</button></div></div>`;
-  } else if (!abortedAuth && failedMsg) {
-    showToast(failedMsg, 'error');
-    const prevErr = document.getElementById('upload-err'); if (prevErr) prevErr.remove();
-    vd.insertAdjacentHTML('afterbegin', `<div class="error-box" id="upload-err"><h4>${SVG.warn} Upload gagal</h4><div style="font-size:12px;color:var(--tx2)">${escapeHtml(failedMsg)}</div></div>`);
-  }
-
-  btn.disabled = false;
-  btn.innerHTML = `${SVG.cloud}<span>${escapeHtml(btn.dataset.defaultLabel || 'Simpan Data Barang')}</span>`;
 }
 
 // ====== EXPORT PDF (SAMPLING STO) — Laporan STO standar manufaktur ======

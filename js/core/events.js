@@ -104,6 +104,9 @@ function handleDelegatedAction(actEl, evt) {
     // Upload Excel
     case 'trigger-excel-picker': triggerExcelPicker(); return true;
     case 'confirm-upload-excel': confirmAndUploadExcel(); return true;
+    case 'scroll-upload-options':
+      if (typeof scrollToUploadOptions === 'function') scrollToUploadOptions();
+      return true;
     case 'reset-upload': resetUploadState(); return true;
     case 'load-more-upload-gap':
       loadMoreUploadGap(Number(actEl.dataset.gapId), Number(actEl.dataset.pageSize || 50));
@@ -394,6 +397,9 @@ function initEventDelegation() {
       case 'smart-preset-select': loadSmartMappingPreset(el.value); break;
       case 'smart-opt': onSmartOptionChange(el.dataset.opt, el.checked); break;
       case 'std-upload-sum-toggle': onStdUploadSumToggle(el.checked); break;
+      case 'upload-mode-change':
+        if (typeof syncUploadModeSummary === 'function') syncUploadModeSummary();
+        break;
       case 'item-field-commit': commitItemField(Number(el.dataset.idx), el.dataset.field, el.value); break;
       case 'mut-reason': onMutInputChange('reason', el.value); break;
       case 'mut-filter-type':
