@@ -239,6 +239,8 @@ function handleDelegatedAction(actEl, evt) {
     case 'walk-save': walkSave(); return true;
     case 'open-walk-entry-calc': openWalkEntryCalc(); return true;
     case 'walk-toggle-pending': walkTogglePending(); return true;
+    case 'walk-set-pending': walkSetPendingTab(actEl.dataset.show === '1'); return true;
+    case 'walk-toggle-audit': walkToggleAudit(actEl.dataset.gkey || ''); return true;
     case 'walk-pick-group': walkPickGroup(Number(actEl.dataset.idx)); return true;
     case 'open-walk-log-calc': openWalkLogCalc(actEl); return true;
     case 'walk-clear-row': walkClearRow(Number(actEl.dataset.idx), actEl); return true;

@@ -5369,6 +5369,97 @@ async function main() {
     assert.strictEqual(vm.runInContext(`_uploadInFlight === false && _uploadProgTimer === null`, failBox.ctx), true);
   });
 
+  await test('Reg-31 (Walk Mode In-Progress Counting Status & Mobile Card Structure): avoid premature Perlu Hitung Ulang when counting 1 rack while other items remain', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('wk-entry', 'div');
+    ensureEl('wk-log', 'div');
+    ensureEl('sampling-list', 'div');
+
+    const res = await vm.runInContext(`
+      (async () => {
+        confirmDialog = async () => 'ok';
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        appState.shared = false;
+        appState.sessionId = 'S-REG31';
+        appState.sessionDocConfig = { status: 'draft', tolerancePercent: 2, blindCount: false };
+        appState.rows = [
+          { 'Material Code': 'A02010010140', 'Material Name': 'Paper Foil IKEA Basic White 25° 1250mm', Spesifikasi: 'JH 774P-25 SMB NF BC 70G', Lokasi: '', Batch: '', Unit: 'm', stokSistem: 37550, stokFisik: '' },
+          { 'Material Code': 'B02010010999', 'Material Name': 'Item Lain Belum Dihitung', Spesifikasi: '', Lokasi: 'D1', Batch: 'B1', Unit: 'm', stokSistem: 500, stokFisik: '' }
+        ];
+        invalidateGroups();
+        walkReset();
+        walkMode = true;
+
+        // 1. Entry search & selected item card structure
+        renderWalkEntry();
+        const searchHtml = document.getElementById('wk-entry').innerHTML;
+        walkSel = { code: 'A02010010140', name: 'Paper Foil IKEA Basic White 25° 1250mm', spek: 'JH 774P-25 SMB NF BC 70G', unit: 'm', supplier: '' };
+        renderWalkEntry();
+        const entryHtml = document.getElementById('wk-entry').innerHTML;
+
+        // 2. Count 1 rack (C8, Batch 2604, TAG-1, Qty 125) while 1 other item is still pending
+        document.getElementById('wk-batch').value = '2604';
+        document.getElementById('wk-lok').value = 'C8';
+        document.getElementById('wk-tag').value = 'TAG-1';
+        document.getElementById('wk-qty').value = '125';
+        await walkSave();
+        const logInProg = document.getElementById('wk-log').innerHTML;
+
+        // 3. Expanding manual audit drawer shows Konfirmasi Hitung Ulang on demand (targeted #wk-gsum update + full render)
+        const g1 = [...groupMap().values()].find(gr => gr.counted);
+        walkToggleAudit(g1.key);
+        const gsumTargetHtml = document.getElementById('wk-gsum-' + wkId(g1.key)).innerHTML;
+        renderWalkLog();
+        const logAuditOpen = document.getElementById('wk-log').innerHTML;
+        walkToggleAudit(g1.key);
+
+        // 4. Blind Count mode during in-progress shortage: must say Tercatat & leak zero system numbers
+        appState.sessionDocConfig.blindCount = true;
+        renderWalkLog();
+        const logBlind = document.getElementById('wk-log').innerHTML;
+        appState.sessionDocConfig.blindCount = false;
+
+        // 5. Surplus (fisik > sistem) must warn immediately even while other items are still pending
+        const countedRowIdx = appState.rows.findIndex(r => hasStokValue(r.stokFisik));
+        appState.rows[countedRowIdx].stokFisik = 40000;
+        invalidateGroups();
+        renderWalkLog();
+        const logSurplus = document.getElementById('wk-log').innerHTML;
+
+        // 6. When ALL items are counted (pending === 0), shortage MUST surface Perlu Hitung Ulang
+        appState.rows[countedRowIdx].stokFisik = 125;
+        const otherRow = appState.rows.find(r => r['Material Code'] === 'B02010010999');
+        otherRow.stokFisik = 500;
+        otherRow.walk = true;
+        invalidateGroups();
+        renderWalkLog();
+        const logCompleted = document.getElementById('wk-log').innerHTML;
+
+        clearTimeout(_localTimer);
+        clearTimeout(samplingSaveTimer);
+        _savePending = false;
+        return { searchHtml, entryHtml, logInProg, gsumTargetHtml, logAuditOpen, logBlind, logSurplus, logCompleted };
+      })()
+    `, ctx);
+
+    assert.ok(res.searchHtml.includes('wk-search-wrap') && res.searchHtml.includes('wk-search-in'), 'Form pencarian Mode Jalan wajib memakai struktur wk-search-wrap');
+    assert.ok(res.entryHtml.includes('wk-entry-card') && res.entryHtml.includes('wk-grid-2') && res.entryHtml.includes('wk-save-btn'), 'Form isi item Mode Jalan wajib terstruktur dengan grid Lokasi + No Tag dan CTA penuh');
+
+    assert.ok(res.logInProg.includes('wk-log-card') && res.logInProg.includes('wk-line-meta') && res.logInProg.includes('wk-line-ctrls'), 'Kartu tersimpan wajib memakai struktur 2-baris rapi (meta + kontrol sejajar)');
+    assert.ok(res.logInProg.includes('Hitung Berjalan') && res.logInProg.includes('37.425'), 'Saat baru hitung 1 rak dan masih ada item belum dihitung, wajib tampil status Hitung Berjalan + sisa');
+    assert.ok(!res.logInProg.includes('Perlu Hitung Ulang') && !res.logInProg.includes('Konfirmasi Hitung Ulang'), 'Tidak boleh langsung menampilkan Perlu Hitung Ulang / tombol Konfirmasi saat penghitungan masih berjalan');
+    assert.ok(res.logInProg.includes('walk-toggle-audit'), 'Wajib menyediakan toggle opsional untuk mencatat alasan/verifikasi bila semua rak sudah dicek');
+
+    assert.ok(res.gsumTargetHtml.includes('Konfirmasi Hitung Ulang') && res.gsumTargetHtml.includes('Pilih alasan selisih'), 'Update parsial #wk-gsum saat mengetuk toggle wajib menampilkan Konfirmasi Hitung Ulang dan dropdown alasan');
+    assert.ok(res.logAuditOpen.includes('Konfirmasi Hitung Ulang') && res.logAuditOpen.includes('Pilih alasan selisih'), 'Mengetuk toggle verifikasi wajib membuka tombol Konfirmasi Hitung Ulang dan dropdown alasan');
+
+    assert.ok(res.logBlind.includes('Tercatat') && !res.logBlind.includes('37.550') && !res.logBlind.includes('37.425') && !res.logBlind.includes('Sistem'), 'Mode Blind Count wajib menampilkan Tercatat tanpa membocorkan angka sistem/sisa');
+
+    assert.ok(res.logSurplus.includes('Melebihi Sistem') && res.logSurplus.includes('2.450') && res.logSurplus.includes('Konfirmasi Hitung Ulang'), 'Jika fisik sudah melebihi sistem, wajib langsung memperingatkan Melebihi Sistem');
+
+    assert.ok(res.logCompleted.includes('Perlu Hitung Ulang') && res.logCompleted.includes('Konfirmasi Hitung Ulang'), 'Setelah seluruh item selesai dihitung (pending 0), selisih kurang wajib memunculkan Perlu Hitung Ulang');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

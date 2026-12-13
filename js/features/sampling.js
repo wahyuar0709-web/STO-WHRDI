@@ -2044,9 +2044,10 @@ let walkRecent = [];
 let _walkSug = [];
 let _walkBatches = [];
 let _walkPend = [];
+let _walkAuditExpanded = new Set();
 let _walkIdxCache = null, _walkIdxRef = null, _walkIdxLen = -1;
 
-function walkReset() { walkSel = null; walkShowPending = false; walkRecent = []; _walkSug = []; walkCalcNoteDraft = ''; }
+function walkReset() { walkSel = null; walkShowPending = false; walkRecent = []; _walkSug = []; _walkAuditExpanded.clear(); walkCalcNoteDraft = ''; }
 
 function updateWalkToggleUi() {
   const b = $id('smp-walk-toggle');
@@ -2128,9 +2129,12 @@ function renderWalkEntry() {
   const box = $id('wk-entry');
   if (!box) return;
   if (!walkSel) {
-    box.innerHTML = `<div class="wk-card">
-      <div class="wk-h">Item yang ditemukan</div>
-      <input type="text" id="wk-q" aria-label="Cari item yang ditemukan" class="wk-in" placeholder="Ketik kode / nama / spesifikasi..." autocomplete="off" data-input="walk-search">
+    box.innerHTML = `<div class="wk-card wk-search-card">
+      <div class="wk-h">Cari Item yang Ditemukan</div>
+      <div class="wk-search-wrap">
+        <span class="wk-search-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></span>
+        <input type="text" id="wk-q" aria-label="Cari item yang ditemukan" class="wk-in wk-search-in" placeholder="Ketik kode / nama / spesifikasi / No Tag..." autocomplete="off" data-input="walk-search">
+      </div>
       <div id="wk-sug"></div>
     </div>`;
     return;
@@ -2148,39 +2152,65 @@ function renderWalkEntry() {
   const blind = isSessionBlind();
   const batchlessItem = isCodeBatchless(walkSel.code);
   const chips = _walkBatches.map((b, n) =>
-    `<button type="button" class="wk-chip" data-act="walk-set-batch" data-idx="${n}">${b.label ? '🏷 ' + escapeHtml(b.label) : (batchlessItem ? 'Master tanpa batch' : 'Tanpa batch')}${blind ? '' : ' · sistem ' + b.sistem}</button>`).join('');
+    `<button type="button" class="wk-chip" data-act="walk-set-batch" data-idx="${n}">${b.label ? escapeHtml(b.label) : (batchlessItem ? 'Master tanpa batch' : 'Tanpa batch')}${blind ? '' : ' · ' + fmtNumId(b.sistem)}</button>`).join('');
   const locs = computeRakList(rows).filter(l => l !== RAK_NONE);
-  const unit = walkSel.unit ? ' (' + escapeHtml(walkSel.unit) + ')' : '';
-  box.innerHTML = `<div class="wk-card">
+  const unitTxt = walkSel.unit ? escapeHtml(walkSel.unit) : '';
+  const reqTag = isSessionRequireTag();
+  box.innerHTML = `<div class="wk-card wk-entry-card">
     <div class="wk-sel">
-      <div style="min-width:0">
-        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(walkSel.code)}</div>
-        <div style="font-size:13px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(walkSel.name || '-')}</div>
-        ${walkSel.spek ? `<div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(walkSel.spek)}</div>` : ''}
+      <div class="wk-sel-main">
+        <div class="wk-sel-code-row">
+          <span class="wk-sel-code">${escapeHtml(walkSel.code)}</span>
+          ${batchlessItem ? '<span class="wk-batch-pill">Tanpa batch master</span>' : ''}
+        </div>
+        <div class="wk-sel-name">${escapeHtml(walkSel.name || '-')}</div>
+        ${walkSel.spek ? `<div class="wk-sel-spek">${escapeHtml(walkSel.spek)}</div>` : ''}
       </div>
       <button type="button" class="wk-ch" data-act="walk-clear">Ganti</button>
     </div>
-    <label class="wk-lbl" for="wk-batch">${batchlessItem ? 'Batch fisik (master tanpa batch — tambahkan batch yang ditemukan)' : 'Batch'}</label>
-    <div class="wk-chips">${chips}</div>
-    <input type="text" id="wk-batch" class="wk-in" placeholder="${batchlessItem ? 'Ketik nomor Batch fisik (mis. B-01)...' : 'Pilih di atas atau ketik batch (kosong = tanpa batch)'}" autocomplete="off" autocapitalize="characters" data-input="walk-batch-hint" data-enter-focus="wk-lok">
-    <div class="wk-hint" id="wk-bhint"></div>
-    <label class="wk-lbl" for="wk-lok">Lokasi / rak</label>
-    <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Contoh: A-01-02" autocomplete="off" autocapitalize="characters" data-input="walk-lok-tag-hint">
-    <div id="wk-shhint"></div>
-    <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
-    <label class="wk-lbl" for="wk-tag">No Tag STO${isSessionRequireTag() ? ' *' : ' (stiker tempel — cegah hitung dobel)'}</label>
-    <input type="text" id="wk-tag" class="wk-in" style="font-family:var(--fm);font-weight:700;text-transform:uppercase" placeholder="Contoh: TAG-001 (pisahkan koma jika >1 palet)" autocomplete="off" autocapitalize="characters" data-input="walk-tag-hint" data-enter-focus="wk-qty">
-    <div class="wk-hint" id="wk-taghint"></div>
-    <label class="wk-lbl" for="wk-qty">Qty fisik${unit}</label>
-    <div class="wk-qrow">
-      <input type="number" id="wk-qty" class="wk-in" inputmode="decimal" step="any" min="0" placeholder="0" data-input="walk-qty" data-enter-act="walk-save">
-      <button type="button" class="calc-btn" data-act="open-walk-entry-calc" title="Kalkulator (hitung per kemasan)" aria-label="Buka kalkulator">${SVG_CALC}</button>
+
+    <div class="wk-form">
+      <div class="wk-field">
+        <div class="wk-lbl-row">
+          <label class="wk-lbl" for="wk-batch">${batchlessItem ? 'Batch Fisik' : 'Batch'}</label>
+          <span class="wk-lbl-sub">${batchlessItem ? 'Opsional · digabung ke total barang' : 'Opsional'}</span>
+        </div>
+        ${chips ? `<div class="wk-chips">${chips}</div>` : ''}
+        <input type="text" id="wk-batch" class="wk-in" placeholder="${batchlessItem ? 'Ketik Batch fisik (mis. 2604)...' : 'Pilih di atas atau ketik batch...'}" autocomplete="off" autocapitalize="characters" data-input="walk-batch-hint" data-enter-focus="wk-lok">
+        <div class="wk-hint" id="wk-bhint"></div>
+      </div>
+
+      <div class="wk-grid-2">
+        <div class="wk-field">
+          <label class="wk-lbl" for="wk-lok">Lokasi / Rak <span class="wk-req">*</span></label>
+          <input type="text" id="wk-lok" class="wk-in" list="wk-lok-list" value="${escapeHtml(walkLok)}" placeholder="Mis. C8" autocomplete="off" autocapitalize="characters" data-input="walk-lok-tag-hint" data-enter-focus="wk-tag">
+          <datalist id="wk-lok-list">${locs.map(l => `<option value="${escapeHtml(l)}"></option>`).join('')}</datalist>
+        </div>
+        <div class="wk-field">
+          <label class="wk-lbl" for="wk-tag">No Tag STO${reqTag ? ' <span class="wk-req">*</span>' : ''}</label>
+          <input type="text" id="wk-tag" class="wk-in wk-in-mono" placeholder="${reqTag ? 'Wajib (TAG-1)' : 'TAG-1'}" autocomplete="off" autocapitalize="characters" data-input="walk-tag-hint" data-enter-focus="wk-qty">
+        </div>
+      </div>
+      <div id="wk-shhint"></div>
+      <div class="wk-hint" id="wk-taghint"></div>
+
+      <div class="wk-field">
+        <div class="wk-lbl-row">
+          <label class="wk-lbl" for="wk-qty">Qty Fisik <span class="wk-req">*</span></label>
+          ${unitTxt ? `<span class="wk-unit-pill">${unitTxt}</span>` : ''}
+        </div>
+        <div class="wk-qrow">
+          <input type="number" id="wk-qty" class="wk-in wk-in-qty" inputmode="decimal" step="any" min="0" placeholder="${unitTxt ? 'Jumlah (' + unitTxt + ')' : '0'}" data-input="walk-qty" data-enter-act="walk-save">
+          <button type="button" class="calc-btn" data-act="open-walk-entry-calc" title="Kalkulator (hitung per kemasan)" aria-label="Buka kalkulator">${SVG_CALC}</button>
+        </div>
+        <div class="wk-hint" id="wk-qhint" style="color:var(--warn)"></div>
+      </div>
+
+      <div id="wk-status" class="wk-status-slot"></div>
+      <button type="button" class="btn btn-primary wk-save-btn" data-act="walk-save">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Simpan &amp; Lanjut Item Berikutnya
+      </button>
     </div>
-    <div class="wk-hint" id="wk-qhint" style="color:var(--warn)"></div>
-    <div id="wk-status" style="margin-top:8px"></div>
-    <button type="button" class="btn btn-primary" style="width:100%;margin-top:10px" data-act="walk-save">
-      <svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Simpan &amp; item berikutnya
-    </button>
   </div>`;
   if (_walkBatches.length === 1) walkSetBatch(0, true);
   walkBatchHint();
@@ -2291,11 +2321,13 @@ function walkSearch() {
     const hasQty = (m.subQty !== undefined && m.subQty !== null) || hasStokValue(r.stokFisik);
     const qtyInfo = hasQty ? ` · Fisik ${fmtNumId(effQty)}${r['Unit'] ? ' ' + escapeHtml(r['Unit']) : ''}` : '';
     return `<button type="button" class="wk-sug" data-act="walk-pick-tag" data-idx="${m.idx}">
-      <span class="wk-tag-badge">🏷 ${escapeHtml(m.tags.join(', '))}</span>
-      ${m.itemLabel ? `<span class="sto-child-part-badge" style="margin-left:4px">${escapeHtml(m.itemLabel)}</span>` : ''}
-      <b style="margin-left:6px">${escapeHtml(r['Material Code'] || '-')}</b>
-      <span class="wk-sug-tag">📍 ${escapeHtml(rakLabel(rakKey(r)))}</span>
-      <span>${escapeHtml(r['Material Name'] || '')}${r['Batch'] ? ' · Batch ' + escapeHtml(r['Batch']) : ''}${qtyInfo}</span>
+      <div class="wk-sug-top">
+        <span class="wk-tag-badge">${escapeHtml(m.tags.join(', '))}</span>
+        ${m.itemLabel ? `<span class="sto-child-part-badge">${escapeHtml(m.itemLabel)}</span>` : ''}
+        <b class="wk-sug-code">${escapeHtml(r['Material Code'] || '-')}</b>
+        <span class="wk-sug-tag">${escapeHtml(rakLabel(rakKey(r)))}</span>
+      </div>
+      <div class="wk-sug-name">${escapeHtml(r['Material Name'] || '')}${r['Batch'] ? ' · Batch ' + escapeHtml(r['Batch']) : ''}${qtyInfo}</div>
     </button>`;
   }).join('');
   if (!tagMatches.length && !_walkSug.length) {
@@ -2305,8 +2337,12 @@ function walkSearch() {
   const focusLabel = focusLok ? rakLabel(focusLok) : '';
   const masterSugHtml = _walkSug.map((it, n) => {
     const li = focusLok ? lokInfo.get(it.code.toLowerCase()) : null;
-    const tagHtml = li ? `<span class="wk-sug-tag${!li.pending ? ' done' : ''}">· di ${escapeHtml(focusLabel)}${li.pending ? ' (belum)' : ' ✓'}</span>` : '';
-    return `<button type="button" class="wk-sug" data-act="walk-pick" data-idx="${n}"><b>${escapeHtml(it.code)}</b>${tagHtml}<span>${escapeHtml(it.name)}${it.spek ? ' · ' + escapeHtml(it.spek) : ''}</span></button>`;
+    const tagHtml = li ? `<span class="wk-sug-tag${!li.pending ? ' done' : ''}">di ${escapeHtml(focusLabel)}${li.pending ? ' (belum)' : ' ✓'}</span>` : '';
+    return `<button type="button" class="wk-sug" data-act="walk-pick" data-idx="${n}">
+      <div class="wk-sug-top"><b class="wk-sug-code">${escapeHtml(it.code)}</b>${tagHtml}</div>
+      <div class="wk-sug-name">${escapeHtml(it.name)}</div>
+      ${it.spek ? `<div class="wk-sug-spek">${escapeHtml(it.spek)}</div>` : ''}
+    </button>`;
   }).join('');
   sug.innerHTML = tagSugHtml + masterSugHtml
     + (all.length > _walkSug.length ? `<div class="wk-hint" style="color:var(--tx3)">+${all.length - _walkSug.length} lagi — persempit pencarian</div>` : '');
@@ -2518,23 +2554,132 @@ async function walkSave() {
   scheduleAutosave();
   scheduleIraRefresh();
   hapticTap(10);
-  const walkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
+  const walkVar = g ? classifyVariance(g.fisik, g.sistem) : null;
+  const walkNeedWarn = !isSessionBlind() && walkVar && walkVar.needRecount && walkVar.selisih > 0;
   playTxSound(walkNeedWarn ? 'warn' : 'count', 'walk-add');
-  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${g ? g.fisik : qty}`, 'success');
+  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${fmtNumId(g ? g.fisik : qty)}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('walk_save_focus', e); } }, 50);
 }
 
-function walkGroupSumHtml(g) {
-  const unit = g.rows[0]['Unit'] ? ' ' + escapeHtml(g.rows[0]['Unit']) : '';
-  if (!g.walk && !g.batchless) return '';
+function countPendingWalkGroups() {
+  const gm = groupMap();
+  let n = 0;
+  gm.forEach(gr => { if (!gr.counted) n++; });
+  return n;
+}
+
+function isWalkGroupCountingInProgress(g, c, opts) {
+  if (!g || !c) return false;
+  if (!c.needRecount || c.selisih >= 0) return false;
+  if (g.rows.some(r => !!(r && r.recounted))) return false;
+  const hasUncountedMasterLoc = g.rows.some(r =>
+    !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, g) && (Number(r.stokSistem) || 0) > 0
+  );
+  if (hasUncountedMasterLoc) return true;
+  const sharedStillActive = !!(appState.shared && typeof SH !== 'undefined' && SH && SH.status === 'shared'
+    && (!Array.isArray(SH.parts) || !SH.parts.length || SH.parts.some(p => p && !p.done)));
+  if (sharedStillActive) return true;
+  const pendingCount = (opts && typeof opts.pendingGroupsCount === 'number')
+    ? opts.pendingGroupsCount
+    : countPendingWalkGroups();
+  return pendingCount > 0;
+}
+
+function walkGroupSumHtml(g, opts) {
+  if (!g || (!g.walk && !g.batchless)) return '';
+  const unitRaw = String((g.rows[0] && g.rows[0]['Unit']) || '').trim();
+  const unit = unitRaw ? ' ' + escapeHtml(unitRaw) : '';
+  const blind = isSessionBlind();
   const c = classifyVariance(g.fisik, g.sistem);
-  const sis = isSessionBlind() ? '' : ` · Sistem ${g.sistem}`;
-  const batchTxt = g.batchless && g.countedBatchCount > 0 ? ` (${g.countedBatchCount} batch)` : '';
-  const anyRecounted = g.rows.some(r => !!r.recounted);
-  return `<div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:8px;padding-top:8px;border-top:1.5px solid var(--bdr)">
-    <div style="font-size:12.5px;font-weight:800;color:var(--tx)">Total fisik ${g.fisik}${unit}${batchTxt}${sis}</div>
-    <div>${statusPillHtml(c)}</div></div>
-    ${c.needRecount ? `<div class="recount-badge" style="margin-top:6px;${anyRecounted ? 'background:var(--green-lt);color:var(--green)' : ''}">${anyRecounted ? SVG.check + ' Sudah dikonfirmasi hitung ulang' : SVG.warn + (g.batchless ? ' Hitung ulang — cek semua batch &amp; lokasi barang ini' : ' Hitung ulang — cek semua lokasi kode+batch ini')}</div>` : ''}`;
+  const anyRecounted = g.rows.some(r => !!(r && r.recounted));
+  const inProgressShort = isWalkGroupCountingInProgress(g, c, opts);
+  const batchTxt = g.batchless && g.countedBatchCount > 0 ? ` · ${g.countedBatchCount} batch` : '';
+  const rows = appState.rows || [];
+  const r0 = g.rows.find(x => !x.rakAdded && !x.isNewItem) || g.rows[0];
+  const primaryRow = g.rows.find(r => hasStokValue(r.stokFisik)) || r0;
+  const primaryIdx = (opts && opts.idxOf) ? opts.idxOf.get(primaryRow) : rows.indexOf(primaryRow);
+  const hasPrimaryIdx = primaryIdx !== undefined && primaryIdx >= 0;
+
+  let badgeHtml = '';
+  let progHtml = '';
+  let noteHtml = '';
+
+  if (blind) {
+    if (anyRecounted) {
+      badgeHtml = `<span class="wk-status-badge is-ok">${SVG.check} Terverifikasi Hitung Ulang</span>`;
+    } else if (inProgressShort || !c.needRecount) {
+      badgeHtml = `<span class="wk-status-badge is-prog">Tercatat</span>`;
+    } else {
+      badgeHtml = `<span class="wk-status-badge is-warn">${SVG.warn} Perlu Cek Ulang</span>`;
+    }
+  } else if (anyRecounted) {
+    badgeHtml = `<span class="wk-status-badge is-ok">${SVG.check} Terverifikasi Hitung Ulang</span>`;
+    noteHtml = `<div class="wk-info-note is-ok">${SVG.check}<span>Sudah dikonfirmasi hitung ulang${c.selisih !== 0 ? ` (${c.selisih > 0 ? 'Lebih ' : 'Kurang '}${fmtNumId(Math.abs(c.selisih))}${unit})` : ''}.</span></div>`;
+  } else if (c.status === 'match') {
+    badgeHtml = `<span class="wk-status-badge is-ok">${SVG.check} Sesuai</span>`;
+  } else if (c.status === 'minor') {
+    const diffTx = `${c.selisih > 0 ? '+' : '-'}${fmtNumId(Math.abs(c.selisih))}${unit}`;
+    badgeHtml = `<span class="wk-status-badge is-prog">Dalam Toleransi (${diffTx})</span>`;
+  } else if (inProgressShort) {
+    const sisa = Math.max(0, (Number(g.sistem) || 0) - (Number(g.fisik) || 0));
+    const pctNum = (Number(g.sistem) || 0) > 0 ? Math.min(100, Math.max(0, (g.fisik / g.sistem) * 100)) : 0;
+    const pctLabel = pctNum > 0 && pctNum < 1 ? pctNum.toFixed(1) : String(Math.round(pctNum));
+    badgeHtml = `<span class="wk-status-badge is-prog">Hitung Berjalan · Sisa ${fmtNumId(sisa)}${unit}</span>`;
+    progHtml = `<div class="wk-gsum-prog">
+      <div class="wk-gsum-track" aria-hidden="true"><div class="wk-gsum-fill" style="width:${Math.max(pctNum > 0 ? 2 : 0, Math.min(100, pctNum)).toFixed(1)}%"></div></div>
+      <span class="wk-gsum-pct tnum">${pctLabel}% dari sistem</span>
+    </div>`;
+    noteHtml = `<div class="wk-info-note">${SVG.info}<span>Masih dalam proses hitung — sisa <b>${fmtNumId(sisa)}${unit}</b> mungkin berada di rak/batch lain. Pengecekan hitung ulang dilakukan setelah semua rak selesai.</span></div>`;
+  } else if (c.status === 'unrecorded') {
+    badgeHtml = `<span class="wk-status-badge is-warn">${SVG.warn} Stok Tak Tercatat (+${fmtNumId(Math.abs(c.selisih))}${unit})</span>`;
+    noteHtml = `<div class="wk-info-note is-warn">${SVG.warn}<span>Barang ditemukan fisik tetapi stok sistem 0 — pastikan kode/batch sudah benar.</span></div>`;
+  } else if (c.selisih > 0) {
+    badgeHtml = `<span class="wk-status-badge is-warn">${SVG.warn} Melebihi Sistem (+${fmtNumId(Math.abs(c.selisih))}${unit})</span>`;
+    noteHtml = `<div class="wk-info-note is-warn">${SVG.warn}<span>Total fisik sudah melebihi stok sistem (+${fmtNumId(Math.abs(c.selisih))}${unit}) — cek kemungkinan salah input atau hitung dobel.</span></div>`;
+  } else {
+    const diffTx = `Kurang ${fmtNumId(Math.abs(c.selisih))}${unit}`;
+    badgeHtml = `<span class="wk-status-badge is-err">${SVG.warn} Perlu Hitung Ulang (${diffTx})</span>`;
+    noteHtml = `<div class="wk-info-note is-err">${SVG.warn}<span>Semua rak sudah dicatat — cek ulang ${g.batchless ? 'semua batch &amp; lokasi barang ini' : 'semua lokasi kode+batch ini'} sebelum Selesai STO.</span></div>`;
+  }
+
+  const canAudit = hasPrimaryIdx && (
+    blind
+      ? ((!inProgressShort && c.needRecount) || !!primaryRow.recounted || !!primaryRow.reasonCode)
+      : (c.needRecount || c.status !== 'match' || !!primaryRow.recounted || !!primaryRow.reasonCode)
+  );
+  const auditAutoOpen = !inProgressShort || !!primaryRow.recounted || !!primaryRow.reasonCode;
+  const auditIsOpen = auditAutoOpen || _walkAuditExpanded.has(g.key);
+  let auditHtml = '';
+  if (canAudit) {
+    const reasonOptions = [''].concat(VARIANCE_REASONS).map(opt =>
+      `<option value="${escapeHtml(opt)}" ${primaryRow.reasonCode === opt ? 'selected' : ''}>${opt ? escapeHtml(opt) : 'Pilih alasan selisih (opsional)...'}</option>`).join('');
+    if (inProgressShort && !auditAutoOpen) {
+      auditHtml = `<button type="button" class="wk-audit-toggle${auditIsOpen ? ' is-open' : ''}" data-act="walk-toggle-audit" data-gkey="${escapeHtml(g.key)}" aria-expanded="${auditIsOpen ? 'true' : 'false'}">
+        <span>${auditIsOpen ? 'Sembunyikan verifikasi &amp; alasan' : 'Sudah cek semua rak? Catat alasan / verifikasi'}</span>
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 9l6 6 6-6"/></svg>
+      </button>`;
+    }
+    if (auditIsOpen) {
+      auditHtml += `<div class="wk-audit-bar">
+        ${c.needRecount ? `<button type="button" class="btn btn-sm ${primaryRow.recounted ? 'btn-secondary' : 'btn-primary'} wk-recount-btn" data-act="toggle-row-recounted" data-idx="${primaryIdx}">${primaryRow.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang'}</button>` : ''}
+        <select class="field-input smp-reason-select wk-reason-select" aria-label="Alasan selisih" data-change="set-row-reason" data-idx="${primaryIdx}">${reasonOptions}</select>
+      </div>`;
+    }
+  }
+
+  const sisMeta = blind ? '' : `<span class="wk-gsum-sys tnum">Sistem ${fmtNumId(g.sistem)}${unit}</span>`;
+  return `<div class="wk-gsum">
+    <div class="wk-gsum-top">
+      <div class="wk-gsum-nums">
+        <div class="wk-gsum-fisik tnum">Total fisik <b>${fmtNumId(g.fisik)}${unit}</b>${batchTxt ? `<span class="wk-gsum-sub">${batchTxt}</span>` : ''}</div>
+        ${sisMeta}
+      </div>
+      <div class="wk-gsum-badge-wrap">${badgeHtml}</div>
+    </div>
+    ${progHtml}
+    ${noteHtml}
+    ${auditHtml}
+  </div>`;
 }
 
 function refreshWalkGroupFor(r) {
@@ -2673,6 +2818,21 @@ function walkClearRow(i, el) {
 }
 
 function walkTogglePending() { walkShowPending = !walkShowPending; renderWalkLog(); }
+function walkSetPendingTab(showPending) {
+  const next = !!showPending;
+  if (walkShowPending === next) return;
+  walkShowPending = next;
+  renderWalkLog();
+}
+function walkToggleAudit(gk) {
+  if (!gk) return;
+  if (_walkAuditExpanded.has(gk)) _walkAuditExpanded.delete(gk);
+  else _walkAuditExpanded.add(gk);
+  const g = groupMap().get(gk);
+  const el = g ? $id('wk-gsum-' + wkId(g.key)) : null;
+  if (g && el) el.innerHTML = walkGroupSumHtml(g);
+  else renderWalkLog();
+}
 
 function renderWalkLog() {
   const box = $id('wk-log');
@@ -2685,6 +2845,7 @@ function renderWalkLog() {
   const hasPendingInLok = (g, lok) => g.rows.some(r => rakKey(r) === lok && !hasStokValue(r.stokFisik) && !isBatchlessMasterPlaceholder(r, g));
   const counted = activeLok ? groups.filter(g => g.counted && (hasLok(g, activeLok) || (g.batchless && g.rows.some(r => rakKey(r) === activeLok)))) : groups.filter(g => g.counted);
   const pending = activeLok ? groups.filter(g => hasPendingInLok(g, activeLok)) : groups.filter(g => !g.counted);
+  const totalPendingGroups = groups.reduce((acc, gr) => acc + (gr.counted ? 0 : 1), 0);
   const rec = new Map(walkRecent.map((k, n) => [k, n]));
   counted.sort((a, b) => (rec.has(a.key) ? rec.get(a.key) : 1e9) - (rec.has(b.key) ? rec.get(b.key) : 1e9));
   const idxOf = new Map(); rows.forEach((r, i) => idxOf.set(r, i));
@@ -2692,9 +2853,9 @@ function renderWalkLog() {
   const pendLabel = activeLok ? `Belum di ${escapeHtml(rakLabel(activeLok))}` : 'Belum ditemukan';
   const doneLabel = activeLok ? `Dicatat di ${escapeHtml(rakLabel(activeLok))}` : 'Sudah dicatat';
 
-  let html = `<div class="wk-stats">
-    <div>${doneLabel} <b id="wk-cnt-done">${counted.length}</b></div>
-    <button type="button" class="${walkShowPending ? 'on' : ''}" data-act="walk-toggle-pending">${pendLabel} <b id="wk-cnt-pend">${pending.length}</b></button>
+  let html = `<div class="wk-stats" role="tablist" aria-label="Filter log hitung">
+    <button type="button" class="${!walkShowPending ? 'on' : ''}" data-act="walk-set-pending" data-show="0" role="tab" aria-selected="${!walkShowPending ? 'true' : 'false'}">${doneLabel} <b id="wk-cnt-done">${counted.length}</b></button>
+    <button type="button" class="${walkShowPending ? 'on' : ''}" data-act="walk-toggle-pending" role="tab" aria-selected="${walkShowPending ? 'true' : 'false'}">${pendLabel} <b id="wk-cnt-pend">${pending.length}</b></button>
   </div>`;
 
   if (walkShowPending) {
@@ -2703,20 +2864,26 @@ function renderWalkLog() {
       pending.slice(0, 100).map((g, n) => {
         const r = (activeLok ? g.rows.find(x => rakKey(x) === activeLok && !hasStokValue(x.stokFisik)) : null) || g.rows[0];
         const relevantRows = activeLok ? g.rows.filter(x => rakKey(x) === activeLok && !hasStokValue(x.stokFisik)) : g.rows;
-        const locs = relevantRows.map(x => (x['Lokasi'] || '-') + (blind ? '' : ' (' + (Number(x.stokSistem) || 0) + ')')).join(', ');
-        return `<button type="button" class="wk-sug" data-act="walk-pick-group" data-idx="${n}"><b>${escapeHtml(r['Material Code'] || '-')}${r['Batch'] ? ' · ' + escapeHtml(r['Batch']) : ''}</b><span>${escapeHtml(r['Material Name'] || '')}</span><span>📍 ${escapeHtml(locs)}</span></button>`;
+        const locs = relevantRows.map(x => (x['Lokasi'] || '-') + (blind ? '' : ' (' + fmtNumId(Number(x.stokSistem) || 0) + ')')).join(', ');
+        return `<button type="button" class="wk-sug" data-act="walk-pick-group" data-idx="${n}">
+          <div class="wk-sug-top"><b class="wk-sug-code">${escapeHtml(r['Material Code'] || '-')}</b>${r['Batch'] ? `<span class="wk-batch-pill">${escapeHtml(r['Batch'])}</span>` : ''}</div>
+          <div class="wk-sug-name">${escapeHtml(r['Material Name'] || '')}</div>
+          <div class="wk-sug-spek">Lokasi: ${escapeHtml(locs)}</div>
+        </button>`;
       }).join('') + (pending.length > 100 ? `<div class="wk-hint" style="color:var(--tx3)">+${pending.length - 100} lagi</div>` : '') + `</div>`
       : `<div class="wk-card" style="text-align:center;padding:16px">
-          <div style="color:var(--green);font-weight:800;margin-bottom:8px">🎉 ${activeLok ? `Semua item di ${escapeHtml(rakLabel(activeLok))} sudah dicatat` : 'Semua item sudah dicatat'}</div>
+          <div style="color:var(--green);font-weight:800;margin-bottom:8px">${SVG.check} ${activeLok ? `Semua item di ${escapeHtml(rakLabel(activeLok))} sudah dicatat` : 'Semua item sudah dicatat'}</div>
           ${activeLok ? `<button type="button" class="btn btn-primary btn-sm" style="width:auto" data-act="jump-next-rack">Lanjut ke Rak Berikutnya →</button>` : ''}
         </div>`;
   }
 
   if (!counted.length) {
-    html += `<div style="text-align:center;padding:20px 8px;color:var(--tx3);font-weight:700">${activeLok ? `Belum ada temuan di ${escapeHtml(rakLabel(activeLok))}. Ketuk “${pendLabel}” di atas atau cari item untuk mulai.` : 'Belum ada temuan. Mulai dari rak pertama.'}</div>`;
+    html += `<div class="wk-empty-log">${activeLok ? `Belum ada temuan di ${escapeHtml(rakLabel(activeLok))}. Ketuk “${pendLabel}” di atas atau cari item untuk mulai.` : 'Belum ada temuan. Mulai dari rak pertama.'}</div>`;
   } else {
+    const pinSvg = '<svg class="ic wk-pin-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-6-5.7-6-10.5a6 6 0 1 1 12 0C18 15.3 12 21 12 21Z"/><circle cx="12" cy="10.5" r="2.2"/></svg>';
     html += counted.slice(0, 80).map(g => {
       const r0 = g.rows.find(x => !x.rakAdded && !x.isNewItem) || g.rows[0];
+      const unitTxt = r0 && r0['Unit'] ? escapeHtml(r0['Unit']) : '';
       const cLoks = new Set(g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => wkNorm(r['Lokasi'])));
       const binOrderMap = new Map();
       const binSeenMap = new Map();
@@ -2736,9 +2903,9 @@ function renderWalkLog() {
         const binTot = binOrderMap.get(bk) || 1;
         const binPos = (binSeenMap.get(bk) || 0) + 1;
         binSeenMap.set(bk, binPos);
-        const itemOrdBadge = binTot > 1 ? ` <span class="sto-child-part-badge">Item #${binPos}/${binTot}</span>` : '';
-        const batchBadge = (g.batchless && r['Batch']) ? ` <span style="color:var(--blue);font-weight:800">· 🏷 ${escapeHtml(r['Batch'])}</span>` : '';
-        const tag = (r.rakAdded && !(g.batchless && r['Batch']) && binTot === 1) ? ' <span style="color:var(--warn)">· temuan baru</span>' : '';
+        const itemOrdBadge = binTot > 1 ? `<span class="sto-child-part-badge">Item #${binPos}/${binTot}</span>` : '';
+        const batchBadge = (g.batchless && r['Batch']) ? `<span class="wk-line-batch">Batch ${escapeHtml(r['Batch'])}</span>` : '';
+        const tag = (r.rakAdded && !(g.batchless && r['Batch']) && binTot === 1) ? '<span class="wk-line-new">Temuan baru</span>' : '';
         const meLow = String(shMe() || '').toLowerCase();
         const myShEntries = (appState.shared && SH) ? shMyEntriesAt(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '') : [];
         let shOthersSum = 0;
@@ -2752,50 +2919,71 @@ function renderWalkLog() {
             }
           });
         }
-        const shNote = (appState.shared && SH && r.calcNote) ? `<div style="font-size:11px;color:var(--tx3);font-weight:600">${escapeHtml(r.calcNote)}</div>` : '';
-        const shRoleHint = (appState.shared && SH && r.calcNote && r.calcNote.includes('+')) ? `<div style="font-size:10.5px;color:var(--blue);font-weight:700">Total gabungan tim di lokasi ini</div>` : '';
+        const shNoteRaw = (appState.shared && SH && r.calcNote) ? String(r.calcNote).replace(/^Sesi bersama:\s*/i, '').trim() : '';
+        const shOpBadge = shNoteRaw ? `<span class="wk-line-op" title="Sesi bersama: ${escapeHtml(shNoteRaw)}">Tim: ${escapeHtml(shNoteRaw)}</span>` : '';
+        const shRoleHint = (appState.shared && SH && r.calcNote && r.calcNote.includes('+')) ? `<div class="wk-line-note is-blue">Total gabungan tim di lokasi ini</div>` : '';
         const xBtn = (appState.shared && SH && !myShEntries.length) ? '' : null;
         if (!own) {
-          return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${itemOrdBadge}${blind ? '' : ' · sistem ' + (Number(r.stokSistem) || 0)} <span style="color:var(--tx3)">· belum ditemukan (dihitung 0)</span></div></div>`;
+          return `<div class="wk-line is-uncounted">
+            <div class="wk-line-meta">
+              <div class="wk-line-loc">${pinSvg}<span class="wk-loc-chip">${lk}</span>${itemOrdBadge}${blind ? '' : `<span class="wk-line-sys">Sistem ${fmtNumId(Number(r.stokSistem) || 0)}</span>`}</div>
+              <span class="wk-line-pending">Belum dihitung di rak ini</span>
+            </div>
+          </div>`;
         }
         const dh = decimalHint(r);
         const canEditMyTag = !appState.shared || myShEntries.length > 0;
         const myTagVal = appState.shared ? mergeTagTokens('', myShEntries.map(e => e.tagNo).filter(Boolean).join(', ')) : (r.tagNo || '');
-        const tagUi = `<div class="wk-tag-edit">${shOthersTags.length ? `<span class="wk-tag-badge">🏷 Tim: ${escapeHtml(shOthersTags.join(', '))}</span>` : ''}${canEditMyTag ? `<input type="text" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO..." autocapitalize="characters" data-change="walk-edit-tag" data-wk-tag="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">` : (r.tagNo ? `<span class="wk-tag-badge">🏷 ${escapeHtml(r.tagNo)}</span>` : '')}</div>`;
-        const sisLineTxt = (blind || g.batchless) ? '' : ' · sistem ' + (Number(r.stokSistem) || 0);
+        const tagCtrlHtml = canEditMyTag
+          ? `<input type="text" class="wk-line-tag-in" value="${escapeHtml(myTagVal)}" placeholder="No Tag STO" autocapitalize="characters" data-change="walk-edit-tag" data-wk-tag="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="No Tag ${lk}" title="Ubah No Tag STO">`
+          : `<div class="wk-line-tag-ro">${r.tagNo ? `<span class="wk-tag-badge">${escapeHtml(r.tagNo)}</span>` : '<span class="wk-line-notag">Tanpa tag</span>'}</div>`;
+        const sisLineTxt = (blind || g.batchless) ? '' : `<span class="wk-line-sys">Sistem ${fmtNumId(Number(r.stokSistem) || 0)}</span>`;
         const rawRecs = (Array.isArray(r.operators) && r.operators.filter(o => o && !o.del).length > 1)
           ? r.operators.filter(o => o && !o.del).map((o, idxR) => ({ label: `#${idxR + 1} · ${o.op || '-'}${o.tagNo ? ' · Tag ' + o.tagNo : ''}`, qty: Number(o.qty) || 0 }))
           : ((Array.isArray(r.countRecords) && r.countRecords.length > 1)
             ? r.countRecords.map((cr, idxR) => ({ label: `#${idxR + 1}${cr.op ? ' · ' + cr.op : ''}${cr.tagNo ? ' · Tag ' + cr.tagNo : ''}`, qty: Number(cr.qty) || 0 }))
             : []);
         const subRecsHtml = rawRecs.length ? `<div class="wk-sub-recs">${rawRecs.map(sr => `<div class="wk-sub-rec"><span>${escapeHtml(sr.label)}</span><strong>${fmtNumId(sr.qty)}</strong></div>`).join('')}</div>` : '';
-        return `<div class="wk-line"><div class="wk-lk">📍 ${lk}${itemOrdBadge}${batchBadge}${sisLineTxt}${tag}${tagUi}${subRecsHtml}${shNote}${shRoleHint}${dh ? `<div style="font-size:11px;color:var(--warn);font-weight:700;margin-top:2px">${dh}</div>` : ''}</div>
-          <input type="number" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" data-input="walk-edit-qty" data-change="walk-edit-qty-fire" data-wk-qty="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : ''}">
-          <button type="button" class="wk-calc" data-act="open-walk-log-calc" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
-          ${xBtn === '' ? '' : `<button type="button" class="wk-x" data-act="walk-clear-row" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">✕</button>`}</div>`;
+        const teamTagsHtml = shOthersTags.length ? `<div class="wk-line-team-tags"><span class="wk-tag-badge">Tim: ${escapeHtml(shOthersTags.join(', '))}</span></div>` : '';
+        const extraHtml = [
+          teamTagsHtml,
+          subRecsHtml,
+          shRoleHint,
+          dh ? `<div class="wk-line-note is-warn">${dh}</div>` : ''
+        ].filter(Boolean).join('');
+
+        return `<div class="wk-line">
+          <div class="wk-line-meta">
+            <div class="wk-line-loc">${pinSvg}<span class="wk-loc-chip">${lk}</span>${batchBadge}${itemOrdBadge}${sisLineTxt}${tag}</div>
+            ${shOpBadge}
+          </div>
+          <div class="wk-line-ctrls">
+            <div class="wk-line-tag">${tagCtrlHtml}</div>
+            <div class="wk-line-qty-wrap">
+              <input type="number" class="wk-line-qty" inputmode="decimal" step="any" min="0" value="${r.stokFisik}" data-input="walk-edit-qty" data-change="walk-edit-qty-fire" data-wk-qty="1" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" data-others="${appState.shared ? shOthersSum : ''}" aria-label="Qty ${lk}" title="${appState.shared ? 'Total gabungan di lokasi ini' : 'Qty fisik'}">
+              ${unitTxt ? `<span class="wk-line-unit" aria-hidden="true">${unitTxt}</span>` : ''}
+            </div>
+            <button type="button" class="wk-calc" data-act="open-walk-log-calc" data-idx="${i}" title="Kalkulator (hitung per kemasan)" aria-label="Kalkulator ${lk}">${SVG_CALC}</button>
+            ${xBtn === '' ? '' : `<button type="button" class="wk-x" data-act="walk-clear-row" data-idx="${i}" data-cd="${escapeHtml(r['Material Code'] || '')}" data-bt="${escapeHtml(r['Batch'] || '')}" data-lk="${escapeHtml(r['Lokasi'] || '')}" aria-label="${appState.shared ? 'Hapus hitungan saya' : (r.rakAdded ? 'Hapus' : 'Kosongkan')}" title="${appState.shared ? 'Hapus hitungan saya' : ''}">${SVG.close}</button>`}
+          </div>
+          ${extraHtml}
+        </div>`;
       }).join('');
-      const perRow = (!g.walk && !g.batchless) ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:4px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
-      const gc = classifyVariance(g.fisik, g.sistem);
-      const primaryRow = g.rows.find(r => hasStokValue(r.stokFisik)) || r0;
-      const primaryIdx = idxOf.get(primaryRow);
-      const showRecountControls = (gc.needRecount || gc.status !== 'match' || !!primaryRow.recounted || !!primaryRow.reasonCode) && primaryIdx !== undefined;
-      const reasonOptions = [''].concat(VARIANCE_REASONS).map(opt =>
-        `<option value="${escapeHtml(opt)}" ${primaryRow.reasonCode === opt ? 'selected' : ''}>${opt ? escapeHtml(opt) : 'Pilih alasan selisih (opsional)...'}</option>`).join('');
-      const auditBar = showRecountControls ? `
-        <div style="margin-top:8px;display:flex;gap:8px;flex-wrap:wrap;align-items:center">
-          ${gc.needRecount ? `<button type="button" class="btn btn-sm ${primaryRow.recounted ? 'btn-secondary' : 'btn-primary'}" style="width:auto;flex-shrink:0" data-act="toggle-row-recounted" data-idx="${primaryIdx}">${primaryRow.recounted ? '✓ Terverifikasi Hitung Ulang' : 'Konfirmasi Hitung Ulang'}</button>` : ''}
-          <select class="field-input smp-reason-select" aria-label="Alasan selisih" data-change="set-row-reason" data-idx="${primaryIdx}">${reasonOptions}</select>
-        </div>` : '';
+      const perRow = (!g.walk && !g.batchless) ? g.rows.filter(r => hasStokValue(r.stokFisik)).map(r => `<div style="margin-top:6px">${statusPillHtml(classifyVariance(Number(r.stokFisik), Number(r.stokSistem)))}</div>`).join('') : '';
       const headerBatchHtml = g.batchless
-        ? (g.countedBatchCount > 0 ? ` <span style="color:var(--blue);font-size:12px">· ${g.countedBatchCount} batch (gabung barang)</span>` : ' <span style="color:var(--tx3);font-size:12px">· master tanpa batch</span>')
-        : (r0['Batch'] ? ' <span style="color:var(--blue)">· 🏷 ' + escapeHtml(r0['Batch']) + '</span>' : ' <span style="color:var(--tx3);font-size:12px">· tanpa batch</span>');
-      return `<div class="smp-group-card" style="padding:12px;margin-bottom:10px">
-        <div style="font-weight:800;font-size:15px;overflow-wrap:anywhere">${escapeHtml(r0['Material Code'] || '-')}${headerBatchHtml}</div>
-        <div style="font-size:13px;font-weight:700;overflow-wrap:anywhere">${escapeHtml(r0['Material Name'] || '')}</div>
-        ${r0['Spesifikasi'] ? `<div style="font-size:12px;color:var(--tx2);overflow-wrap:anywhere">${escapeHtml(r0['Spesifikasi'])}</div>` : ''}
-        <div style="margin-top:6px">${lines}</div>${perRow}
-        <div id="wk-gsum-${wkId(g.key)}">${walkGroupSumHtml(g)}</div>
-        ${auditBar}
+        ? (g.countedBatchCount > 0 ? `<span class="wk-batch-pill is-blue">${g.countedBatchCount} batch · gabung</span>` : '<span class="wk-batch-pill">Tanpa batch master</span>')
+        : (r0['Batch'] ? `<span class="wk-batch-pill is-blue">Batch ${escapeHtml(r0['Batch'])}</span>` : '<span class="wk-batch-pill">Tanpa batch</span>');
+      return `<div class="smp-group-card wk-log-card">
+        <div class="wk-log-head">
+          <div class="wk-log-code-row">
+            <span class="wk-log-code">${escapeHtml(r0['Material Code'] || '-')}</span>
+            ${headerBatchHtml}
+          </div>
+          <div class="wk-log-name">${escapeHtml(r0['Material Name'] || '')}</div>
+          ${r0['Spesifikasi'] ? `<div class="wk-log-spek">${escapeHtml(r0['Spesifikasi'])}</div>` : ''}
+        </div>
+        <div class="wk-log-lines">${lines}</div>${perRow}
+        <div id="wk-gsum-${wkId(g.key)}">${walkGroupSumHtml(g, { pendingGroupsCount: totalPendingGroups, idxOf })}</div>
       </div>`;
     }).join('');
     if (counted.length > 80) html += `<div class="wk-hint" style="text-align:center;color:var(--tx3)">Menampilkan 80 terbaru dari ${counted.length}</div>`;
@@ -2853,8 +3041,12 @@ function computeGroupHeaderState(rowsList, isMulti, evalGroup) {
       }
     }
   }
+  const isPartialGroupShort = !!(filled > 0 && filled < targetRows.length && g && (g.walk || g.batchless) && g.fisik < g.sistem);
   let statusClass = '', headBadge;
-  if (anyRecount && !allRecountVerified) {
+  if (isPartialGroupShort) {
+    statusClass = 'st-part';
+    headBadge = `<span class="smp-status-tx" style="color:var(--blue)">${filled}/${targetRows.length} terisi</span>`;
+  } else if (anyRecount && !allRecountVerified) {
     statusClass = 'st-warn';
     headBadge = `<span class="smp-status-tx" style="color:var(--warn)">${SVG.warn} Cek Ulang</span>`;
   } else if (anyRecount && allRecountVerified) {
@@ -3205,7 +3397,7 @@ function renderItemDetailPanel(i) {
     `<option value="${escapeHtml(opt)}" ${r.reasonCode === opt ? 'selected' : ''}>${opt ? escapeHtml(opt) : 'Pilih alasan selisih (opsional)...'}</option>`).join('');
   return `
     <div class="smp-detail-row" id="smp-card-${i}">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:6px 10px;flex-wrap:wrap">
         <span class="smp-loc-meta" id="smp-locpill-${i}" style="font-weight:800;color:var(--tx2)">Rak: ${escapeHtml(r['Lokasi'] || '-')}</span>
         <span id="smp-delta-${i}">${statusPill}</span>
       </div>
@@ -4302,9 +4494,10 @@ function shWalkSave(batch, lok, qty, tagNo) {
   let msg = hadSum !== null ? `Dicatat terpisah: +${qty} (total Anda: ${hadSum + qty})` : 'Tersimpan';
   if (tagNo) msg += ` · Tag ${tagNo}`;
   if (others.length) msg += ` · juga dihitung oleh ${others.join(', ')}`;
-  const shWalkNeedWarn = !isSessionBlind() && g && classifyVariance(g.fisik, g.sistem).needRecount;
+  const shWalkVar = g ? classifyVariance(g.fisik, g.sistem) : null;
+  const shWalkNeedWarn = !isSessionBlind() && shWalkVar && shWalkVar.needRecount && shWalkVar.selisih > 0;
   playTxSound(shWalkNeedWarn ? 'warn' : 'count', 'sh-walk-save');
-  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${g ? g.fisik : qty}`, 'success');
+  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${fmtNumId(g ? g.fisik : qty)}`, 'success');
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('sh_walk_focus', e); } }, 50);
 }
 
