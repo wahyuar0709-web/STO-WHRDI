@@ -1,6 +1,6 @@
 # AGENT.md — Panduan Rekayasa & Konteks Kode RDI-STO
 
-Dokumen ini adalah acuan teknis bagi AI coding agent maupun engineer yang memodifikasi repositori **RDI-STO** (aplikasi Stock Take Opname Gudang PT Rayard Deli Indonesia, frontend **v5.0.0**, backend Google Apps Script **v4.2**).
+Dokumen ini adalah acuan teknis bagi AI coding agent maupun engineer yang memodifikasi repositori **RDI-STO** (aplikasi Stock Take Opname Gudang PT Rayard Deli Indonesia, frontend **v5.3.0**, backend Google Apps Script **v5.1**).
 
 ---
 
@@ -41,8 +41,10 @@ Setiap perubahan fitur, perbaikan bug, maupun refactoring **wajib** mengikuti si
 - `js/core/config.js` — Konstanta (`APP_NAME`, `APP_VERSION`, `DEFAULT_COMPANY`, `CLOUD_URL`), helper `lsGet`/`lsSet`/`lsRemove`/`lsGetJson`, `reportLocalError()`, helper UI/XSS (`escapeHtml`, `showToast`, `renderEmptyState`), aturan toleransi & final SID.
 - `js/core/storage.js` — Wrapper IndexedDB (`StoLocalDB`, `StoMasterCache`), serializer `__v: 2` (`compactRowObject`, `encodeSessionDataJson`, `unpackSessionRowsClient`), formatter tanggal/angka (`parseSafeDate`).
 - `js/core/api.js` — Wrapper komunikasi HTTP ke `Code.gs` (`fetchJsonTimeout`, `callApi`, serialisasi autosave `saveToCloud`, paginasi + cache `fetchAllMasterRows`).
+- `js/core/projection.js` — Proyeksi ledger mutasi harian (`IN`/`OUT`/`MOVE`/`REJECT`), batas `cutOffAt`, `VOID`, dan stok negatif.
 - `js/features/sampling.js` — Logika halaman Sampling STO, Validasi Tag (`parseTagTokens`, `findTagConflict`), Mode Hitung (`full`/`random`/`zone`), **Mode Jalan** (`walk*`), **Sesi Bersama** (`SH`, `shFlush`, `shSchedulePoll`), kalkulator (`safeEvalMath`, `calcEquals`, multi-lokasi), evaluasi unit (`classifyVariance`, `evalUnits`, `computeIRA`), autosave & finish.
 - `js/features/reports-upload.js` — Import Excel (`xlsx-worker.js` / `xlsx.min.js`), upload master bertahap 350 baris (`confirmAndUploadExcel`), riwayat STO, rincian sesi, audit builder (`buildStoAuditData`), dan export PDF/Excel (`jspdf.min.js`, `xlsx.min.js`).
+- `js/features/mutations.js` — Pencatatan mutasi stok harian (`IN`/`OUT`/`MOVE`/`REJECT`), antrean offline `StoLedgerDB`, dan `VOID` mutasi.
 - `js/features/dashboard.js` — Dasbor analitik stok (`_dash`), memoization (`dashCollectLoadedRows`, `dashInvalidateMemo`), tren IRA, umur stok, serta filter/export dasbor.
 - `js/features/app.js` — `appState` global, manajemen modal & focus lock, navigasi (`showPage`), ringkasan Home, CRUD gudang (`accounts`), pengaturan umum/admin, auth (`doLogin`/`doLogout`), PWA install prompt, dan `initApp()`.
 - `js/core/events.js` — **Harus dimuat paling akhir.** Delegasi event CSP-safe (`initEventDelegation`) dan bootstrap `initApp()` (kecuali `window.__RDI_TEST_NO_AUTO_INIT__` bernilai truthy saat pengujian).
@@ -53,18 +55,20 @@ Setiap perubahan fitur, perbaikan bug, maupun refactoring **wajib** mengikuti si
 3. `js/core/config.js`
 4. `js/core/storage.js`
 5. `js/core/api.js`
-6. `js/features/sampling.js`
-7. `js/features/reports-upload.js`
-8. `js/features/dashboard.js`
-9. `js/features/app.js`
-10. `js/core/events.js`
+6. `js/core/projection.js`
+7. `js/features/sampling.js`
+8. `js/features/reports-upload.js`
+9. `js/features/mutations.js`
+10. `js/features/dashboard.js?v=5.3.0-r1`
+11. `js/features/app.js`
+12. `js/core/events.js`
 
-### File Pendukung & Pengujian
+### File Pendukung, Dokumentasi & Pengujian
 - `server.js` — Express server statis & security headers. Saat menambah aset baru di root, daftarkan di `PUBLIC_FILES` agar tidak terkena 404 catch-all.
 - `sw.js`, `manifest.json`, `offline.html`, `icon.svg`, `*.png` — Konfigurasi Service Worker & PWA.
 - `Code.gs` — Backend Google Apps Script (jangan ubah kontrak aksi/payload tanpa menjaga kompatibilitas frontend).
 - `tests/run.js` — Test runner Node tanpa dependency eksternal (`vm` sandbox + static hygiene + IndexedDB mock).
-- `_uji/` — Skrip/artefak uji integrasi historis (Python/Playwright).
+- `docs/` — Dokumentasi terstruktur (`ui-ux/`, `audits/`, `dashboard/`, `archive/`), lihat `docs/README.md`.
 
 ---
 

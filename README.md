@@ -2,7 +2,7 @@
 
 **RDI-STO** adalah aplikasi di HP untuk **menghitung stok fisik gudang** (*stock opname* atau STO) dan membandingkannya dengan stok di sistem. Hasilnya langsung berupa daftar selisih, nilai akurasi (**IRA**), dan laporan PDF/Excel. Dibuat untuk PT Rayard Deli Indonesia.
 
-- **Versi aplikasi:** 4.51 · **Versi backend (`Code.gs`):** v3.7
+- **Versi aplikasi:** 5.3.0 · **Versi backend (`Code.gs`):** v5.1
 - **Bahasa:** Indonesia · **Jenis:** PWA (bisa dipasang di layar utama HP, tetap jalan saat sinyal putus)
 - **Cocok untuk:** gudang yang barangnya punya **kode, batch, dan lokasi rak**
 
@@ -280,15 +280,18 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 
 ## 11. Isi repositori
 
-| Berkas | Fungsi |
+| Berkas / Folder | Fungsi |
 |---|---|
-| `index.html` | Seluruh aplikasi (tampilan dan logika) |
-| `Code.gs` | Backend Google Apps Script (login, data, sesi, Sesi Bersama) |
-| `sw.js`, `manifest.json`, `*.png`, `icon.svg` | Agar bisa dipasang di HP dan jalan offline |
-| `xlsx.min.js`, `jspdf.min.js` | Library export Excel dan PDF |
-| `server.js`, `package.json` | Server lokal sederhana (opsional) |
-| `_uji/` | Skrip dan bukti pengujian |
-| `01_` s.d. `06_*.md` | Dokumen audit dan arah desain UI/UX |
+| `index.html`, `offline.html` | Kerangka SPA dan halaman fallback offline |
+| `styles/app.css` | Stylesheet aplikasi (tema terang/gelap, responsif mobile & desktop) |
+| `js/core/`, `js/features/` | Modul frontend (konfigurasi, storage, API, proyeksi, sampling, mutasi, laporan, dashboard, events) |
+| `Code.gs` | Backend Google Apps Script (login, data, sesi, mutasi, Sesi Bersama) |
+| `sw.js`, `manifest.json`, `*.png`, `icon.svg` | Konfigurasi PWA dan dukungan offline |
+| `xlsx.min.js`, `xlsx-worker.js`, `jspdf.min.js` | Library & worker import/export Excel serta PDF |
+| `server.js`, `package.json` | Server Express lokal & skrip npm (`lint`, `test`, `start`) |
+| `tests/` | Test runner otomatis (`tests/run.js`) dan fixture uji |
+| `AGENT.md` | Panduan rekayasa & aturan teknis aktif |
+| `docs/` | Dokumentasi UI/UX, audit, dashboard, dan arsip (`docs/README.md`) |
 
 **Sheet di Google Sheets:** satu sheet per gudang (isi master), ditambah `_Sessions` (hasil sesi), `_Counts` (hitungan Sesi Bersama), `_Users` dan `_Tokens` (akun dan login).
 
