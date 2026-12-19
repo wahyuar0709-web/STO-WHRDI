@@ -3,13 +3,13 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>RDI-STO — Hitung Stok Gudang</title>
-<meta name="description" content="Aplikasi Stock Take Opname Gudang RDI-STO — dukungan offline & sinkronisasi Google Sheets.">
+<title>StokCek — Hitung Stok Gudang</title>
+<meta name="description" content="Aplikasi Stock Take Opname &amp; Mutasi Gudang StokCek — dukungan offline &amp; sinkronisasi Google Sheets.">
 <meta name="theme-color" content="#1D6CE0">
 <meta name="mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-<meta name="apple-mobile-web-app-title" content="RDI-STO">
+<meta name="apple-mobile-web-app-title" content="StokCek">
 <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; connect-src 'self' https://script.google.com https://script.googleusercontent.com; font-src 'self' data:; object-src 'none'; base-uri 'self';">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
@@ -29,13 +29,13 @@
 <script defer src="js/core/events.js"></script>
 </head>
 <body>
-<div id="app-boot-splash" class="app-boot-splash" role="status" aria-live="polite" aria-label="Memuat aplikasi RDI-STO">
+<div id="app-boot-splash" class="app-boot-splash" role="status" aria-live="polite" aria-label="Memuat aplikasi StokCek">
   <div class="boot-card">
     <div class="boot-logo" aria-hidden="true">
       <svg class="ic ic-xl" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
     </div>
     <div class="boot-kicker">PT RAYARD DELI INDONESIA</div>
-    <div class="boot-title">RDI-STO</div>
+    <div class="boot-title">StokCek</div>
     <div class="boot-sub">Stock Take Opname &amp; Mutasi Gudang</div>
     <div class="boot-track" aria-hidden="true"><div class="boot-bar"></div></div>
     <div class="boot-msg" id="app-boot-msg">Menyiapkan ruang kerja stok...</div>
@@ -50,30 +50,158 @@
   <!-- LOGIN OVERLAY -->
   <div id="login-overlay" class="login-overlay" role="dialog" aria-modal="true" aria-labelledby="login-title" style="display:none">
     <div class="login-card">
-      <div style="text-align:center;margin-bottom:22px">
-        <div style="width:44px;height:44px;border-radius:var(--r-md);background:var(--blue);color:#fff;display:inline-flex;align-items:center;justify-content:center;margin-bottom:10px" aria-hidden="true">
-          <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
+      <div class="login-visual" aria-hidden="true">
+        <div class="login-visual-copy">
+          <div class="login-visual-kicker">Sistem Stock Opname</div>
+          <div class="login-visual-headline">Kelola stok gudang lebih cepat dan akurat</div>
+          <p class="login-visual-sub">Pantau sesi STO, buku mutasi harian, dan rekonsiliasi fisik dalam satu aplikasi.</p>
         </div>
-        <div id="login-title" style="font-size:20px;font-weight:800;color:var(--tx)">RDI-STO</div>
-        <div style="font-size:12.5px;color:var(--tx3);margin-top:3px">Masuk untuk mulai Hitung Stok (STO)</div>
+        <div class="login-visual-art">
+          <svg viewBox="0 0 320 200" fill="none" xmlns="http://www.w3.org/2000/svg">
+            <defs>
+              <clipPath id="lv-scan-clip">
+                <rect x="182" y="148" width="90" height="16" rx="5"/>
+              </clipPath>
+              <linearGradient id="lv-laser-grad" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0%" stop-color="#38BDF8" stop-opacity="0"/>
+                <stop offset="50%" stop-color="#1D6CE0" stop-opacity="0.95"/>
+                <stop offset="100%" stop-color="#38BDF8" stop-opacity="0"/>
+              </linearGradient>
+            </defs>
+            <ellipse class="lv-shadow" cx="160" cy="180" rx="118" ry="12" fill="rgba(11,37,69,0.22)"/>
+            <!-- Rack frame left -->
+            <rect x="34" y="42" width="110" height="132" rx="10" fill="rgba(255,255,255,0.14)" stroke="rgba(255,255,255,0.34)" stroke-width="1.5"/>
+            <line x1="34" y1="86" x2="144" y2="86" stroke="rgba(255,255,255,0.32)" stroke-width="2"/>
+            <line x1="34" y1="130" x2="144" y2="130" stroke="rgba(255,255,255,0.32)" stroke-width="2"/>
+            <!-- Boxes row 1 -->
+            <g class="lv-box lv-box-a">
+              <rect x="46" y="54" width="38" height="30" rx="5" fill="#FFFFFF" fill-opacity="0.92"/>
+              <rect x="52" y="61" width="16" height="4" rx="2" fill="#1D6CE0" fill-opacity="0.45"/>
+            </g>
+            <g class="lv-box lv-box-b">
+              <rect x="92" y="58" width="40" height="26" rx="5" fill="#DBEAFE"/>
+              <rect x="99" y="65" width="18" height="4" rx="2" fill="#1D6CE0" fill-opacity="0.5"/>
+            </g>
+            <!-- Boxes row 2 -->
+            <g class="lv-box lv-box-c">
+              <rect x="46" y="98" width="48" height="30" rx="5" fill="#DBEAFE"/>
+              <rect x="53" y="106" width="22" height="4" rx="2" fill="#1D6CE0" fill-opacity="0.5"/>
+            </g>
+            <g class="lv-box lv-box-a">
+              <rect x="101" y="94" width="31" height="34" rx="5" fill="#FFFFFF" fill-opacity="0.92"/>
+              <rect x="107" y="102" width="14" height="4" rx="2" fill="#1D6CE0" fill-opacity="0.45"/>
+            </g>
+            <!-- Boxes row 3 -->
+            <rect x="46" y="142" width="34" height="30" rx="5" fill="#FFFFFF" fill-opacity="0.9"/>
+            <rect x="88" y="140" width="44" height="32" rx="5" fill="#93C5FD"/>
+            <!-- Clipboard / STO dashboard card -->
+            <g class="lv-clipboard">
+              <rect x="166" y="28" width="122" height="146" rx="14" fill="#FFFFFF"/>
+              <rect x="205" y="20" width="44" height="16" rx="6" fill="#0B2545"/>
+              <circle cx="227" cy="28" r="2.5" fill="#93C5FD"/>
+              <!-- Header bar inside card -->
+              <rect x="182" y="48" width="54" height="8" rx="4" fill="#0F172A"/>
+              <rect x="182" y="62" width="88" height="5" rx="2.5" fill="#CBD5E1"/>
+              <!-- Progress bar -->
+              <rect x="182" y="76" width="90" height="8" rx="4" fill="#E2E8F0"/>
+              <rect class="lv-progress-fill" x="182" y="76" width="76" height="8" rx="4" fill="#1D6CE0"/>
+              <!-- Check rows -->
+              <g class="lv-check-row lv-check-1">
+                <rect x="182" y="96" width="90" height="20" rx="6" fill="#F1F5F9"/>
+                <circle class="lv-check-dot" cx="194" cy="106" r="5.5" fill="#047857"/>
+                <path class="lv-check-mark" d="M191.5 106l1.7 1.7 3.3-3.4" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <rect x="205" y="103" width="44" height="5" rx="2.5" fill="#334155"/>
+                <rect x="255" y="103" width="10" height="5" rx="2.5" fill="#94A3B8"/>
+              </g>
+              <g class="lv-check-row lv-check-2">
+                <rect x="182" y="122" width="90" height="20" rx="6" fill="#F1F5F9"/>
+                <circle class="lv-check-dot" cx="194" cy="132" r="5.5" fill="#047857"/>
+                <path class="lv-check-mark" d="M191.5 132l1.7 1.7 3.3-3.4" stroke="#FFFFFF" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                <rect x="205" y="129" width="38" height="5" rx="2.5" fill="#334155"/>
+                <rect x="252" y="129" width="13" height="5" rx="2.5" fill="#94A3B8"/>
+              </g>
+              <!-- Scan barcode badge -->
+              <rect x="182" y="148" width="90" height="16" rx="5" fill="#EAF2FE"/>
+              <g class="lv-barcode">
+                <rect x="190" y="152" width="2" height="8" fill="#1D6CE0"/>
+                <rect x="194" y="152" width="1" height="8" fill="#1D6CE0"/>
+                <rect x="197" y="152" width="3" height="8" fill="#1D6CE0"/>
+                <rect x="202" y="152" width="1.5" height="8" fill="#1D6CE0"/>
+                <rect x="206" y="152" width="2.5" height="8" fill="#1D6CE0"/>
+              </g>
+              <rect x="218" y="154" width="46" height="4" rx="2" fill="#1D6CE0" fill-opacity="0.55"/>
+              <g clip-path="url(#lv-scan-clip)">
+                <g class="lv-scan-laser">
+                  <rect x="176" y="148" width="14" height="16" fill="url(#lv-laser-grad)"/>
+                  <rect x="182" y="148" width="1.8" height="16" fill="#0EA5E9" fill-opacity="0.9"/>
+                </g>
+              </g>
+            </g>
+          </svg>
+        </div>
+        <div class="login-visual-meta">
+          <span>Mode Offline</span>
+          <span aria-hidden="true">·</span>
+          <span>Scan Barcode &amp; QR</span>
+          <span aria-hidden="true">·</span>
+          <span>Audit Trail</span>
+        </div>
       </div>
-      <div id="login-cloud-wrap" style="display:none;margin-bottom:14px">
-        <label class="settings-label" for="login-cloud-url">Google Apps Script URL</label>
-        <input type="text" id="login-cloud-url" class="settings-input" data-enter-act="save-login-url" placeholder="https://script.google.com/macros/.../exec">
-        <button type="button" class="btn btn-secondary btn-sm" style="width:100%;margin-top:8px" data-act="save-login-url">Simpan URL</button>
+
+      <div class="login-form-pane">
+        <div class="login-brand">
+          <div class="login-brand-mark" aria-hidden="true">
+            <svg class="ic" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
+          </div>
+          <span class="login-brand-name">StokCek</span>
+        </div>
+
+        <div class="login-head">
+          <h1 id="login-title">Selamat Datang</h1>
+          <p class="login-sub">Masuk ke akun Anda untuk mulai Hitung Stok (STO)</p>
+        </div>
+
+        <div id="login-cloud-wrap" class="login-cloud-wrap" style="display:none">
+          <label class="settings-label" for="login-cloud-url">Google Apps Script URL</label>
+          <input type="text" id="login-cloud-url" class="settings-input login-input" data-enter-act="save-login-url" placeholder="https://script.google.com/macros/.../exec">
+          <button type="button" class="btn btn-secondary btn-sm login-cloud-btn" data-act="save-login-url">Simpan URL</button>
+        </div>
+
+        <div class="settings-field login-field">
+          <label class="settings-label" for="login-username">Username</label>
+          <input type="text" id="login-username" class="settings-input login-input" placeholder="Masukkan username" autocomplete="username" data-enter-focus="login-password">
+        </div>
+
+        <div class="settings-field login-field">
+          <label class="settings-label" for="login-password">Password</label>
+          <div class="login-pw-wrap">
+            <input type="password" id="login-password" class="settings-input login-input" placeholder="Masukkan password" autocomplete="current-password" data-enter-act="login">
+            <button type="button" class="login-pw-toggle" id="login-pw-toggle" data-act="toggle-login-pw" aria-label="Tampilkan password" aria-pressed="false">
+              <svg class="ic" id="login-pw-icon" viewBox="0 0 24 24"><path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/></svg>
+            </button>
+          </div>
+        </div>
+
+        <div class="login-meta-row">
+          <button type="button" class="login-help-link" id="login-help-btn" data-act="toggle-login-help" aria-expanded="false" aria-controls="login-help-note">Lupa password?</button>
+        </div>
+        <div id="login-help-note" class="login-help-note" hidden>
+          Hubungi Admin gudang untuk mereset password Anda melalui menu <strong>Kelola Operator</strong>.
+        </div>
+
+        <div id="login-status"></div>
+
+        <button type="button" class="btn btn-primary login-submit" id="login-btn" data-act="login">
+          <span class="login-btn-spinner" aria-hidden="true"></span>
+          <span id="login-btn-label">Masuk</span>
+        </button>
+
+        <div class="login-footer">
+          <span>PT Rayard Deli Indonesia</span>
+          <span aria-hidden="true">·</span>
+          <span>Akses akun internal</span>
+        </div>
       </div>
-      <div class="settings-field">
-        <label class="settings-label" for="login-username">Username</label>
-        <input type="text" id="login-username" class="settings-input" placeholder="Username" autocomplete="username" data-enter-focus="login-password">
-      </div>
-      <div class="settings-field">
-        <label class="settings-label" for="login-password">Password</label>
-        <input type="password" id="login-password" class="settings-input" placeholder="Password" autocomplete="current-password" data-enter-act="login">
-      </div>
-      <div id="login-status"></div>
-      <button type="button" class="btn btn-primary" id="login-btn" style="width:100%;margin-top:8px" data-act="login">
-        <span id="login-btn-label">Masuk</span>
-      </button>
     </div>
   </div>
 
@@ -83,7 +211,7 @@
       <div class="rail-logo" aria-hidden="true">
         <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7l8-4 8 4-8 4-8-4Z"/><path d="M4 7v10l8 4 8-4V7"/><path d="M12 11v10"/></svg>
       </div>
-      <div class="rail-title">RDI-STO<small>PT RAYARD DELI INDONESIA</small></div>
+      <div class="rail-title">StokCek<small>PT RAYARD DELI INDONESIA</small></div>
     </div>
     <button type="button" class="bnav-item active" data-page="page-home" aria-current="page" title="Beranda">
       <svg class="ic" viewBox="0 0 24 24"><path d="M4 11.5 12 5l8 6.5"/><path d="M6 10v10h12V10"/></svg>
@@ -119,7 +247,7 @@
       <button type="button" class="rail-user-btn" id="rail-user-btn" data-page="page-settings" title="Akun &amp; Pengaturan">
         <span class="rail-user-avatar" id="rail-user-avatar" aria-hidden="true">RD</span>
         <span class="rail-user-meta">
-          <span class="rail-user-name" id="rail-user-name">RDI-STO</span>
+          <span class="rail-user-name" id="rail-user-name">StokCek</span>
           <span class="rail-user-role" id="rail-user-role">Operator</span>
         </span>
       </button>
@@ -139,7 +267,7 @@
           <div class="home-avatar" id="home-avatar" aria-hidden="true">RD</div>
           <div style="min-width:0;flex:1">
             <div class="home-company-kicker" id="home-company-name">PT RAYARD DELI INDONESIA</div>
-            <div class="home-greet-name" id="home-greet">RDI-STO</div>
+            <h1 class="home-greet-name" id="home-greet">StokCek</h1>
             <div class="home-greet-sub" id="home-greet-time">Selamat datang</div>
           </div>
         </div>
@@ -192,7 +320,7 @@
                 <svg class="ic" viewBox="0 0 24 24"><path d="M7 7h11l-3-3"/><path d="M17 17H6l3 3"/><path d="M18 7l-3 3"/><path d="M6 17l3-3"/></svg>
                 <span>Catat Mutasi</span>
               </button>
-              <button type="button" class="home-cta-btn is-primary" data-page="page-sampling">
+              <button type="button" class="home-cta-btn is-primary" id="home-hero-start-btn" data-page="page-sampling">
                 <svg class="ic" viewBox="0 0 24 24"><rect x="5" y="4" width="14" height="17" rx="2"/><path d="M9 3.5h6v3H9z"/><path d="M8.5 11h7M8.5 14.5h7"/></svg>
                 <span>Mulai STO</span>
               </button>
@@ -209,7 +337,6 @@
           <div id="home-live-section">
             <div class="home-sec-head first">
               <span class="home-sec-title" id="home-live-title">STO Sedang Berjalan</span>
-              <button type="button" class="home-sec-link" data-act="home-refresh">Perbarui</button>
             </div>
             <div id="home-live-list">
               <div class="skeleton-stack" aria-busy="true" aria-label="Memuat status STO">
@@ -221,7 +348,7 @@
 
         <div class="home-desktop-col">
           <!-- AKTIVITAS TERAKHIR + LIHAT SEMUA -->
-          <div>
+          <div id="home-recent-section">
             <div class="home-sec-head first">
               <span class="home-sec-title">Riwayat Sesi Terakhir</span>
               <button type="button" class="home-sec-link" data-page="page-history">Lihat Semua</button>
@@ -233,8 +360,8 @@
             </div>
           </div>
 
-          <!-- ANALITIK & LAPORAN -->
-          <div class="mobile-home-only">
+          <!-- ANALITIK & LAPORAN (Admin mobile shortcut; operator sudah punya tab Dasbor di navigasi bawah) -->
+          <div class="admin-only mobile-home-only">
             <div class="home-sec-head first">
               <span class="home-sec-title">Analitik &amp; Laporan</span>
             </div>
@@ -282,23 +409,6 @@
               </button>
             </div>
           </div>
-
-          <!-- MENU OPERATOR -->
-          <div class="operator-only mobile-home-only">
-            <div class="home-sec-head first">
-              <span class="home-sec-title">Akun &amp; Aplikasi</span>
-            </div>
-            <div class="list-card">
-              <button type="button" class="list-row" data-page="page-settings">
-                <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
-                <div class="list-row-tx">
-                  <div class="t">Akun &amp; Pengaturan</div>
-                  <div class="s" id="home-op-account-sub">Profil, pasang aplikasi, atau keluar akun</div>
-                </div>
-                <div class="list-row-chev"><svg class="ic" viewBox="0 0 24 24"><path d="M9 5l7 7-7 7"/></svg></div>
-              </button>
-            </div>
-          </div>
         </div>
       </div>
     </div>
@@ -309,7 +419,7 @@
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Pengaturan Aplikasi</div>
+        <h1 class="page-title">Pengaturan Aplikasi</h1>
       </div>
 
       <input type="hidden" id="cloud-sync-url" value="">
@@ -475,7 +585,7 @@
         <button type="button" class="btn-back" data-page="page-settings">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Kelola Operator</div>
+        <h1 class="page-title">Kelola Operator</h1>
       </div>
 
       <div class="settings-section" style="margin-bottom:16px">
@@ -516,7 +626,7 @@
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Pilih &amp; Kelola Gudang</div>
+        <h1 class="page-title">Pilih &amp; Kelola Gudang</h1>
       </div>
       <div id="accounts-list"></div>
       <div id="accounts-pull-status" style="margin-bottom:10px"></div>
@@ -540,7 +650,7 @@
         <button type="button" class="btn-back" data-page="page-settings">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Upload Data Barang</div>
+        <h1 class="page-title">Upload Data Barang</h1>
       </div>
       <div id="upload-admin-note" style="margin-bottom:10px"></div>
 
@@ -597,7 +707,7 @@
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Buku Mutasi Harian</div>
+        <h1 class="page-title">Buku Mutasi Harian</h1>
       </div>
       <div id="mut-root"></div>
     </div>
@@ -619,7 +729,7 @@
         <button type="button" class="btn-back" data-page="page-home">
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
-        <div class="page-title">Riwayat STO</div>
+        <h1 class="page-title">Riwayat STO</h1>
       </div>
       <div id="history-account-bar" class="acc-bar">
         <div class="acc-bar-info"><div class="acc-bar-name" id="history-acc-name">Belum pilih gudang</div></div>
@@ -636,7 +746,7 @@
           <svg class="ic" viewBox="0 0 24 24"><path d="M19 12H5"/><path d="M11 5l-7 7 7 7"/></svg>Kembali
         </button>
       </div>
-      <div class="page-title">Hitung Stok (STO)</div>
+      <h1 class="page-title">Hitung Stok (STO)</h1>
 
       <div id="sampling-steps" class="smp-steps"></div>
       <div class="section-label" id="sampling-step1-label">Langkah 1 · Gudang yang dihitung</div>
@@ -820,7 +930,12 @@
           </button>
         </div>
         <div id="smp-filter-row" style="display:flex;gap:8px;margin-bottom:10px;flex-wrap:wrap">
-          <input type="text" id="smp-search" aria-label="Cari item STO" class="field-input" placeholder="Cari kode, nama, lokasi, atau No Tag STO..." data-input="sampling-search" style="flex:1;min-width:180px">
+          <div class="smp-search-group">
+            <input type="text" id="smp-search" aria-label="Cari item STO" class="field-input" placeholder="Cari kode, nama, lokasi, atau No Tag STO..." data-input="sampling-search">
+            <button type="button" class="btn-scan" id="smp-scan-btn" data-act="scan-open" data-target="list" aria-label="Scan barcode atau QR">
+              <svg class="ic" viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M7 12h10"/></svg><span>Scan</span>
+            </button>
+          </div>
           <select id="smp-filter-lokasi" aria-label="Filter lokasi item" class="field-input" data-change="sampling-lokasi" style="width:auto;min-width:130px;max-width:190px">
             <option value="">Semua Lokasi</option>
           </select>
@@ -900,7 +1015,7 @@
 <div id="modal-ios-install" class="modal-overlay" data-backdrop-act="close-ios-install">
   <div class="modal-content" role="dialog" aria-modal="true" aria-label="Pasang di iPhone atau iPad">
     <div class="modal-header">
-      <h2>Pasang RDI-STO di iOS</h2>
+      <h2>Pasang StokCek di iOS</h2>
       <button type="button" class="modal-close" data-act="close-ios-install" aria-label="Tutup">
         <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
       </button>
@@ -1124,6 +1239,54 @@
       <button type="button" id="reset-pw-submit-btn" class="btn btn-primary" style="width:100%;margin-top:16px" data-act="submit-reset-pw">
         Simpan Password Baru
       </button>
+    </div>
+  </div>
+</div>
+
+<!-- MODAL: SCANNER BARCODE & QR -->
+<div id="modal-scanner" class="modal-overlay" data-backdrop-act="scan-close">
+  <div class="modal-content scan-modal-content" role="dialog" aria-modal="true" aria-labelledby="scanner-title">
+    <div class="modal-header">
+      <h2 id="scanner-title">Scan Barcode / QR</h2>
+      <button type="button" class="modal-close" data-act="scan-close" aria-label="Tutup">
+        <svg class="ic" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <div class="modal-body scan-modal-body">
+      <div class="scan-viewport" id="scan-viewport">
+        <video id="scan-video" playsinline muted autoplay></video>
+        <div class="scan-reticle" aria-hidden="true">
+          <span class="scan-c tl"></span><span class="scan-c tr"></span>
+          <span class="scan-c bl"></span><span class="scan-c br"></span>
+          <span class="scan-line"></span>
+        </div>
+        <div class="scan-placeholder" id="scan-placeholder" hidden>
+          <svg class="ic ic-lg" viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M7 12h10"/></svg>
+          <span id="scan-placeholder-text">Kamera belum aktif</span>
+        </div>
+      </div>
+      <div id="scan-status" class="scan-status" role="status" aria-live="polite">Arahkan kamera ke barcode Code 128, EAN-13, atau QR Code.</div>
+      <div class="scan-controls">
+        <button type="button" class="btn btn-secondary btn-sm scan-ctrl-btn" id="scan-torch-btn" data-act="scan-torch" aria-pressed="false" disabled>
+          <svg class="ic" viewBox="0 0 24 24"><path d="M13 2L4 14h6l-1 8 9-12h-6l1-8Z"/></svg>
+          <span id="scan-torch-label">Lampu</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm scan-ctrl-btn" id="scan-beep-btn" data-act="scan-toggle-beep" aria-pressed="true">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5Z"/><path d="M15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
+          <span id="scan-beep-label">Bunyi: Aktif</span>
+        </button>
+        <button type="button" class="btn btn-secondary btn-sm scan-ctrl-btn" id="scan-retry-btn" data-act="scan-retry" hidden>
+          <svg class="ic" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg>
+          <span>Coba Lagi</span>
+        </button>
+      </div>
+      <div class="scan-manual">
+        <label class="scan-manual-lbl" for="scan-manual-input">Input Manual / Scanner Bluetooth</label>
+        <div class="scan-manual-row">
+          <input type="text" id="scan-manual-input" class="field-input" placeholder="Ketik atau pindai Kode / No Tag STO..." autocomplete="off" autocapitalize="characters" data-enter-act="scan-manual-submit">
+          <button type="button" class="btn btn-primary btn-sm" data-act="scan-manual-submit">Cari</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>

@@ -1,5 +1,5 @@
 // ====== APP INFO & OBSERVABILITY ======
-const APP_NAME = 'RDI-STO';
+const APP_NAME = 'StokCek';
 const APP_VERSION = '5.3.0';
 const DEFAULT_COMPANY = 'PT RAYARD DELI INDONESIA';
 
@@ -18,7 +18,7 @@ function reportLocalError(ctx, err, toastMsg) {
   if (now - prev > 5000) {
     _localErrThrottle.set(key, now);
     try {
-      console.warn('[RDI-STO:' + key + ']', err);
+      console.warn('[StokCek:' + key + ']', err);
     } catch (_e) { void _e; }
   }
   const msg = toastMsg || (err && err.name === 'QuotaExceededError'
@@ -141,7 +141,12 @@ function flashCardEl(el) {
 
 // ====== BUNYI NOTIFIKASI TRANSAKSI (WEB AUDIO SYNTH, TANPA ASET EKSTERNAL) ======
 const SOUND_PREF_KEY = 'sto_sound_enabled';
+const TX_SOUND_KEY_COOLDOWN_MS = 260;
+const TX_SOUND_RESUME_MAX_DELAY_MS = 750;
 let _txAudioCtx = null;
+let _txAudioPrimed = false;
+let _txAudioResumePromise = null;
+let _txAudioStateBound = null;
 let _txSoundAt = 0;
 let _txSoundKind = '';
 let _txSoundKey = '';
@@ -166,84 +171,199 @@ function setSoundEnabled(on, persist = true) {
   if (persist) lsSet(SOUND_PREF_KEY, enabled ? '1' : '0');
   if (enabled && persist) playTxSound('info', 'sound-on');
 }
+function _isTxAudioBlocked(ctx) {
+  return !!(ctx && (ctx.state === 'suspended' || ctx.state === 'interrupted'));
+}
+function _resetTxAudioCtx() {
+  _txAudioCtx = null;
+  _txAudioPrimed = false;
+  _txAudioResumePromise = null;
+  _txAudioStateBound = null;
+}
+function _bindTxAudioState(ctx) {
+  if (!ctx || _txAudioStateBound === ctx || typeof ctx.addEventListener !== 'function') return;
+  _txAudioStateBound = ctx;
+  try {
+    ctx.addEventListener('statechange', () => {
+      if (_txAudioCtx !== ctx) return;
+      if (ctx.state === 'closed') {
+        _resetTxAudioCtx();
+      } else if (_isTxAudioBlocked(ctx)) {
+        _txAudioPrimed = false;
+      }
+    });
+  } catch (e) {
+    reportLocalError('tx_audio_statechange', e);
+  }
+}
 function _getTxAudioCtx() {
-  if (_txAudioCtx && _txAudioCtx.state === 'closed') _txAudioCtx = null;
+  if (_txAudioCtx && _txAudioCtx.state === 'closed') _resetTxAudioCtx();
   if (_txAudioCtx) return _txAudioCtx;
   if (typeof window === 'undefined') return null;
   const Ctx = window.AudioContext || window.webkitAudioContext;
   if (!Ctx) return null;
   try {
     _txAudioCtx = new Ctx();
+    _txAudioPrimed = false;
+    _txAudioResumePromise = null;
+    _bindTxAudioState(_txAudioCtx);
   } catch (e) {
     reportLocalError('tx_audio_ctx', e);
     return null;
   }
   return _txAudioCtx;
 }
-function unlockTxAudio() {
+function _resumeTxAudio(ctx) {
+  if (!ctx || typeof ctx.resume !== 'function') return null;
+  if (_txAudioResumePromise) return _txAudioResumePromise;
+  try {
+    const p = ctx.resume();
+    if (p && typeof p.then === 'function') {
+      const wrapped = p.then(() => {
+        if (_txAudioResumePromise === wrapped) _txAudioResumePromise = null;
+      }, (e) => {
+        if (_txAudioResumePromise === wrapped) _txAudioResumePromise = null;
+        reportLocalError('tx_audio_resume', e);
+      });
+      _txAudioResumePromise = wrapped;
+      return wrapped;
+    }
+  } catch (e) {
+    _txAudioResumePromise = null;
+    reportLocalError('tx_audio_resume', e);
+  }
+  return null;
+}
+function _primeTxAudioCtx(ctx, markOnlyIfRunning = false) {
+  if (!ctx || typeof ctx.createBuffer !== 'function' || typeof ctx.createBufferSource !== 'function') return;
+  try {
+    const buf = ctx.createBuffer(1, 1, 22050);
+    const src = ctx.createBufferSource();
+    src.buffer = buf;
+    src.connect(ctx.destination);
+    src.onended = () => {
+      try { if (typeof src.disconnect === 'function') src.disconnect(); } catch (e) { reportLocalError('tx_audio_prime_disc', e); }
+    };
+    if (typeof src.start === 'function') src.start(0);
+    if (!markOnlyIfRunning || ctx.state === 'running') _txAudioPrimed = true;
+  } catch (e) {
+    reportLocalError('tx_audio_prime', e);
+  }
+}
+function unlockTxAudio(fromUserGesture = true) {
   const ctx = _getTxAudioCtx();
-  if (!ctx || ctx.state !== 'suspended' || typeof ctx.resume !== 'function') return;
-  ctx.resume().catch(e => reportLocalError('tx_audio_resume', e));
+  if (!ctx) return;
+  const blocked = _isTxAudioBlocked(ctx);
+  if (!blocked && _txAudioPrimed) return;
+  if (blocked) {
+    const rp = _resumeTxAudio(ctx);
+    if (fromUserGesture) {
+      _primeTxAudioCtx(ctx, true);
+      if (rp && typeof rp.then === 'function') {
+        rp.then(() => {
+          if (_txAudioCtx === ctx && ctx.state === 'running' && !_txAudioPrimed) {
+            _primeTxAudioCtx(ctx, true);
+          }
+        });
+      }
+    }
+    return;
+  }
+  if (fromUserGesture && !_txAudioPrimed) _primeTxAudioCtx(ctx, false);
 }
 if (typeof document !== 'undefined') {
-  ['pointerdown', 'keydown'].forEach(ev => {
+  ['pointerdown', 'touchend', 'click', 'keydown'].forEach(ev => {
     document.addEventListener(ev, () => {
-      if (isSoundEnabled()) unlockTxAudio();
+      if (isSoundEnabled()) unlockTxAudio(true);
     }, { capture: true, passive: true });
   });
+  document.addEventListener('visibilitychange', () => {
+    if (!document.hidden && isSoundEnabled()) unlockTxAudio(false);
+  });
 }
-function _scheduleTone(ctx, freq, startOffset, duration, type = 'sine', peakGain = 0.08) {
-  const t0 = ctx.currentTime + startOffset;
+if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+  window.addEventListener('pageshow', () => {
+    if (isSoundEnabled()) unlockTxAudio(false);
+  });
+}
+function _scheduleTone(ctx, freq, startOffset, duration, type = 'sine', peakGain = 0.14) {
+  const baseTime = Math.max(Number(ctx.currentTime) || 0, 0) + 0.005;
+  const t0 = baseTime + Math.max(0, Number(startOffset) || 0);
+  const safeDur = Math.max(0.02, Number(duration) || 0.07);
+  const attackDur = Math.min(0.012, Math.max(0.002, safeDur * 0.35));
   const osc = ctx.createOscillator();
   const gain = ctx.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, t0);
   gain.gain.setValueAtTime(0.0001, t0);
-  gain.gain.exponentialRampToValueAtTime(peakGain, t0 + 0.012);
-  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + duration);
+  gain.gain.exponentialRampToValueAtTime(peakGain, t0 + attackDur);
+  gain.gain.exponentialRampToValueAtTime(0.0001, t0 + safeDur);
   osc.connect(gain);
   gain.connect(ctx.destination);
+  osc.onended = () => {
+    try {
+      if (typeof osc.disconnect === 'function') osc.disconnect();
+      if (typeof gain.disconnect === 'function') gain.disconnect();
+    } catch (e) {
+      reportLocalError('tx_audio_disconnect', e);
+    }
+  };
   osc.start(t0);
-  osc.stop(t0 + duration + 0.02);
+  osc.stop(t0 + safeDur + 0.025);
 }
 function playTxSound(kind = 'count', cooldownKey = '') {
   if (!isSoundEnabled()) return false;
   try {
     const now = Date.now();
-    if (cooldownKey && _txSoundKey === cooldownKey && (now - _txSoundKeyAt) < 1200) return false;
+    if (cooldownKey && _txSoundKey === cooldownKey && (now - _txSoundKeyAt) < TX_SOUND_KEY_COOLDOWN_MS) return false;
     if ((now - _txSoundAt) < 90 && _txSoundKind === kind) return false;
     const ctx = _getTxAudioCtx();
     if (!ctx) return false;
     const patterns = {
-      count: [{ f: 880, off: 0, dur: 0.065, type: 'sine', g: 0.065 }],
+      count: [{ f: 880, off: 0, dur: 0.07, type: 'sine', g: 0.13 }],
       warn: [
-        { f: 659.25, off: 0, dur: 0.08, type: 'triangle', g: 0.08 },
-        { f: 493.88, off: 0.09, dur: 0.11, type: 'triangle', g: 0.08 }
+        { f: 659.25, off: 0, dur: 0.085, type: 'triangle', g: 0.15 },
+        { f: 493.88, off: 0.095, dur: 0.12, type: 'triangle', g: 0.15 }
       ],
       done: [
-        { f: 523.25, off: 0, dur: 0.075, type: 'sine', g: 0.07 },
-        { f: 659.25, off: 0.07, dur: 0.08, type: 'sine', g: 0.075 },
-        { f: 783.99, off: 0.145, dur: 0.14, type: 'sine', g: 0.08 }
+        { f: 523.25, off: 0, dur: 0.075, type: 'sine', g: 0.13 },
+        { f: 659.25, off: 0.07, dur: 0.085, type: 'sine', g: 0.145 },
+        { f: 783.99, off: 0.145, dur: 0.15, type: 'sine', g: 0.155 }
       ],
       info: [
-        { f: 587.33, off: 0, dur: 0.06, type: 'sine', g: 0.05 },
-        { f: 783.99, off: 0.055, dur: 0.08, type: 'sine', g: 0.055 }
+        { f: 587.33, off: 0, dur: 0.065, type: 'sine', g: 0.11 },
+        { f: 783.99, off: 0.06, dur: 0.085, type: 'sine', g: 0.12 }
       ],
       error: [
-        { f: 329.63, off: 0, dur: 0.085, type: 'triangle', g: 0.07 },
-        { f: 246.94, off: 0.09, dur: 0.125, type: 'triangle', g: 0.07 }
+        { f: 329.63, off: 0, dur: 0.09, type: 'triangle', g: 0.15 },
+        { f: 246.94, off: 0.095, dur: 0.135, type: 'triangle', g: 0.155 }
       ]
     };
     const notes = patterns[kind] || patterns.count;
-    const play = () => notes.forEach(n => _scheduleTone(ctx, n.f, n.off, n.dur, n.type, n.g));
-    if (ctx.state === 'suspended' && typeof ctx.resume === 'function') {
-      ctx.resume().then(play).catch(e => reportLocalError('tx_sound_resume', e));
-    } else {
-      play();
+    const commitPlay = () => {
+      const ts = Date.now();
+      notes.forEach(n => _scheduleTone(ctx, n.f, n.off, n.dur, n.type, n.g));
+      _txSoundAt = ts;
+      _txSoundKind = kind;
+      if (cooldownKey) { _txSoundKey = cooldownKey; _txSoundKeyAt = ts; }
+    };
+    if (_isTxAudioBlocked(ctx) && typeof ctx.resume === 'function') {
+      const requestedAt = now;
+      const res = _resumeTxAudio(ctx);
+      if (res && typeof res.then === 'function') {
+        res.then(() => {
+          if (!isSoundEnabled()) return;
+          const wakeTs = Date.now();
+          if ((wakeTs - requestedAt) > TX_SOUND_RESUME_MAX_DELAY_MS) return;
+          if (_isTxAudioBlocked(ctx) || ctx.state === 'closed') return;
+          if (cooldownKey && _txSoundKey === cooldownKey && (wakeTs - _txSoundKeyAt) < TX_SOUND_KEY_COOLDOWN_MS) return;
+          if ((wakeTs - _txSoundAt) < 90 && _txSoundKind === kind) return;
+          commitPlay();
+        });
+      }
+      return true;
     }
-    _txSoundAt = now;
-    _txSoundKind = kind;
-    if (cooldownKey) { _txSoundKey = cooldownKey; _txSoundKeyAt = now; }
+    commitPlay();
     return true;
   } catch (e) {
     reportLocalError('tx_sound', e);
@@ -252,7 +372,10 @@ function playTxSound(kind = 'count', cooldownKey = '') {
 }
 function testTxSound() {
   if (!isSoundEnabled()) setSoundEnabled(true, true);
-  else playTxSound('done', 'test-sound');
+  else {
+    unlockTxAudio();
+    playTxSound('done', 'test-sound');
+  }
   if (typeof showToast === 'function') showToast('Notifikasi bunyi aktif', 'info');
 }
 syncSoundToggleUi(isSoundEnabled());
@@ -470,25 +593,55 @@ function _scheduleToastAutoClose(rec, ms) {
   rec.timer = setTimeout(() => dismissToast(rec.id), ms);
 }
 
+function dismissToastByKey(key) {
+  if (!key) return;
+  for (const rec of _toastRecords.values()) {
+    if (!rec.closing && rec.key === key) dismissToast(rec.id);
+  }
+}
+
 function showToast(msg, type = 'info', opts = {}) {
   const stack = document.getElementById('toast');
   if (!stack) return '';
   const cleanMsg = String(msg === undefined || msg === null ? '' : msg);
   const safeType = (type === 'success' || type === 'error' || type === 'warn') ? type : 'info';
+  const slotKey = (opts && typeof opts.key === 'string' && opts.key.trim()) ? opts.key.trim() : '';
   const duration = Number(opts && opts.duration) > 0
     ? Number(opts.duration)
-    : (safeType === 'error' ? 4500 : (safeType === 'warn' ? 4000 : (safeType === 'success' ? 3200 : 3000)));
-  const durClass = duration >= 4400 ? 'toast-dur-long' : (duration >= 3800 ? 'toast-dur-med' : 'toast-dur-short');
+    : (safeType === 'error' ? 4200 : (safeType === 'warn' ? 3600 : (safeType === 'success' ? 2400 : 2400)));
+  const durClass = duration >= 4000 ? 'toast-dur-long' : (duration >= 3200 ? 'toast-dur-med' : (duration >= 2500 ? 'toast-dur-short' : 'toast-dur-xs'));
+  const icon = safeType === 'success' ? SVG.check : (safeType === 'error' ? SVG.error : (safeType === 'warn' ? SVG.warn : SVG.info));
 
-  if (safeType === 'error' && typeof playTxSound === 'function') playTxSound('error', 'toast-err');
+  const silentSound = !!(opts && opts.silentSound);
+  if (safeType === 'error' && !silentSound && typeof playTxSound === 'function') playTxSound('error', 'toast-err');
 
-  // Collapse identical active toast so startup/sync notices do not duplicate
+  // Replace existing active toast in the same slot key OR identical active message to prevent stacking
   for (const existing of _toastRecords.values()) {
-    if (!existing.closing && existing.type === safeType && existing.msg === cleanMsg) {
-      if (existing.el && existing.el.classList) {
-        existing.el.classList.remove('is-pulsing');
-        void existing.el.offsetWidth;
-        existing.el.classList.add('is-pulsing');
+    const sameExact = !existing.closing && existing.type === safeType && existing.msg === cleanMsg;
+    const sameKey = !existing.closing && slotKey && existing.key === slotKey;
+    if (sameExact || sameKey) {
+      existing.type = safeType;
+      existing.msg = cleanMsg;
+      if (existing.el) {
+        if (sameKey) {
+          existing.el.className = `toast-item toast-${safeType} ${durClass} show`;
+          existing.el.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
+          const icEl = existing.el.querySelector ? existing.el.querySelector('.toast-ic') : null;
+          const msgEl = existing.el.querySelector ? existing.el.querySelector('.toast-msg') : null;
+          const progEl = existing.el.querySelector ? existing.el.querySelector('.toast-prog') : null;
+          if (icEl) icEl.innerHTML = icon;
+          if (msgEl) msgEl.textContent = cleanMsg;
+          if (progEl && progEl.style) {
+            progEl.style.animation = 'none';
+            void progEl.offsetWidth;
+            progEl.style.animation = '';
+          }
+        }
+        if (existing.el.classList) {
+          existing.el.classList.remove('is-pulsing');
+          void existing.el.offsetWidth;
+          existing.el.classList.add('is-pulsing');
+        }
       }
       _scheduleToastAutoClose(existing, duration);
       return existing.id;
@@ -502,10 +655,10 @@ function showToast(msg, type = 'info', opts = {}) {
   }
 
   const id = 't_' + (++_toastSeq);
-  const icon = safeType === 'success' ? SVG.check : (safeType === 'error' ? SVG.error : (safeType === 'warn' ? SVG.warn : SVG.info));
   const item = document.createElement('div');
   item.className = `toast-item toast-${safeType} ${durClass}`;
   item.dataset.toastId = id;
+  if (slotKey) item.dataset.toastKey = slotKey;
   item.setAttribute('role', safeType === 'error' ? 'alert' : 'status');
   item.setAttribute('aria-atomic', 'true');
   item.innerHTML = `
@@ -516,6 +669,7 @@ function showToast(msg, type = 'info', opts = {}) {
 
   const rec = {
     id,
+    key: slotKey,
     type: safeType,
     msg: cleanMsg,
     el: item,

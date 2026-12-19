@@ -243,7 +243,7 @@ async function loadZoneSuggestions(btn) {
       if (wrap) {
         wrap.innerHTML = locs.length
           ? locs.slice(0, 40).map(l => `<button type="button" class="dash-row-btn" data-act="toggle-zone-chip" data-loc="${escapeHtml(l)}">${escapeHtml(l)}</button>`).join('')
-            + (locs.length > 40 ? `<span style="font-size:11.5px;color:var(--tx3)">+${locs.length - 40} lokasi lain (ketik langsung di kolom)</span>` : '')
+            + (locs.length > 40 ? `<span style="font-size:12px;color:var(--tx3)">+${locs.length - 40} lokasi lain (ketik langsung di kolom)</span>` : '')
           : `<span style="font-size:12px;color:var(--tx3)">Tidak ada daftar lokasi di master.</span>`;
       }
     } else if (res && !res.authExpired) {
@@ -298,7 +298,7 @@ function renderSamplingGudangPicker(first) {
   const curId = appState.currentAccount && appState.currentAccount.id;
   el.innerHTML = `<div style="font-size:12px;color:var(--tx2);margin:0 2px 8px">${first ? 'Pilih gudang yang akan dihitung:' : 'Ganti gudang:'}</div>` + list.map(a => `
     <div class="list-card" style="margin-bottom:8px;${a.id === curId ? 'border-color:var(--blue)' : ''}">
-      <button type="button" class="list-row" data-act="pick-gudang-sto" data-acc-id="${escapeHtml(a.id)}"><div class="list-row-tx"><div style="font-weight:700">${escapeHtml(a.name)}${a.id === curId ? ' ✓' : ''}</div><div style="font-size:11px;color:var(--tx3)">${escapeHtml(a.sheetName)}</div></div></button>
+      <button type="button" class="list-row" data-act="pick-gudang-sto" data-acc-id="${escapeHtml(a.id)}"><div class="list-row-tx"><div style="font-weight:700">${escapeHtml(a.name)}${a.id === curId ? ' ✓' : ''}</div><div style="font-size:12px;color:var(--tx3)">${escapeHtml(a.sheetName)}</div></div></button>
     </div>`).join('');
 }
 function toggleSamplingGudangPicker() {
@@ -832,7 +832,11 @@ function getRowHay(r) {
   }
   return h;
 }
-function invalidateGroups() { _grp = null; _matGrpCache = null; _binCountCache = null; _batchlessCache = null; }
+let _walkLokInfoCache = null, _walkLokInfoKey = '';
+function invalidateGroups() {
+  _grp = null; _matGrpCache = null; _binCountCache = null; _batchlessCache = null;
+  _walkLokInfoCache = null; _walkLokInfoKey = '';
+}
 function ensureGroupCaches(rows) {
   const useCache = !rows || rows === appState.rows;
   rows = rows || appState.rows || [];
@@ -1032,10 +1036,71 @@ function debounce(fn, ms) {
 }
 const SMP_PAGE = 80;
 let smpRenderLimit = SMP_PAGE;
-const _debouncedSamplingRender = debounce(() => renderSamplingList(), 200);
-function onSamplingSearchInput() { smpRenderLimit = SMP_PAGE; _debouncedSamplingRender(); }
-const debouncedRenderHistory = debounce(() => renderHistoryList(), 200);
-function loadMoreSampling() { smpRenderLimit += SMP_PAGE; renderSamplingList(); }
+let _smpLastGroups = null;
+let _smpShownCount = 0;
+let _smpSentinelObserver = null;
+let _smpSearchTimer = null;
+function onSamplingSearchInput() {
+  smpRenderLimit = SMP_PAGE;
+  clearTimeout(_smpSearchTimer);
+  const val = (document.getElementById('smp-search')?.value || '').trim();
+  if (!val) {
+    renderSamplingList({ searchOnly: true });
+    return;
+  }
+  _smpSearchTimer = setTimeout(() => {
+    _smpSearchTimer = null;
+    renderSamplingList({ searchOnly: true });
+  }, 160);
+}
+const debouncedRenderHistory = debounce(() => {
+  if (typeof resetHistoryRenderLimit === 'function') resetHistoryRenderLimit();
+  renderHistoryList();
+}, 180);
+function disconnectSamplingSentinel() {
+  if (_smpSentinelObserver) {
+    try { _smpSentinelObserver.disconnect(); } catch (e) { reportLocalError('smp_sentinel_disconnect', e); }
+    _smpSentinelObserver = null;
+  }
+}
+function observeSamplingSentinel() {
+  disconnectSamplingSentinel();
+  if (typeof IntersectionObserver !== 'function') return;
+  const sentinel = document.getElementById('smp-load-more-sentinel');
+  if (!sentinel) return;
+  _smpSentinelObserver = new IntersectionObserver((entries) => {
+    if (entries && entries.some(e => e.isIntersecting)) {
+      loadMoreSampling();
+    }
+  }, { root: null, rootMargin: '280px 0px', threshold: 0 });
+  _smpSentinelObserver.observe(sentinel);
+}
+function loadMoreSampling() {
+  const el = document.getElementById('sampling-list');
+  if (el && !walkMode && Array.isArray(_smpLastGroups) && _smpShownCount > 0 && _smpShownCount < _smpLastGroups.length) {
+    const sentinel = document.getElementById('smp-load-more-sentinel');
+    if (sentinel && sentinel.parentElement === el) {
+      const nextEnd = Math.min(_smpLastGroups.length, _smpShownCount + SMP_PAGE);
+      const chunkHtml = _smpLastGroups.slice(_smpShownCount, nextEnd)
+        .map((group, gi) => renderGroupRow(group, _smpShownCount + gi + 1))
+        .join('');
+      sentinel.insertAdjacentHTML('beforebegin', chunkHtml);
+      _smpShownCount = nextEnd;
+      smpRenderLimit = Math.max(smpRenderLimit, nextEnd);
+      if (_smpShownCount >= _smpLastGroups.length) {
+        disconnectSamplingSentinel();
+        sentinel.remove();
+      } else {
+        const btn = sentinel.querySelector('button[data-act="load-more-sampling"]');
+        const rem = _smpLastGroups.length - _smpShownCount;
+        if (btn) btn.textContent = `Muat ${Math.min(SMP_PAGE, rem)} lagi (${_smpShownCount} dari ${_smpLastGroups.length} item)`;
+      }
+      return;
+    }
+  }
+  smpRenderLimit += SMP_PAGE;
+  renderSamplingList();
+}
 
 let expandedGroups = new Set();
 
@@ -1458,15 +1523,6 @@ function findRowsByTagQuery(rows, query, includeAllTagged) {
   const qToks = rawQ ? rawQ.split(/\s+/).filter(Boolean) : [];
   if (!qToks.length && !includeAllTagged) return [];
 
-  const binTotals = new Map();
-  const binSeen = new Map();
-  for (let i = 0; i < rows.length; i++) {
-    const r = rows[i];
-    if (!r) continue;
-    const bk = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
-    binTotals.set(bk, (binTotals.get(bk) || 0) + 1);
-  }
-
   const scoreTags = (tags) => {
     if (!qToks.length) return 0;
     let totalScore = 0;
@@ -1487,19 +1543,19 @@ function findRowsByTagQuery(rows, query, includeAllTagged) {
   };
 
   const out = [];
+  const needBinMeta = new Set();
   for (let i = 0; i < rows.length; i++) {
     const r = rows[i];
     if (!r) continue;
-    const bk = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
-    const binTotal = binTotals.get(bk) || 1;
-    const binPos = (binSeen.get(bk) || 0) + 1;
-    binSeen.set(bk, binPos);
+    const hasOpSubs = Array.isArray(r.operators) && r.operators.length > 1;
+    const hasRecSubs = Array.isArray(r.countRecords) && r.countRecords.length > 1;
+    if (!r.tagNo && !hasOpSubs && !hasRecSubs) continue;
 
-    const activeOps = Array.isArray(r.operators) ? r.operators.filter(o => o && !o.del) : [];
+    const activeOps = hasOpSubs ? r.operators.filter(o => o && !o.del) : [];
     const subSource = activeOps.length > 1
       ? activeOps
-      : ((Array.isArray(r.countRecords) && r.countRecords.length > 1) ? r.countRecords : []);
-    const taggedSubs = subSource.filter(sub => sub && parseTagTokens(sub.tagNo).length > 0);
+      : (hasRecSubs ? r.countRecords : []);
+    const taggedSubs = subSource.length > 1 ? subSource.filter(sub => sub && parseTagTokens(sub.tagNo).length > 0) : [];
 
     if (taggedSubs.length > 0 && subSource.length > 1) {
       subSource.forEach((sub, subIdx) => {
@@ -1527,13 +1583,36 @@ function findRowsByTagQuery(rows, query, includeAllTagged) {
     if (!tags.length) continue;
     const sc = scoreTags(tags);
     if (sc < 0) continue;
+    const bk = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+    needBinMeta.add(bk);
     out.push({
       r,
       idx: i,
       tags,
       score: sc,
-      itemLabel: binTotal > 1 ? `Item #${binPos}/${binTotal}` : ''
+      _bk: bk,
+      itemLabel: ''
     });
+  }
+  if (needBinMeta.size) {
+    const binTotals = new Map();
+    const binPosByIdx = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const r = rows[i];
+      if (!r) continue;
+      const bk = shKeyOf(r['Material Code'], r['Batch'] || '', r['Lokasi'] || '');
+      if (!needBinMeta.has(bk)) continue;
+      const pos = (binTotals.get(bk) || 0) + 1;
+      binTotals.set(bk, pos);
+      binPosByIdx.set(i, pos);
+    }
+    for (let k = 0; k < out.length; k++) {
+      const it = out[k];
+      if (!it._bk) continue;
+      const tot = binTotals.get(it._bk) || 1;
+      if (tot > 1) it.itemLabel = `Item #${binPosByIdx.get(it.idx) || 1}/${tot}`;
+      delete it._bk;
+    }
   }
   out.sort((a, b) => {
     if (b.score !== a.score) return b.score - a.score;
@@ -1805,22 +1884,33 @@ function updateSamplingStatsUi(rows) {
   }
 }
 
-function renderSamplingList() {
+function renderSamplingList(opts) {
+  const searchOnly = !!(opts && opts.searchOnly);
   const el = document.getElementById('sampling-list');
   const rows = appState.rows || [];
-  updateSamplingStatsUi(rows);
-  populateLokasiFilter(rows);
-  populateKategoriFilter(rows);
-  renderZoneStrip(rows);
-  refreshTagLookupUi(rows);
+  if (!searchOnly) {
+    updateSamplingStatsUi(rows);
+    populateLokasiFilter(rows);
+    populateKategoriFilter(rows);
+    renderZoneStrip(rows);
+    refreshTagLookupUi(rows);
+  }
   const f = getSamplingFilters();
   const { indexed, groups: baseGroups } = buildSamplingGroups(rows, f);
   const infoEl = document.getElementById('smp-filter-info');
   if (infoEl) infoEl.dataset.shown = f.search ? `${baseGroups.length} item (${indexed.length} baris) cocok` : '';
-  updateWalkToggleUi();
-  refreshScopedUi(rows, f, { indexed, baseGroups });
+  if (!searchOnly) {
+    updateWalkToggleUi();
+    refreshScopedUi(rows, f, { indexed, baseGroups });
+  }
 
-  if (walkMode) { renderWalkView(el); return; }
+  if (walkMode) {
+    disconnectSamplingSentinel();
+    _smpLastGroups = null;
+    _smpShownCount = 0;
+    renderWalkView(el);
+    return;
+  }
   el.dataset.walk = '';
 
   const { gm, batchlessCodes } = ensureGroupCaches(rows);
@@ -1833,7 +1923,9 @@ function renderSamplingList() {
   } else if (smpStatusFilter === 'tagged') {
     allGroups = allGroups.filter(g => g.some(({ r }) => parseTagTokens(r.tagNo).length > 0));
   }
+  _smpLastGroups = allGroups;
   const shown = allGroups.slice(0, smpRenderLimit);
+  _smpShownCount = shown.length;
   let html = shown.map((group, gi) => renderGroupRow(group, gi + 1)).join('');
   if (!allGroups.length && rows.length) {
     const msg = smpStatusFilter === 'pending' ? 'Semua item sudah dihitung'
@@ -1848,9 +1940,11 @@ function renderSamplingList() {
     });
   }
   if (allGroups.length > shown.length) {
-    html += `<div style="padding:10px 0 16px"><button type="button" class="btn btn-secondary" style="width:100%" data-act="load-more-sampling">Muat ${Math.min(SMP_PAGE, allGroups.length - shown.length)} lagi (${shown.length} dari ${allGroups.length} item)</button></div>`;
+    html += `<div id="smp-load-more-sentinel" style="padding:10px 0 16px"><button type="button" class="btn btn-secondary" style="width:100%" data-act="load-more-sampling">Muat ${Math.min(SMP_PAGE, allGroups.length - shown.length)} lagi (${shown.length} dari ${allGroups.length} item)</button></div>`;
   }
   el.innerHTML = html;
+  if (allGroups.length > shown.length) observeSamplingSentinel();
+  else disconnectSamplingSentinel();
 }
 
 // ====== INPUT CEPAT DI BARIS ======
@@ -2105,15 +2199,45 @@ function walkCodeIndex() {
   const rows = appState.rows || [];
   if (_walkIdxCache && _walkIdxRef === rows && _walkIdxLen === rows.length) return _walkIdxCache;
   const m = new Map();
-  rows.forEach(r => {
-    const c = String(r['Material Code'] || '').trim();
-    if (!c) return;
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    const c = String((r && r['Material Code']) || '').trim();
+    if (!c) continue;
     const k = c.toLowerCase();
-    if (!m.has(k)) m.set(k, { code: c, name: r['Material Name'] || '', spek: r['Spesifikasi'] || '', unit: r['Unit'] || '', supplier: r['Supplier'] || '',
-      hay: `${c} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''}`.toLowerCase() });
-  });
+    if (!m.has(k)) {
+      m.set(k, {
+        code: c,
+        codeLow: k,
+        name: r['Material Name'] || '',
+        spek: r['Spesifikasi'] || '',
+        unit: r['Unit'] || '',
+        supplier: r['Supplier'] || '',
+        hay: `${c} ${r['Material Name'] || ''} ${r['Spesifikasi'] || ''}`.toLowerCase()
+      });
+    }
+  }
   _walkIdxCache = [...m.values()]; _walkIdxRef = rows; _walkIdxLen = rows.length;
   return _walkIdxCache;
+}
+function getWalkLokInfo(focusLok) {
+  if (!focusLok) return new Map();
+  const rows = appState.rows || [];
+  const key = `${rows.length}\u0001${focusLok}`;
+  if (_walkLokInfoCache && _walkLokInfoKey === key) return _walkLokInfoCache;
+  const lokInfo = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r || rakKey(r) !== focusLok) continue;
+    const ck = wkNorm(r['Material Code']);
+    if (!ck) continue;
+    let cur = lokInfo.get(ck);
+    if (!cur) { cur = { pending: false, counted: false }; lokInfo.set(ck, cur); }
+    if (hasStokValue(r.stokFisik)) cur.counted = true;
+    else cur.pending = true;
+  }
+  _walkLokInfoCache = lokInfo;
+  _walkLokInfoKey = key;
+  return lokInfo;
 }
 
 function renderWalkView(el) {
@@ -2134,6 +2258,9 @@ function renderWalkEntry() {
       <div class="wk-search-wrap">
         <span class="wk-search-ic" aria-hidden="true"><svg class="ic" viewBox="0 0 24 24"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M20 20l-4.8-4.8"/></svg></span>
         <input type="text" id="wk-q" aria-label="Cari item yang ditemukan" class="wk-in wk-search-in" placeholder="Ketik kode / nama / spesifikasi / No Tag..." autocomplete="off" data-input="walk-search">
+        <button type="button" class="btn-scan wk-scan-btn" id="wk-scan-btn" data-act="scan-open" data-target="walk" aria-label="Scan barcode atau QR">
+          <svg class="ic" viewBox="0 0 24 24"><path d="M4 7V5a1 1 0 0 1 1-1h2M17 4h2a1 1 0 0 1 1 1v2M20 17v2a1 1 0 0 1-1 1h-2M7 20H5a1 1 0 0 1-1-1v-2"/><path d="M7 12h10"/></svg><span>Scan</span>
+        </button>
       </div>
       <div id="wk-sug"></div>
     </div>`;
@@ -2281,6 +2408,14 @@ function walkPickTagMatch(rowIdx) {
   jumpToTagRow(rowIdx);
 }
 
+let _walkSearchTimer = null;
+function onWalkSearchInput() {
+  clearTimeout(_walkSearchTimer);
+  const q = ($id('wk-q')?.value || '').trim();
+  if (!q) { walkSearch(); return; }
+  _walkSearchTimer = setTimeout(() => { _walkSearchTimer = null; walkSearch(); }, 140);
+}
+
 function walkSearch() {
   const q = ($id('wk-q')?.value || '').trim().toLowerCase();
   const sug = $id('wk-sug');
@@ -2288,31 +2423,31 @@ function walkSearch() {
   if (!q) { _walkSug = []; sug.innerHTML = ''; return; }
   const tagMatches = findRowsByTagQuery(appState.rows || [], q, false).slice(0, 6);
   const toks = q.split(/\s+/);
-  const all = walkCodeIndex().filter(it => toks.every(t => it.hay.includes(t)));
-  const focusLok = walkGuidedLok || (walkLok ? rakKey({ Lokasi: walkLok }) : '');
-  const lokInfo = new Map();
-  if (focusLok) {
-    (appState.rows || []).forEach(r => {
-      if (rakKey(r) !== focusLok) return;
-      const ck = wkNorm(r['Material Code']);
-      if (!ck) return;
-      const cur = lokInfo.get(ck) || { pending: false, counted: false };
-      if (hasStokValue(r.stokFisik)) cur.counted = true;
-      else cur.pending = true;
-      lokInfo.set(ck, cur);
-    });
+  const idxList = walkCodeIndex();
+  const all = [];
+  for (let i = 0; i < idxList.length; i++) {
+    const it = idxList[i];
+    let ok = true;
+    for (let t = 0; t < toks.length; t++) {
+      if (!it.hay.includes(toks[t])) { ok = false; break; }
+    }
+    if (ok) all.push(it);
   }
+  const focusLok = walkGuidedLok || (walkLok ? rakKey({ Lokasi: walkLok }) : '');
+  const lokInfo = getWalkLokInfo(focusLok);
   all.sort((a, b) => {
-    const exactDiff = Number(b.code.toLowerCase() === q) - Number(a.code.toLowerCase() === q);
+    const aLow = a.codeLow || a.code.toLowerCase();
+    const bLow = b.codeLow || b.code.toLowerCase();
+    const exactDiff = Number(bLow === q) - Number(aLow === q);
     if (exactDiff) return exactDiff;
     if (focusLok) {
-      const ia = lokInfo.get(a.code.toLowerCase());
-      const ib = lokInfo.get(b.code.toLowerCase());
+      const ia = lokInfo.get(aLow);
+      const ib = lokInfo.get(bLow);
       const ra = ia ? (ia.pending ? 2 : 1) : 0;
       const rb = ib ? (ib.pending ? 2 : 1) : 0;
       if (ra !== rb) return rb - ra;
     }
-    return (Number(a.code.toLowerCase().startsWith(q)) ? -1 : 0) - (Number(b.code.toLowerCase().startsWith(q)) ? -1 : 0);
+    return (aLow.startsWith(q) ? -1 : 0) - (bLow.startsWith(q) ? -1 : 0);
   });
   _walkSug = all.slice(0, 8);
   const tagSugHtml = tagMatches.map(m => {
@@ -2336,7 +2471,7 @@ function walkSearch() {
   }
   const focusLabel = focusLok ? rakLabel(focusLok) : '';
   const masterSugHtml = _walkSug.map((it, n) => {
-    const li = focusLok ? lokInfo.get(it.code.toLowerCase()) : null;
+    const li = focusLok ? lokInfo.get(it.codeLow || it.code.toLowerCase()) : null;
     const tagHtml = li ? `<span class="wk-sug-tag${!li.pending ? ' done' : ''}">di ${escapeHtml(focusLabel)}${li.pending ? ' (belum)' : ' ✓'}</span>` : '';
     return `<button type="button" class="wk-sug" data-act="walk-pick" data-idx="${n}">
       <div class="wk-sug-top"><b class="wk-sug-code">${escapeHtml(it.code)}</b>${tagHtml}</div>
@@ -2557,7 +2692,8 @@ async function walkSave() {
   const walkVar = g ? classifyVariance(g.fisik, g.sistem) : null;
   const walkNeedWarn = !isSessionBlind() && walkVar && walkVar.needRecount && walkVar.selisih > 0;
   playTxSound(walkNeedWarn ? 'warn' : 'count', 'walk-add');
-  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${fmtNumId(g ? g.fisik : qty)}`, 'success');
+  if (typeof dismissToastByKey === 'function') dismissToastByKey('scan');
+  showToast(`${code}${batch ? ' · ' + batch : ''}${tagNo ? ' · Tag ' + tagNo : ''}: ${msg} · Total ${fmtNumId(g ? g.fisik : qty)}`, 'success', { key: 'tx', duration: 2000 });
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('walk_save_focus', e); } }, 50);
 }
 
@@ -2758,7 +2894,7 @@ function walkEditTag(i, rawVal, el) {
     invalidateTagIndex();
     shPersistQueue(); shScheduleSnapSave(); shSchedulePush(); shRebuild(); shRenderBar();
     renderWalkLog();
-    showToast(formatted ? `No Tag disimpan: ${formatted}` : 'No Tag dikosongkan', 'success');
+    showToast(formatted ? `No Tag disimpan: ${formatted}` : 'No Tag dikosongkan', 'success', { key: 'tx', duration: 1800 });
     return;
   }
   const j = (el && el.dataset && el.dataset.idx !== undefined) ? Number(el.dataset.idx) : i;
@@ -2769,7 +2905,7 @@ function walkEditTag(i, rawVal, el) {
     const cf = findTagConflict(formatted, j);
     if (cf) {
       if (el) el.value = r.tagNo || '';
-      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}`, 'error');
+      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}`, 'error', { key: 'tx-err' });
       return;
     }
     r.tagNo = formatted;
@@ -2780,7 +2916,7 @@ function walkEditTag(i, rawVal, el) {
   invalidateRowHay(r);
   if (el) el.value = r.tagNo || '';
   scheduleAutosave();
-  showToast(r.tagNo ? `No Tag disimpan: ${r.tagNo}` : 'No Tag dikosongkan', 'success');
+  showToast(r.tagNo ? `No Tag disimpan: ${r.tagNo}` : 'No Tag dikosongkan', 'success', { key: 'tx', duration: 1800 });
 }
 
 function walkClearRow(i, el) {
@@ -3193,16 +3329,17 @@ function addNewBatchForGroup(anchorIdx) {
   });
   expandedGroups.add(gk);
   const filterEl = document.getElementById('smp-filter-lokasi');
+  let filterReset = false;
   if (filterEl && filterEl.value && (!prefillLok || filterEl.value !== prefillLok)) {
     filterEl.value = '';
-    showToast('Filter Lokasi direset otomatis biar batch baru kelihatan', 'success');
+    filterReset = true;
   }
   invalidateGroups();
   invalidateTagIndex();
   renderSamplingList();
   scheduleAutosave();
   setTimeout(() => { (document.getElementById(`smp-batch-${newIdx}`) || document.getElementById(`smp-input-${newIdx}`))?.focus(); }, 60);
-  showToast('Batch baru ditambahkan — isi Batch, Lokasi, dan stok fisiknya', 'success');
+  showToast(filterReset ? 'Batch baru ditambahkan · Filter lokasi dibuka' : 'Batch baru ditambahkan — isi Batch, Lokasi & Qty', 'success', { key: 'tx', duration: 2200 });
 }
 
 function splitItemTagRow(anchorIdx) {
@@ -3315,7 +3452,7 @@ function saveNewItem() {
     refreshTagLookupUi(appState.rows || []);
     renderWalkLog(); shUpdateStats(); scheduleIraRefresh();
     playTxSound('count', 'new-item');
-    showToast('Item baru tercatat di sesi bersama', 'success');
+    showToast('Item baru tercatat di sesi bersama', 'success', { key: 'tx', duration: 2200 });
     return;
   }
   const newItemRow = {
@@ -3346,7 +3483,7 @@ function saveNewItem() {
   renderSamplingList();
   scheduleAutosave();
   playTxSound('count', 'new-item');
-  showToast('Item baru ditambahkan ke sesi (otomatis tersimpan)', 'success');
+  showToast('Item baru ditambahkan ke sesi (otomatis tersimpan)', 'success', { key: 'tx', duration: 2200 });
 }
 
 function toggleItemGroup(anchorIdx) {
@@ -3711,6 +3848,7 @@ function saveItemNow(idx) {
   clearTimeout(_localTimer);
   clearTimeout(samplingSaveTimer);
   _savePending = false;
+  if (typeof unlockTxAudio === 'function' && isSoundEnabled()) unlockTxAudio();
   hapticTap(8);
   const setLbl = (tx) => { const el = document.getElementById(`smp-savebtn-${idx}`); if (el) el.textContent = tx; };
   setLbl('Menyimpan...');
@@ -3728,7 +3866,7 @@ function saveItemNow(idx) {
       }
     }
     else if (data && data.tooLarge) { setLbl('Terlalu besar ⚠'); playTxSound('error', 'save-err'); }
-    else if (data && data.authExpired) setLbl('Login ulang ⚠');
+    else if (data && data.authExpired) { setLbl('Login ulang ⚠'); playTxSound('error', 'save-auth'); }
     else { setLbl('Di HP, belum sinkron'); playTxSound('info', 'save-local-' + idx); }
     setTimeout(() => setLbl('Simpan'), 2500);
   });
@@ -3992,7 +4130,7 @@ function saveSamplingSession(status, silent, localOnly) {
       return data;
     }
     if (statusEl) {
-      if (data.ok) statusEl.innerHTML = `<div class="settings-status success" style="font-size:11px">${SVG.check}<span>Tersimpan ${new Date().toLocaleTimeString('id-ID')}</span></div>`;
+      if (data.ok) statusEl.innerHTML = `<div class="settings-status success" style="font-size:12px">${SVG.check}<span>Tersimpan ${new Date().toLocaleTimeString('id-ID')}</span></div>`;
       else statusEl.innerHTML = `<div class="settings-status error">${SVG.error}<span>Gagal simpan: ${escapeHtml(data.error)}</span></div>`;
     }
     return data;
@@ -4296,9 +4434,24 @@ async function shFlush() {
   shRenderBar();
 }
 
-function shPollDelay() { const n = (SH.parts || []).filter(p => p.ago < 120).length; return n <= 3 ? 5000 : (n <= 5 ? 8000 : 10000); }
+function shPollDelay() {
+  const n = (SH.parts || []).filter(p => p.ago < 120).length;
+  const base = n <= 3 ? 5000 : (n <= 5 ? 8000 : 10000);
+  const fail = SH.pollFail || 0;
+  return fail > 0 ? Math.min(30000, base * Math.pow(2, Math.min(3, fail - 1))) : base;
+}
+function shStopPoll() {
+  if (typeof SH !== 'undefined' && SH && SH.pollT) {
+    clearTimeout(SH.pollT);
+    SH.pollT = null;
+  }
+}
 function shSchedulePoll(ms) {
   if (!SH) return;
+  if (document.hidden || navigator.onLine === false || !appState.auth.token || SH.status !== 'shared') {
+    shStopPoll();
+    return;
+  }
   clearTimeout(SH.pollT);
   SH.pollT = setTimeout(shPoll, ms === undefined ? shPollDelay() : ms);
 }
@@ -4315,7 +4468,7 @@ function shMerge(list) {
 async function shPoll() {
   if (!SH) return;
   if (SH.polling) return;
-  if (document.hidden || navigator.onLine === false || !appState.auth.token || SH.status !== 'shared') { shSchedulePoll(); return; }
+  if (document.hidden || navigator.onLine === false || !appState.auth.token || SH.status !== 'shared') { shStopPoll(); return; }
   const sid = SH.sid;
   SH.polling = true;
   let d;
@@ -4328,6 +4481,7 @@ async function shPoll() {
   if (!SH || SH.sid !== sid) return;
   SH.polling = false;
   if (d && d.ok) {
+    SH.pollFail = 0;
     SH.lastSync = Date.now();
     if (d.participants) { SH.parts = d.participants; shSyncMyDoneFromParts(SH.parts); }
     if (d.creator) SH.creator = d.creator;
@@ -4337,6 +4491,9 @@ async function shPoll() {
     if (changed) { shApplyChange(); shScheduleSnapSave(); }
     if (d.status === 'final' && SH.status === 'shared') { shOnClosedByOther(); return; }
   } else if (d && d.code === 'NOT_FOUND') { shOnAborted(); return; }
+  else if (!(d && d.authExpired)) {
+    SH.pollFail = (SH.pollFail || 0) + 1;
+  }
   shRenderBar();
   shSchedulePoll();
 }
@@ -4501,7 +4658,8 @@ function shWalkSave(batch, lok, qty, tagNo) {
   const shWalkVar = g ? classifyVariance(g.fisik, g.sistem) : null;
   const shWalkNeedWarn = !isSessionBlind() && shWalkVar && shWalkVar.needRecount && shWalkVar.selisih > 0;
   playTxSound(shWalkNeedWarn ? 'warn' : 'count', 'sh-walk-save');
-  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg}. Total semua ${g && g.batchless ? 'batch & lokasi' : 'lokasi'} = ${fmtNumId(g ? g.fisik : qty)}`, 'success');
+  if (typeof dismissToastByKey === 'function') dismissToastByKey('scan');
+  showToast(`${code}${batch ? ' · ' + batch : ''}: ${msg} · Total ${fmtNumId(g ? g.fisik : qty)}`, 'success', { key: 'tx', duration: 2000 });
   setTimeout(() => { try { $id('wk-q')?.focus(); } catch (e) { reportLocalError('sh_walk_focus', e); } }, 50);
 }
 
@@ -5002,6 +5160,7 @@ async function sharedFinish(btn) {
     showToast('Hanya Admin yang dapat menyelesaikan Sesi Bersama', 'error');
     return;
   }
+  if (typeof unlockTxAudio === 'function' && isSoundEnabled()) unlockTxAudio(true);
   const label = btn ? btn.innerHTML : '';
   const setBtn = (t) => { if (btn) { btn.disabled = !!t; btn.innerHTML = t ? `${SVG.loader}<span>${t}</span>` : label; } };
   setBtn('Menyinkronkan...');
@@ -5166,8 +5325,8 @@ function shOnClosedByOther() {
     updatedAt: finTs || new Date().toISOString()
   };
   shStop();
-  playTxSound('done', 'sh-closed-other');
-  showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success');
+  playTxSound(pend ? 'error' : 'done', 'sh-closed-other');
+  showToast(`Sesi bersama diselesaikan oleh ${who}${pend ? ' — ' + pend + ' hitungan Anda belum terkirim' : ''}`, pend ? 'error' : 'success', pend ? { silentSound: true } : {});
   renderSamplingResult(finTs);
 }
 
@@ -5541,20 +5700,20 @@ function applyMultiLocResult() {
     const needWarn = !isSessionBlind() && classifyRow(appState.rows[idx]).needRecount;
     if (playTxSound(needWarn ? 'warn' : 'count', 'calc-multi-' + idx)) _rowSoundAt.set(appState.rows[idx], Date.now());
   }
-  showToast(`Stok fisik diisi: ${total} (dari ${validRows.length} lokasi)`, 'success');
+  showToast(`Stok fisik diisi: ${total} (${validRows.length} lokasi)`, 'success', { key: 'tx', duration: 2000 });
 }
 
 function applyCalcResult(target) {
   calcEquals();
-  if (calcHadError) { showToast('Hitungan belum lengkap/tidak valid — cek lagi angkanya', 'error'); return; }
+  if (calcHadError) { showToast('Hitungan belum lengkap/tidak valid — cek lagi angkanya', 'error', { key: 'tx-err' }); return; }
   const val = Number(calcExpr);
-  if (isNaN(val)) { showToast('Hasil kalkulator tidak valid', 'error'); return; }
-  if (val < 0) { showToast('Hasil negatif tidak bisa jadi stok fisik — cek lagi hitungannya', 'error'); return; }
+  if (isNaN(val)) { showToast('Hasil kalkulator tidak valid', 'error', { key: 'tx-err' }); return; }
+  if (val < 0) { showToast('Hasil negatif tidak bisa jadi stok fisik — cek lagi hitungannya', 'error', { key: 'tx-err' }); return; }
 
   if (target === 'packCount') {
     document.getElementById('calc-pack-count').value = val;
     updatePackCalc();
-    showToast(`Jumlah kemasan diisi: ${val}`, 'success');
+    showToast(`Jumlah kemasan diisi: ${val}`, 'success', { key: 'tx', duration: 1800 });
     return;
   }
 
@@ -5564,7 +5723,7 @@ function applyCalcResult(target) {
     walkCalcNoteDraft = calcNoteDraft || '';
     closeCalcModal();
     hapticTap(10);
-    showToast(`Qty fisik diisi: ${val}`, 'success');
+    showToast(`Qty fisik diisi: ${val}`, 'success', { key: 'tx', duration: 1800 });
     setTimeout(() => { try { qEl?.focus(); } catch (e) { reportLocalError('apply_calc_focus', e); } }, 60);
     return;
   }
@@ -5593,7 +5752,7 @@ function applyCalcResult(target) {
     }
     closeCalcModal();
     hapticTap(10);
-    showToast(`Stok fisik diisi: ${val}`, 'success');
+    showToast(`Stok fisik diisi: ${val}`, 'success', { key: 'tx', duration: 1800 });
     return;
   }
 
@@ -5615,7 +5774,7 @@ function applyCalcResult(target) {
     const needWarn = !isSessionBlind() && classifyRow(appState.rows[idx]).needRecount;
     if (playTxSound(needWarn ? 'warn' : 'count', 'calc-apply-' + idx)) _rowSoundAt.set(appState.rows[idx], Date.now());
   }
-  showToast(`Stok fisik diisi: ${val}`, 'success');
+  showToast(`Stok fisik diisi: ${val}`, 'success', { key: 'tx', duration: 1800 });
 }
 
 // ====== DIALOG KONFIRMASI ======
@@ -5748,6 +5907,7 @@ async function finishSampling(triggerBtn) {
   if (choice === 'extra') { smpStatusFilter = sm.pending > 0 ? 'pending' : 'recount'; smpRenderLimit = SMP_PAGE; renderSamplingList(); return; }
   if (choice !== 'ok') return;
 
+  if (typeof unlockTxAudio === 'function' && isSoundEnabled()) unlockTxAudio(true);
   if (btn) { btn.disabled = true; btn.innerHTML = `${SVG.loader}<span>Menyimpan...</span>`; }
   markFinalSid(appState.sessionId);
   const data = await saveSamplingSession('final', false);
@@ -5783,3 +5943,438 @@ async function finishSampling(triggerBtn) {
   }
   if (btn) { btn.disabled = false; btn.innerHTML = `<svg class="ic" viewBox="0 0 24 24"><path d="M8 12.5l2.7 2.7L16.5 9"/></svg>Selesai STO`; }
 }
+
+// ====== OFFLINE BARCODE & QR SCANNER (ANDROID CHROME / BARCODEDETECTOR) ======
+const SCAN_FORMATS = ['code_128', 'ean_13', 'qr_code'];
+const _scanState = {
+  open: false,
+  seq: 0,
+  target: 'list',
+  stream: null,
+  track: null,
+  detector: null,
+  timerId: 0,
+  detecting: false,
+  starting: false,
+  torchOn: false,
+  torchSupported: false,
+  lastRaw: '',
+  lastAt: 0
+};
+
+function normalizeScannedCode(raw) {
+  return String(raw || '')
+    .replace(/[\r\n\t]+/g, ' ')
+    .trim()
+    .replace(/\s+/g, ' ');
+}
+
+function setScanStatus(msg, tone) {
+  const el = $id('scan-status');
+  if (!el) return;
+  el.textContent = msg || '';
+  el.className = 'scan-status' + (tone ? ' is-' + tone : '');
+}
+
+function setScanPlaceholder(show, msg) {
+  const ph = $id('scan-placeholder');
+  const txt = $id('scan-placeholder-text');
+  if (ph) ph.hidden = !show;
+  if (txt && msg !== undefined) txt.textContent = msg;
+}
+
+function syncScanBeepUi() {
+  const on = typeof isSoundEnabled === 'function' ? isSoundEnabled() : true;
+  const btn = $id('scan-beep-btn');
+  const lbl = $id('scan-beep-label');
+  if (btn) {
+    btn.setAttribute('aria-pressed', on ? 'true' : 'false');
+    btn.classList.toggle('is-active', on);
+  }
+  if (lbl) lbl.textContent = on ? 'Bunyi: Aktif' : 'Bunyi: Senyap';
+}
+
+function syncScanTorchUi() {
+  const btn = $id('scan-torch-btn');
+  const lbl = $id('scan-torch-label');
+  if (!btn) return;
+  btn.disabled = !_scanState.torchSupported;
+  btn.setAttribute('aria-pressed', _scanState.torchOn ? 'true' : 'false');
+  btn.classList.toggle('is-active', _scanState.torchOn);
+  if (lbl) lbl.textContent = _scanState.torchOn ? 'Lampu: Nyala' : 'Lampu';
+}
+
+function toggleScanBeep() {
+  if (typeof isSoundEnabled === 'function' && typeof setSoundEnabled === 'function') {
+    setSoundEnabled(!isSoundEnabled(), true);
+  }
+  syncScanBeepUi();
+}
+
+async function toggleScanTorch() {
+  const track = _scanState.track;
+  if (!track || !_scanState.torchSupported || typeof track.applyConstraints !== 'function') return;
+  const next = !_scanState.torchOn;
+  try {
+    await track.applyConstraints({ advanced: [{ torch: next }] });
+    _scanState.torchOn = next;
+    syncScanTorchUi();
+  } catch (e) {
+    reportLocalError('scan_torch', e);
+    setScanStatus('Lampu kilat tidak dapat diaktifkan pada perangkat ini.', 'warn');
+  }
+}
+
+function stopScanCamera() {
+  if (_scanState.timerId) {
+    clearTimeout(_scanState.timerId);
+    _scanState.timerId = 0;
+  }
+  _scanState.detecting = false;
+  _scanState.starting = false;
+  const track = _scanState.track;
+  if (track && _scanState.torchOn && typeof track.applyConstraints === 'function') {
+    try { track.applyConstraints({ advanced: [{ torch: false }] }); } catch (e) { reportLocalError('scan_torch_off', e); }
+  }
+  if (_scanState.stream && typeof _scanState.stream.getTracks === 'function') {
+    _scanState.stream.getTracks().forEach(t => {
+      try { t.stop(); } catch (e) { reportLocalError('scan_track_stop', e); }
+    });
+  }
+  _scanState.stream = null;
+  _scanState.track = null;
+  _scanState.torchOn = false;
+  _scanState.torchSupported = false;
+  const vid = $id('scan-video');
+  if (vid) {
+    try { vid.pause(); } catch (e) { reportLocalError('scan_video_pause', e); }
+    vid.srcObject = null;
+  }
+  syncScanTorchUi();
+}
+
+function findScannedRowMatches(rows, code) {
+  const q = normalizeScannedCode(code).toLowerCase();
+  if (!q) return { tagMatches: [], exactCodeIndices: [], partialIndices: [] };
+  const tagMatches = typeof findRowsByTagQuery === 'function' ? findRowsByTagQuery(rows, q, false) : [];
+  const exactCodeIndices = [];
+  const partialIndices = [];
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i];
+    if (!r) continue;
+    const mc = String(r['Material Code'] || '').trim().toLowerCase();
+    const mn = String(r['Material Name'] || '').trim().toLowerCase();
+    const lok = String(r['Lokasi'] || '').trim().toLowerCase();
+    const tag = String(r.tagNo || '').trim().toLowerCase();
+    if (mc && mc === q) {
+      exactCodeIndices.push(i);
+    } else if ((mc && mc.includes(q)) || (mn && mn.includes(q)) || (lok && lok.includes(q)) || (tag && tag.includes(q))) {
+      partialIndices.push(i);
+    }
+  }
+  return { tagMatches, exactCodeIndices, partialIndices };
+}
+
+function _scanFeedback(hit) {
+  if (hit) {
+    hapticTap(16);
+    if (typeof playTxSound === 'function') playTxSound('count', 'scan-hit');
+  } else {
+    hapticTap(30);
+    if (typeof playTxSound === 'function') playTxSound('warn', 'scan-miss');
+  }
+}
+
+function applyScannedCode(rawCode, targetMode) {
+  const code = normalizeScannedCode(rawCode);
+  if (!code) return { ok: false, reason: 'empty' };
+  const mode = targetMode || (walkMode ? 'walk' : 'list');
+  const rows = appState.rows || [];
+  const q = code.toLowerCase();
+
+  const { tagMatches, exactCodeIndices, partialIndices } = findScannedRowMatches(rows, code);
+  const exactTagMatch = tagMatches.find(m => Array.isArray(m.tags) && m.tags.some(t => String(t || '').trim().toLowerCase() === q))
+    || (tagMatches.length === 1 ? tagMatches[0] : null);
+
+  if (mode === 'walk' || walkMode) {
+    if (exactTagMatch) {
+      _scanFeedback(true);
+      jumpToTagRow(exactTagMatch.idx);
+      showToast(`Tag ditemukan: ${code}`, 'info', { key: 'scan', duration: 1800 });
+      return { ok: true, action: 'open-tag', idx: exactTagMatch.idx, code };
+    }
+    walkSel = null;
+    renderWalkEntry();
+    const wkEl = $id('wk-q');
+    if (wkEl) wkEl.value = code;
+    walkSearch();
+    if (walkSel) {
+      _scanFeedback(true);
+      showToast(`Item dibuka: ${walkSel.code || code}`, 'info', { key: 'scan', duration: 1800 });
+      return { ok: true, action: 'open-item', code: walkSel.code || code };
+    }
+    if (_walkSug && _walkSug.length === 1) {
+      walkPick(0);
+      _scanFeedback(true);
+      showToast(`Item dibuka: ${walkSel ? walkSel.code : code}`, 'info', { key: 'scan', duration: 1800 });
+      return { ok: true, action: 'open-item', code: walkSel ? walkSel.code : code };
+    }
+    if (_walkSug && _walkSug.length > 1) {
+      _scanFeedback(true);
+      showToast(`Ditemukan ${_walkSug.length} hasil — pilih item di bawah`, 'info', { key: 'scan', duration: 2400 });
+      return { ok: true, action: 'search', count: _walkSug.length, code };
+    }
+    _scanFeedback(false);
+    if (wkEl) { try { wkEl.focus(); } catch (e) { reportLocalError('scan_walk_focus', e); } }
+    showToast(`Kode "${code}" tidak ditemukan di sesi ini`, 'warn', { key: 'scan', duration: 2800 });
+    return { ok: false, reason: 'not-found', code };
+  }
+
+  // Mode Daftar
+  const sEl = $id('smp-search');
+  const lEl = $id('smp-filter-lokasi');
+  const kEl = $id('smp-filter-kategori');
+  const hasAnyHit = !!(exactTagMatch || exactCodeIndices.length || partialIndices.length);
+  let filterCleared = false;
+  if (sEl) sEl.value = code;
+  if (hasAnyHit) {
+    if (lEl && lEl.value) { lEl.value = ''; filterCleared = true; }
+    if (kEl && kEl.value) { kEl.value = ''; filterCleared = true; }
+    if (smpStatusFilter !== 'all') { smpStatusFilter = 'all'; filterCleared = true; }
+  }
+  const fNote = filterCleared ? ' (filter aktif dibuka)' : '';
+  smpRenderLimit = SMP_PAGE;
+
+  if (exactTagMatch) {
+    _scanFeedback(true);
+    jumpToTagRow(exactTagMatch.idx);
+    showToast(`Tag ditemukan: ${code}${fNote}`, 'info', { key: 'scan', duration: 2000 });
+    return { ok: true, action: 'open-tag', idx: exactTagMatch.idx, code, filterCleared };
+  }
+  if (exactCodeIndices.length > 0) {
+    const pickIdx = exactCodeIndices.find(i => !hasStokValue(rows[i].stokFisik)) ?? exactCodeIndices[0];
+    _scanFeedback(true);
+    jumpToTagRow(pickIdx);
+    showToast(`Item dibuka: ${rows[pickIdx]['Material Code'] || code}${fNote}`, 'info', { key: 'scan', duration: 2000 });
+    return { ok: true, action: 'open-item', idx: pickIdx, code, filterCleared };
+  }
+  if (partialIndices.length === 1) {
+    _scanFeedback(true);
+    jumpToTagRow(partialIndices[0]);
+    showToast(`Item dibuka: ${rows[partialIndices[0]]['Material Code'] || code}${fNote}`, 'info', { key: 'scan', duration: 2000 });
+    return { ok: true, action: 'open-item', idx: partialIndices[0], code, filterCleared };
+  }
+
+  renderSamplingList();
+  if (partialIndices.length > 1) {
+    _scanFeedback(true);
+    showToast(`Ditemukan ${partialIndices.length} baris untuk "${code}"${fNote}`, 'info', { key: 'scan', duration: 2400 });
+    return { ok: true, action: 'search', count: partialIndices.length, code, filterCleared };
+  }
+  _scanFeedback(false);
+  showToast(`Kode "${code}" tidak ditemukan di sesi ini`, 'warn', { key: 'scan', duration: 2800 });
+  return { ok: false, reason: 'not-found', code, filterCleared: false };
+}
+
+function _scheduleScanFrame() {
+  if (!_scanState.open || !_scanState.detector || !_scanState.stream) return;
+  const seq = _scanState.seq;
+  _scanState.timerId = setTimeout(async () => {
+    if (!_scanState.open || _scanState.seq !== seq || _scanState.detecting) return;
+    const vid = $id('scan-video');
+    if (!vid || vid.readyState < 2) {
+      _scheduleScanFrame();
+      return;
+    }
+    _scanState.detecting = true;
+    try {
+      const codes = await _scanState.detector.detect(vid);
+      if (!_scanState.open || _scanState.seq !== seq) return;
+      if (Array.isArray(codes) && codes.length) {
+        const hit = codes.find(c => c && normalizeScannedCode(c.rawValue));
+        if (hit) {
+          const raw = normalizeScannedCode(hit.rawValue);
+          const now = Date.now();
+          if (raw && !(raw === _scanState.lastRaw && (now - _scanState.lastAt) < 1200)) {
+            _scanState.lastRaw = raw;
+            _scanState.lastAt = now;
+            const target = _scanState.target;
+            closeScanModal();
+            applyScannedCode(raw, target);
+            return;
+          }
+        }
+      }
+    } catch (e) {
+      reportLocalError('scan_detect', e);
+    } finally {
+      _scanState.detecting = false;
+    }
+    _scheduleScanFrame();
+  }, 140);
+}
+
+async function _buildBarcodeDetector() {
+  if (typeof BarcodeDetector === 'undefined') return null;
+  let formats = SCAN_FORMATS.slice();
+  if (typeof BarcodeDetector.getSupportedFormats === 'function') {
+    try {
+      const supported = await BarcodeDetector.getSupportedFormats();
+      if (Array.isArray(supported) && supported.length) {
+        const filtered = SCAN_FORMATS.filter(f => supported.includes(f));
+        if (filtered.length) formats = filtered;
+      }
+    } catch (e) {
+      reportLocalError('scan_formats', e);
+    }
+  }
+  return new BarcodeDetector({ formats });
+}
+
+async function startScanCamera() {
+  if (!_scanState.open || _scanState.starting) return;
+  stopScanCamera();
+  const seq = ++_scanState.seq;
+  const retryBtn = $id('scan-retry-btn');
+  if (retryBtn) retryBtn.hidden = true;
+
+  if (typeof navigator === 'undefined' || !navigator.mediaDevices || typeof navigator.mediaDevices.getUserMedia !== 'function') {
+    setScanPlaceholder(true, 'Kamera tidak tersedia');
+    setScanStatus('Browser tidak mendukung kamera. Gunakan Input Manual atau Scanner Bluetooth di bawah.', 'warn');
+    $id('scan-manual-input')?.focus();
+    return;
+  }
+
+  _scanState.starting = true;
+  let detector = null;
+  try {
+    detector = await _buildBarcodeDetector();
+  } catch (e) {
+    reportLocalError('scan_detector_init', e);
+  }
+  if (!_scanState.open || _scanState.seq !== seq) {
+    _scanState.starting = false;
+    return;
+  }
+  if (!detector) {
+    _scanState.starting = false;
+    setScanPlaceholder(true, 'BarcodeDetector tidak tersedia');
+    setScanStatus('Pemindai kamera bawaan aktif di Android Chrome. Gunakan Input Manual atau Scanner Bluetooth di bawah.', 'warn');
+    $id('scan-manual-input')?.focus();
+    return;
+  }
+
+  setScanPlaceholder(true, 'Membuka kamera...');
+  setScanStatus('Meminta akses kamera belakang...', '');
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({
+      video: {
+        facingMode: { ideal: 'environment' },
+        width: { ideal: 1280 },
+        height: { ideal: 720 }
+      },
+      audio: false
+    });
+    if (!_scanState.open || _scanState.seq !== seq) {
+      if (stream && typeof stream.getTracks === 'function') stream.getTracks().forEach(t => t.stop());
+      _scanState.starting = false;
+      return;
+    }
+    const vid = $id('scan-video');
+    if (vid) {
+      vid.srcObject = stream;
+      try { await vid.play(); } catch (e) { reportLocalError('scan_video_play', e); }
+    }
+    if (!_scanState.open || _scanState.seq !== seq) {
+      if (stream && typeof stream.getTracks === 'function') stream.getTracks().forEach(t => t.stop());
+      _scanState.starting = false;
+      return;
+    }
+    const track = stream.getVideoTracks()[0] || null;
+    let torchSupported = false;
+    if (track && typeof track.getCapabilities === 'function') {
+      try {
+        const caps = track.getCapabilities();
+        torchSupported = !!(caps && caps.torch);
+      } catch (e) {
+        reportLocalError('scan_torch_caps', e);
+      }
+    }
+    _scanState.stream = stream;
+    _scanState.track = track;
+    _scanState.detector = detector;
+    _scanState.torchSupported = torchSupported;
+    _scanState.torchOn = false;
+    _scanState.starting = false;
+    syncScanTorchUi();
+    setScanPlaceholder(false);
+    setScanStatus('Arahkan kamera ke barcode Code 128, EAN-13, atau QR Code.', 'ok');
+    _scheduleScanFrame();
+  } catch (e) {
+    if (_scanState.seq !== seq) return;
+    _scanState.starting = false;
+    reportLocalError('scan_camera_start', e);
+    const errName = e && e.name ? e.name : '';
+    let msg = 'Kamera gagal dibuka. Gunakan Input Manual atau Scanner Bluetooth di bawah.';
+    if (errName === 'NotAllowedError' || errName === 'PermissionDeniedError') {
+      msg = 'Izin kamera ditolak. Aktifkan izin kamera di browser atau gunakan Input Manual.';
+    } else if (errName === 'NotFoundError' || errName === 'DevicesNotFoundError') {
+      msg = 'Kamera tidak ditemukan pada perangkat ini. Gunakan Input Manual atau Scanner Bluetooth.';
+    } else if (errName === 'NotReadableError' || errName === 'TrackStartError') {
+      msg = 'Kamera sedang dipakai aplikasi lain. Tutup aplikasi tersebut lalu ketuk Coba Lagi.';
+    }
+    setScanPlaceholder(true, 'Kamera tidak aktif');
+    setScanStatus(msg, 'err');
+    if (retryBtn) retryBtn.hidden = false;
+    $id('scan-manual-input')?.focus();
+  }
+}
+
+function openScanModal(target) {
+  const modal = $id('modal-scanner');
+  if (!modal) return;
+  if (typeof unlockTxAudio === 'function' && isSoundEnabled()) unlockTxAudio(true);
+  _scanState.seq++;
+  _scanState.target = target === 'walk' ? 'walk' : (target === 'list' ? 'list' : (walkMode ? 'walk' : 'list'));
+  _scanState.open = true;
+  _scanState.lastRaw = '';
+  _scanState.lastAt = 0;
+  const manual = $id('scan-manual-input');
+  if (manual) manual.value = '';
+  syncScanBeepUi();
+  syncScanTorchUi();
+  modal.classList.add('open');
+  if (typeof resetModalScroll === 'function') resetModalScroll('modal-scanner');
+  if (typeof focusModalOnOpen === 'function') focusModalOnOpen('modal-scanner', '.modal-close');
+  startScanCamera();
+}
+
+function closeScanModal() {
+  const modal = $id('modal-scanner');
+  const wasOpen = _scanState.open || !!(modal && modal.classList && modal.classList.contains('open'));
+  const hadCamera = !!(_scanState.stream || _scanState.timerId || _scanState.starting);
+  if (!wasOpen && !hadCamera) return;
+  _scanState.seq++;
+  _scanState.open = false;
+  stopScanCamera();
+  if (wasOpen && modal) {
+    modal.classList.remove('open');
+    if (typeof restoreModalFocus === 'function') restoreModalFocus('modal-scanner');
+  }
+  if (typeof unlockTxAudio === 'function' && isSoundEnabled()) unlockTxAudio(false);
+}
+
+function submitScanManual() {
+  const inp = $id('scan-manual-input');
+  const code = normalizeScannedCode(inp ? inp.value : '');
+  if (!code) {
+    setScanStatus('Ketik atau pindai kode terlebih dahulu.', 'warn');
+    if (inp) inp.focus();
+    return;
+  }
+  const target = _scanState.target;
+  closeScanModal();
+  applyScannedCode(code, target);
+}
+
+

@@ -2319,8 +2319,8 @@ function renderLevel3Html(loc, opts) {
           <div class="dash-lvl3-rec-main">
             <div class="dash-lvl3-op">
               <b>${esc(rec.op || '-')}</b>
-              ${rec.isUnsynced ? `<span class="dash-st-chip warn">Belum sinkron</span>` : ''}
-              ${!isBlind && rec.recounted ? `<span class="dash-st-chip ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
+              ${rec.isUnsynced ? `<span class="dash-rec-flag is-warn">Belum sinkron</span>` : ''}
+              ${!isBlind && rec.recounted ? `<span class="dash-rec-flag is-ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
             </div>
             ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${metaParts.join(' · ')}</div>` : ''}
             ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
@@ -2340,14 +2340,14 @@ function renderLevel2Html(it, opts) {
   return `
     <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
       <div class="dash-lvl2-head">
-        <div>
+        <div class="dash-lvl2-head-info">
           <b>Distribusi Lokasi (${locs.length} rak)</b>
           <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`}</b></span>
           ${it.spesifikasi ? `<div class="dash-lvl2-spek">${esc(it.kode)} · ${esc(it.nama)} — <b>${esc(it.spesifikasi)}</b></div>` : ''}
         </div>
         <div class="dash-lvl2-acts">
           <button type="button" class="dash-row-btn" data-act="open-stock-card" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}" data-blind="${isBlind ? '1' : '0'}">Kartu Stok</button>
-          <button type="button" class="dash-row-btn" data-act="dash-cycle-sku" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}">Hitung / Cycle Count</button>
+          <button type="button" class="dash-row-btn" data-act="dash-cycle-sku" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}" title="Hitung / Cycle Count" aria-label="Hitung / Cycle Count ${esc(it.kode)}">Cycle Count</button>
         </div>
       </div>
       <div class="dash-lvl2-list">
@@ -2393,8 +2393,8 @@ function renderLevel2Html(it, opts) {
               <div class="dash-lvl2-loc-main">
                 <div class="dash-lvl2-loc-top">
                   <span class="dash-lvl2-loc-name">${esc(loc.lokasi)}</span>
-                  <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
-                  <span class="dash-lvl2-recs tnum">${recCount} catatan</span>
+                  <span class="dash-loc-st is-${stMeta.cls}">${esc(stMeta.short)}</span>
+                  <span class="dash-lvl2-recs tnum">· ${recCount} catatan</span>
                 </div>
                 ${splitItemsHtml}
                 ${batchLines ? `<div class="dash-lvl2-batch tnum">${batchLines}</div>` : ''}
@@ -2878,7 +2878,7 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
             ${isLive ? '<span class="dash-op-live-dot" aria-hidden="true"></span>' : ''}
             <span>${isLive ? 'Aktivitas Petugas Real-Time' : 'Ringkasan Aktivitas Petugas'}</span>
           </div>
-          <div class="dash-ops-panel-sub tnum"><b>${list.length}</b> petugas · <b>${fmtNumId(m.totalTx)}</b> transaksi · <b>${fmtNumId(m.totalRaks)}</b> rak${syncTime ? ` · Update ${esc(syncTime)}` : ''}</div>
+          <div class="dash-ops-panel-sub tnum"><b>${list.length}</b> petugas · <b>${fmtNumId(m.totalTx)}</b> transaksi · <b>${fmtNumId(m.totalRaks)}</b> rak${syncTime ? ` · Update ${esc(syncTime)}` : ''} · Ketuk kartu untuk filter</div>
         </div>
         <div class="dash-ops-panel-acts">
           ${isLive ? `<span class="dash-ops-live-badge"><span class="dash-op-live-dot" aria-hidden="true"></span>Real-time · 15 dtk</span>` : ''}
@@ -3244,19 +3244,20 @@ function renderDashboard(renderOpts) {
   const opFilteredItems = dashSortOpItems(covFilteredItems, f.sortBy, isBlind);
   _dash.lastFilteredOpItems = opFilteredItems;
 
+  const isAdminUser = !!(appState && appState.auth && appState.auth.role === 'admin');
   const kpi = sessionOpModel.kpis;
   const activeHeadSess = activeScopeSessions[0] || null;
   const hasAnyUnsynced = activeScopeSessions.some(s => s.hasLocalUnsynced) || kpi.unsyncedItems > 0;
   const scopeDesc = activeScopeMode === 'multi'
-    ? `Menampilkan: Gabungan ${activeScopeSessions.length} sesi`
+    ? `Gabungan ${activeScopeSessions.length} sesi`
     : (activeHeadSess
-      ? `Menampilkan: ${activeScopeMode === 'latest' ? 'Sesi Terakhir' : 'Sesi Dipilih'} (${activeHeadSess.status === 'shared' ? 'Bersama Live' : (activeHeadSess.status === 'draft' ? 'Draft' : 'Final')}) · ${dashFmtDateOnly(activeHeadSess.dateKey)} · ${activeHeadSess.operator || '-'}`
+      ? `${dashFmtDateOnly(activeHeadSess.dateKey)}${activeHeadSess.operator ? ' · ' + activeHeadSess.operator : ''}`
       : 'Belum ada sesi aktif');
 
   const topActionsHtml = `
     <select class="field-input dash-head-select" aria-label="Pilih gudang" data-change="dash-warehouse">${accOptionsHtml}</select>
     <button type="button" class="dash-hero-btn" data-act="dash-refresh">Perbarui</button>
-    <button type="button" class="dash-hero-btn primary" data-act="dash-copy" aria-label="Salin ringkasan STO" title="Salin ringkasan STO">Salin Ringkasan</button>`;
+    ${isAdminUser ? `<button type="button" class="dash-hero-btn primary" data-act="dash-copy" aria-label="Salin ringkasan STO" title="Salin ringkasan STO">Salin Ringkasan</button>` : ''}`;
 
   const sessStateChip = activeScopeMode === 'multi'
     ? 'Multi-Sesi'
@@ -3279,8 +3280,26 @@ function renderDashboard(renderOpts) {
   const iraBarCls = sessionIraVal === null ? 'info' : (sessionIraVal >= 98 ? 'ok' : 'warn');
   const kpiAnimKey = `${_dash.warehouseKey}|${activeScopeMode}|${activeScopeSessions.map(s => s.sessionId).join(',')}|${stoPct}|${binPct}|${sessionIraVal === null ? 'n' : sessionIraVal}`;
 
+  const thirdKpiCardHtml = !isAdminUser ? '' : (!isBlind ? `
+        <div class="dash-kpi-card">
+          <div>
+            <div class="dash-kpi-lbl">Akurasi Stok (IRA)</div>
+            <div class="dash-kpi-val tnum">${sessionIraVal !== null ? `<span class="dash-kpi-pct-num" data-target="${sessionIraVal}">${sessionIraVal}</span>%` : '–'}</div>
+          </div>
+          <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill ${iraBarCls}" style="width:${sessionIraVal === null ? 0 : Math.min(100, sessionIraVal)}%"></div></div>
+          <div class="dash-kpi-sub">${kpi.needRecountItems ? `${kpi.needRecountItems} item perlu cek ulang` : (sessionIraVal !== null ? 'Sesuai batas toleransi' : 'Belum ada hitungan')}${hasAnyUnsynced ? ' · <span class="dash-kpi-unsynced">Belum sinkron</span>' : ''}</div>
+        </div>` : `
+        <div class="dash-kpi-card">
+          <div>
+            <div class="dash-kpi-lbl">Status Sesi</div>
+            <div class="dash-kpi-val dash-kpi-status ${sessStateCls}">${esc(sessStateChip)}</div>
+          </div>
+          <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill info" style="width:${Math.min(100, stoPct)}%"></div></div>
+          <div class="dash-kpi-sub">${hasAnyUnsynced ? '<span class="dash-kpi-unsynced">Belum sinkron</span>' : 'Mode Blind Count · Data tersinkron'}</div>
+        </div>`);
+
   const kpiStripHtml = `
-    <div class="dash-kpi-strip" role="region" aria-label="Ringkasan progres STO">
+    <div class="dash-kpi-strip${!isAdminUser ? ' is-two-col' : ''}" role="region" aria-label="Ringkasan progres STO">
       <div class="dash-kpi-card is-focal">
         <div class="dash-kpi-top">
           <div style="min-width:0">
@@ -3303,25 +3322,9 @@ function renderDashboard(renderOpts) {
           <div class="dash-kpi-val tnum"><span class="dash-kpi-pct-num" data-target="${binPct}">${binPct}</span>% <span class="dash-kpi-den">(${kpi.countedBins}/${kpi.totalBins} rak)</span></div>
         </div>
         <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill info" style="width:${Math.min(100, binPct)}%"></div></div>
-        <div class="dash-kpi-sub tnum">Total Fisik: ${totalQtyLabel}${kpi.rakAddedBins ? ` · ${kpi.rakAddedBins} temuan rak` : ''}</div>
+        <div class="dash-kpi-sub tnum">Total Fisik: ${totalQtyLabel}${kpi.rakAddedBins ? ` · ${kpi.rakAddedBins} temuan rak` : ''}${(!isAdminUser && hasAnyUnsynced) ? ' · <span class="dash-kpi-unsynced">Belum sinkron</span>' : ''}</div>
       </div>
-      ${!isBlind ? `
-        <div class="dash-kpi-card">
-          <div>
-            <div class="dash-kpi-lbl">Akurasi Stok (IRA)</div>
-            <div class="dash-kpi-val tnum">${sessionIraVal !== null ? `<span class="dash-kpi-pct-num" data-target="${sessionIraVal}">${sessionIraVal}</span>%` : '–'}</div>
-          </div>
-          <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill ${iraBarCls}" style="width:${sessionIraVal === null ? 0 : Math.min(100, sessionIraVal)}%"></div></div>
-          <div class="dash-kpi-sub">${kpi.needRecountItems ? `${kpi.needRecountItems} item perlu cek ulang` : (sessionIraVal !== null ? 'Sesuai batas toleransi' : 'Belum ada hitungan')}${hasAnyUnsynced ? ' · <span class="dash-kpi-unsynced">Belum sinkron</span>' : ''}</div>
-        </div>` : `
-        <div class="dash-kpi-card">
-          <div>
-            <div class="dash-kpi-lbl">Status Sesi</div>
-            <div class="dash-kpi-val dash-kpi-status ${sessStateCls}">${esc(sessStateChip)}</div>
-          </div>
-          <div class="dash-kpi-bar" aria-hidden="true"><div class="dash-kpi-bar-fill info" style="width:${Math.min(100, stoPct)}%"></div></div>
-          <div class="dash-kpi-sub">${hasAnyUnsynced ? '<span class="dash-kpi-unsynced">Belum sinkron</span>' : 'Mode Blind Count · Data tersinkron'}</div>
-        </div>`}
+      ${thirdKpiCardHtml}
     </div>`;
 
   const scopeInlineSessionHtml = activeScopeMode === 'single' ? `
@@ -3330,46 +3333,45 @@ function renderDashboard(renderOpts) {
       ${sessionDropdownList.map(s => `<option value="${esc(s.sessionId)}" ${f.sessionId === s.sessionId ? 'selected' : ''}>${esc(fmtTs(s.updatedAt))} · ${esc(s.operator || '-')}${s.status === 'shared' ? ' (Bersama Live)' : (s.status === 'draft' ? ' (Draft)' : '')}</option>`).join('')}
     </select>` : '';
 
-  const scopeBarHtml = `
+  const scopeBarHtml = !isAdminUser ? '' : `
     <div class="dash-scope-bar">
       <div class="dash-scope-tabs" role="tablist" aria-label="Cakupan sesi STO">
         <button type="button" role="tab" aria-selected="${activeScopeMode === 'latest'}" class="dash-scope-tab ${activeScopeMode === 'latest' ? 'active' : ''}" data-act="dash-click" data-kind="scopeMode" data-val="latest">Sesi Aktif / Terbaru</button>
         <button type="button" role="tab" aria-selected="${activeScopeMode === 'single'}" class="dash-scope-tab ${activeScopeMode === 'single' ? 'active' : ''}" data-act="dash-click" data-kind="scopeMode" data-val="single">Pilih Sesi</button>
         <button type="button" role="tab" aria-selected="${activeScopeMode === 'multi'}" class="dash-scope-tab ${activeScopeMode === 'multi' ? 'active' : ''}" data-act="dash-click" data-kind="scopeMode" data-val="multi">Gabungan Multi-Sesi</button>
       </div>
-      <div class="dash-scope-info">
-        ${scopeInlineSessionHtml}
-        <span class="dash-scope-name">${esc(scopeDesc)}</span>
-        ${activeScopeMode === 'multi' ? `<span class="dash-scope-warn">${unloadedCount > 0 ? `Menjumlahkan ${activeScopeSessions.length} dari ${matchingSessions.length} sesi` : `Gabungan ${activeScopeSessions.length} sesi`}</span>` : ''}
-      </div>
+      ${(activeScopeMode === 'single' || activeScopeMode === 'multi') ? `
+        <div class="dash-scope-info">
+          ${scopeInlineSessionHtml}
+          <span class="dash-scope-name">${esc(scopeDesc)}</span>
+          ${activeScopeMode === 'multi' ? `<span class="dash-scope-warn">${unloadedCount > 0 ? `Menjumlahkan ${activeScopeSessions.length} dari ${matchingSessions.length} sesi` : `Gabungan ${activeScopeSessions.length} sesi`}</span>` : ''}
+        </div>` : ''}
     </div>`;
 
-  const paceStripHtml = (activePace && activePace.hasMeasure) ? `
+  const paceStripHtml = (isAdminUser && activePace && activePace.hasMeasure) ? `
     <div class="sto-rpt-pace-bar" aria-label="Rata-rata waktu hitung stok">
       <span class="sto-rpt-pace-item">${hasRowFilter ? 'Filter Aktif · ' : ''}Rata-rata / Item: <b>${esc(activePace.avgPerItemLabel)}</b></span>
       <span class="sto-rpt-pace-item">Rata-rata / Lokasi: <b>${esc(activePace.avgPerLocLabel)}</b></span>
       <span class="sto-rpt-pace-item">Durasi: <b>${esc(activePace.activeLabel)}</b> <span class="sto-rpt-pace-hint">(${activePace.measuredItems} item · ${activePace.measuredLocs} lokasi)</span></span>
     </div>` : '';
 
-  const dashOpsHtml = dashBuildOperatorCardsHtml(opStatModel, {
+  const dashOpsHtml = isAdminUser ? dashBuildOperatorCardsHtml(opStatModel, {
     selectedOperator: f.operator,
     warehouseKey: _dash.warehouseKey,
     scopeKey: activeScopeMode + ':' + activeScopeSessions.map(s => s.sessionId).join(',')
-  });
+  }) : '';
 
-  const needPartialBanner = unloadedCount > 0 && (activeScopeMode === 'multi' || (!activeScopeSessions.length && matchingSessions.length > 0));
+  const needPartialBanner = isAdminUser && unloadedCount > 0 && (activeScopeMode === 'multi' || (!activeScopeSessions.length && matchingSessions.length > 0));
   const dashTopHtml = `
-    <div class="dash-hero dash-op-hero">
+    <div class="dash-hero dash-op-hero${!isAdminUser ? ' is-compact' : ''}">
       <div class="dash-hero-top">
         <div class="dash-hero-title-wrap">
           <div class="dash-hero-kicker">Dasbor Stok Gudang</div>
           <div class="dash-hero-title">${esc(accName)}</div>
           <div class="dash-hero-meta">
             <span class="dash-hero-state is-${sessStateCls}">${esc(sessStateChip)}</span>
-            <span aria-hidden="true">·</span>
-            <span><b class="tnum">${_dash.sessions.length}</b> sesi tersimpan</span>
-            <span aria-hidden="true">·</span>
-            <span><b class="tnum">${activeScopeSessions.length}</b> aktif</span>
+            ${activeHeadSess ? `<span aria-hidden="true">·</span><span>${esc(scopeDesc)}</span>` : ''}
+            ${isAdminUser ? `<span aria-hidden="true">·</span><span><b class="tnum">${_dash.sessions.length}</b> sesi tersimpan</span>` : ''}
           </div>
         </div>
         <div class="dash-hero-actions">${topActionsHtml}</div>
@@ -3404,9 +3406,9 @@ function renderDashboard(renderOpts) {
       <option value="qty_asc" ${sortVal === 'qty_asc' ? 'selected' : ''}>Urut: Qty Tersedikit</option>
       <option value="bins_desc" ${sortVal === 'bins_desc' ? 'selected' : ''}>Urut: Rak Terbanyak</option>
       <option value="uncounted_desc" ${sortVal === 'uncounted_desc' ? 'selected' : ''}>Urut: Belum Hitung Terbanyak</option>
-      ${!isBlind ? `<option value="selisih_desc" ${sortVal === 'selisih_desc' ? 'selected' : ''}>Urut: Selisih Terbesar</option>` : ''}
+      ${(!isBlind && isAdminUser) ? `<option value="selisih_desc" ${sortVal === 'selisih_desc' ? 'selected' : ''}>Urut: Selisih Terbesar</option>` : ''}
     </select>
-    <button type="button" class="dash-tool-btn ${_dash.showTrend ? 'on' : ''}" data-act="dash-click" data-kind="toggleTrend" aria-pressed="${_dash.showTrend ? 'true' : 'false'}">Grafik Tren</button>
+    ${isAdminUser ? `<button type="button" class="dash-tool-btn ${_dash.showTrend ? 'on' : ''}" data-act="dash-click" data-kind="toggleTrend" aria-pressed="${_dash.showTrend ? 'true' : 'false'}">Grafik Tren</button>` : ''}
     <button type="button" id="dash-mobile-filter-btn" data-filter-count="${dashAdvFilterCount}" class="dash-tool-btn ${(_dash.mobileFilterOpen || dashAdvFilterCount > 0) ? 'on' : ''}" data-act="dash-toggle-mobile-filter" aria-expanded="${_dash.mobileFilterOpen ? 'true' : 'false'}">
       Filter${dashAdvFilterCount > 0 ? ` <span class="dash-tool-badge">${dashAdvFilterCount}</span>` : ''}
     </button>`;
@@ -3468,7 +3470,7 @@ function renderDashboard(renderOpts) {
     </div>`;
 
   let trendCardHtml = '';
-  if (_dash.showTrend) {
+  if (isAdminUser && _dash.showTrend) {
     const auditKey = `${derivedKey}|${_dash.chartMode}`;
     let auditView = (_dashAuditViewMemo && _dashAuditViewMemo.key === auditKey) ? _dashAuditViewMemo.val : null;
     if (!auditView) {
@@ -3668,7 +3670,7 @@ function renderDashboard(renderOpts) {
               <td class="dash-col-status">
                 <div class="dash-st-row">
                   <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.label)}</span>
-                  ${it.hasUnsynced ? `<span class="dash-st-chip warn">UNSYNCED</span>` : ''}
+                  ${it.hasUnsynced ? `<span class="dash-st-chip warn">Belum Sinkron</span>` : ''}
                 </div>
                 <div class="sto-rpt-sub">${esc(opDisp)}${timeDisp ? ` · <span class="tnum">${esc(timeDisp)}</span>` : ''}</div>
                 ${!isBlind && it.needRecountCount > 0 ? `<div class="sto-rpt-sub dash-warn-txt">${it.needRecountCount} lokasi perlu ulang</div>` : ''}
@@ -3690,22 +3692,32 @@ function renderDashboard(renderOpts) {
     const sysGridHtml = (!isBlind && it.hasUnmasked && it.totalSistem !== null)
       ? `<div class="dash-mcard-cell is-wide tnum">
           <span class="dash-mcard-clbl">Sistem &amp; Selisih</span>
-          <span class="dash-mcard-cval">Sistem ${fmtNumId(it.totalSistem)}${it.netSelisih !== null ? ` · <span class="dash-sel-val ${it.netSelisih !== 0 ? 'is-diff' : ''}">${esc(formatVariancePlain(it.netSelisih, it.unit, it.netSelisih === 0 ? 'match' : 'diff'))}</span>` : ''}</span>
+          <span class="dash-sys-pair">
+            <span class="dash-mcard-cval">Sistem ${fmtNumId(it.totalSistem)}</span>
+            ${it.netSelisih !== null ? `<span class="dash-mcard-sep" aria-hidden="true">·</span><span class="dash-sel-val ${it.netSelisih !== 0 ? (it.netSelisih < 0 ? 'is-short' : 'is-diff') : 'is-match'}">${esc(formatVariancePlain(it.netSelisih, it.unit, it.netSelisih === 0 ? 'match' : 'diff'))}</span>` : ''}
+          </span>
         </div>`
       : '';
+
+    const statusParts = [
+      `<span class="dash-mcard-st is-${stMeta.cls}">${esc(stMeta.label)}</span>`
+    ];
+    if (!isBlind && it.needRecountCount > 0) statusParts.push(`<span class="dash-mcard-st is-warn tnum">${it.needRecountCount} Ulang</span>`);
+    if (it.hasUnsynced) statusParts.push(`<span class="dash-mcard-st is-warn">Belum Sinkron</span>`);
 
     return `<div class="dash-lvl1-mcard is-st-${stMeta.cls} ${isOpen ? 'is-open' : ''}" data-dash-item="${esc(it.itemKey)}">
       <button type="button" class="dash-lvl1-mbtn" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}">
         <div class="dash-mcard-head">
           <div class="dash-mcard-head-left">
             <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
-            <span class="mcard-code">${esc(it.kode)}</span>
-            <span class="dash-st-chip ${stMeta.cls}">${esc(stMeta.short)}</span>
-            ${!isBlind && it.needRecountCount > 0 ? `<span class="dash-st-chip warn">${it.needRecountCount} Ulang</span>` : ''}
-            ${it.hasUnsynced ? `<span class="dash-st-chip warn">UNSYNCED</span>` : ''}
+            <div class="dash-mcard-id">
+              <span class="mcard-code">${esc(it.kode)}</span>
+              <div class="dash-mcard-st-row">${statusParts.join('<span class="dash-mcard-sep" aria-hidden="true">·</span>')}</div>
+            </div>
           </div>
           <div class="dash-lvl1-mright">
             <div class="dash-lvl1-mqty tnum ${it.itemStatus === 'NOT_COUNTED' ? 'is-idle' : (it.itemStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyDisp}</div>
+            ${it.displayQty !== null ? `<div class="dash-lvl1-mqty-lbl">Fisik</div>` : ''}
           </div>
         </div>
         <div class="dash-mcard-body">
@@ -3736,13 +3748,12 @@ function renderDashboard(renderOpts) {
   const nextLimitVal = shownItems.length + nextStepCount;
   const footActionsHtml = remainingCount > 0
     ? `<div class="dash-foot-actions">
-        <button type="button" class="btn btn-secondary btn-sm" data-act="dash-click" data-kind="limit" data-val="${nextLimitVal}">${remainingCount <= 100 ? `Tampilkan ${remainingCount} Sisa` : `Muat +${nextStepCount} Lagi`}</button>
-        ${remainingCount > 100 ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="limit" data-val="${totalCount}">Semua (${totalCount})</button>` : ''}
+        <button type="button" class="btn btn-secondary btn-sm" data-act="dash-click" data-kind="limit" data-val="${nextLimitVal}">${remainingCount <= 100 ? `Tampilkan ${remainingCount} Sisa` : `Muat +${nextStepCount} Lagi (${remainingCount} sisa)`}</button>
       </div>`
     : '';
   const footHtml = `
     <div class="sto-rpt-foot">
-      <span>Menampilkan <b class="tnum">${shownItems.length}</b> dari <b class="tnum">${totalCount}</b> item unik (${activeScopeMode === 'multi' ? 'gabungan multi-sesi' : 'sesi aktif/terpilih'})</span>
+      <span>Menampilkan <b class="tnum">${shownItems.length}</b> dari <b class="tnum">${totalCount}</b> item unik${isAdminUser ? ` (${activeScopeMode === 'multi' ? 'gabungan multi-sesi' : 'sesi aktif/terpilih'})` : ''}</span>
       ${footActionsHtml}
     </div>`;
 

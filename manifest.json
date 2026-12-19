@@ -1,8 +1,8 @@
 {
   "id": "/",
-  "name": "RDI-STO — Warehouse Stock Taking",
-  "short_name": "RDI-STO",
-  "description": "Warehouse Stock Taking - RDI-STO",
+  "name": "StokCek — Warehouse Stock & Inventory",
+  "short_name": "StokCek",
+  "description": "StokCek — Aplikasi Stock Take Opname & Mutasi Gudang",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

@@ -1,8 +1,8 @@
 {
-  "name": "rdi-sto",
+  "name": "stokcek",
   "version": "5.3.0",
   "private": true,
-  "description": "RDI-STO — Warehouse Operational Inventory & Stock Taking PWA",
+  "description": "StokCek — Warehouse Operational Inventory & Stock Taking PWA",
   "main": "server.js",
   "scripts": {
     "dev": "node server.js",

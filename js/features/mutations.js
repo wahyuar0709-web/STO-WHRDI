@@ -44,6 +44,9 @@ const _mutState = {
   filterType: 'ALL',
   filterStatus: 'ACTIVE',
   filterQuery: '',
+  filterFromDate: '',
+  filterToDate: '',
+  showSummary: false,
   showAllLogs: false,
   lastLoadedAt: 0,
   rejectedList: [],
@@ -509,6 +512,7 @@ async function submitMutasiForm() {
 
   _mutState.saving = true;
   renderMutasiPage();
+  if (typeof unlockTxAudio === 'function' && typeof isSoundEnabled === 'function' && isSoundEnabled()) unlockTxAudio();
   try {
     if (typeof StoLedgerDB !== 'undefined') {
       await StoLedgerDB.enqueueMutation(entry);
@@ -521,7 +525,7 @@ async function submitMutasiForm() {
     _mutState.refNo = '';
     _mutState.note = '';
     _mutState.reason = '';
-    showToast(`${MUT_TYPES[typ].label} ${fmtNumId(qty)} ${entry.unit} disimpan`, 'success');
+    showToast(`${MUT_TYPES[typ].label} ${fmtNumId(qty)} ${entry.unit} disimpan`, 'success', { key: 'mut-tx', duration: 2200 });
     if (typeof playTxSound === 'function') playTxSound('done', 'mut-save');
     hapticTap(10);
 
@@ -563,16 +567,18 @@ async function syncMutasiQueueNow() {
   if (!acc || !acc.sheetName || _mutState.syncing) return;
   _mutState.syncing = true;
   renderMutasiHeroBanner();
+  if (typeof unlockTxAudio === 'function' && typeof isSoundEnabled === 'function' && isSoundEnabled()) unlockTxAudio();
   try {
     const fl = await flushPendingMutations(acc.sheetName);
     if (fl.offline) {
-      showToast('Masih offline — mutasi tetap aman tersimpan di perangkat', 'info');
+      showToast('Masih offline — mutasi tetap aman tersimpan di perangkat', 'info', { key: 'mut-tx', duration: 2400 });
     } else if (fl.rejectedCount > 0) {
-      showToast(`${fl.rejectedCount} mutasi ditolak server — periksa kotak peringatan di bawah`, 'error');
+      showToast(`${fl.rejectedCount} mutasi ditolak server — periksa kotak peringatan di bawah`, 'error', { key: 'mut-tx', duration: 4200 });
     } else if (fl.synced > 0) {
-      showToast(`${fl.synced} mutasi tersinkron ke Google Sheets`, 'success');
+      if (typeof playTxSound === 'function') playTxSound('done', 'mut-sync');
+      showToast(`${fl.synced} mutasi tersinkron ke Google Sheets`, 'success', { key: 'mut-tx', duration: 2400 });
     } else {
-      showToast('Semua mutasi sudah sinkron', 'success');
+      showToast('Semua mutasi sudah sinkron', 'success', { key: 'mut-tx', duration: 2000 });
     }
     await loadMutasiData({ silent: true, skipFlush: true });
   } finally {
@@ -611,7 +617,7 @@ async function confirmVoidMutation(mutId) {
   }
   rebuildMutProjection();
   if (typeof playTxSound === 'function') playTxSound('info', 'mut-void');
-  showToast('Mutasi dibatalkan (VOID)', 'success');
+  showToast('Mutasi dibatalkan (VOID)', 'success', { key: 'mut-tx', duration: 2200 });
   renderMutasiPage();
   if (typeof refreshHomeSummary === 'function') {
     try { refreshHomeSummary(); } catch (e) { reportLocalError('mut_void_home', e); }
@@ -681,25 +687,444 @@ function renderMutasiHeroBanner() {
     </div>`;
 }
 
-function renderMutasiActivitySection() {
-  const el = document.getElementById('mut-activity-box');
-  if (!el) return;
-  const esc = escapeHtml;
+function getMutIsoDate(m) {
+  const raw = m && (m.effectiveAt || m.createdAt);
+  if (!raw) return '';
+  const d = typeof parseSafeDate === 'function' ? parseSafeDate(raw) : new Date(raw);
+  if (!d || isNaN(d.getTime())) return String(raw).slice(0, 10);
+  const y = d.getFullYear();
+  const mo = String(d.getMonth() + 1).padStart(2, '0');
+  const da = String(d.getDate()).padStart(2, '0');
+  return `${y}-${mo}-${da}`;
+}
+
+function isMutDateRangeReversed() {
+  const fromDate = String(_mutState.filterFromDate || '').trim();
+  const toDate = String(_mutState.filterToDate || '').trim();
+  return !!(fromDate && toDate && fromDate > toDate);
+}
+
+function getFilteredMutations() {
+  if (isMutDateRangeReversed()) return [];
   const q = String(_mutState.filterQuery || '').trim().toLowerCase();
-  const list = (_mutState.mutations || []).filter(m => {
+  const fromDate = String(_mutState.filterFromDate || '').trim();
+  const toDate = String(_mutState.filterToDate || '').trim();
+  return (_mutState.mutations || []).filter(m => {
     if (!m) return false;
     const st = String(m.status || 'ACTIVE').toUpperCase();
     if (_mutState.filterStatus !== 'ALL' && st !== _mutState.filterStatus) return false;
     if (_mutState.filterType !== 'ALL' && String(m.type || '').toUpperCase() !== _mutState.filterType) return false;
+    if (fromDate || toDate) {
+      const ds = getMutIsoDate(m);
+      if (!ds) return false;
+      if (fromDate && ds < fromDate) return false;
+      if (toDate && ds > toDate) return false;
+    }
     if (q) {
       const hay = [m.code, m.name, m.batch, m.fromLokasi, m.toLokasi, m.createdBy, m.refNo, m.reason, m.note].filter(Boolean).join(' ').toLowerCase();
       if (!hay.includes(q)) return false;
     }
     return true;
   });
+}
+
+function buildMutasiReconciliationSummary(list) {
+  const totals = {
+    total: 0, active: 0, voidCount: 0, pendingCount: 0,
+    inQty: 0, outQty: 0, moveQty: 0, rejectQty: 0
+  };
+  const byDate = new Map();
+  const byLoc = new Map();
+
+  const ensureDate = (ds) => {
+    if (!byDate.has(ds)) byDate.set(ds, { date: ds, txCount: 0, voidCount: 0, inQty: 0, outQty: 0, moveQty: 0, rejectQty: 0 });
+    return byDate.get(ds);
+  };
+  const ensureLoc = (lok) => {
+    const key = String(lok || '').trim() || '(Tanpa Lokasi)';
+    if (!byLoc.has(key)) byLoc.set(key, { lokasi: key, txCount: 0, voidCount: 0, inQty: 0, outQty: 0, moveInQty: 0, moveOutQty: 0, rejectQty: 0 });
+    return byLoc.get(key);
+  };
+
+  (list || []).forEach(m => {
+    if (!m) return;
+    totals.total++;
+    if (m._pendingSync) totals.pendingCount++;
+    const isVoid = String(m.status || 'ACTIVE').toUpperCase() === 'VOID';
+    const typ = String(m.type || 'IN').toUpperCase();
+    const qty = Number(m.qty) || 0;
+    const ds = getMutIsoDate(m) || 'Tanpa Tanggal';
+    const dRec = ensureDate(ds);
+
+    if (isVoid) {
+      totals.voidCount++;
+      dRec.voidCount++;
+      if (typ === 'MOVE') {
+        const lf = ensureLoc(m.fromLokasi);
+        lf.voidCount++;
+        const toKey = String(m.toLokasi || '').trim() || '(Tanpa Lokasi)';
+        if (toKey !== lf.lokasi) {
+          const lt = ensureLoc(m.toLokasi);
+          lt.voidCount++;
+        }
+      } else {
+        const vl = ensureLoc(typ === 'IN' ? (m.toLokasi || m.fromLokasi) : (m.fromLokasi || m.toLokasi));
+        vl.voidCount++;
+      }
+      return;
+    }
+
+    totals.active++;
+    dRec.txCount++;
+    if (typ === 'IN') {
+      totals.inQty += qty;
+      dRec.inQty += qty;
+      const lr = ensureLoc(m.toLokasi || m.fromLokasi);
+      lr.txCount++; lr.inQty += qty;
+    } else if (typ === 'OUT') {
+      totals.outQty += qty;
+      dRec.outQty += qty;
+      const lr = ensureLoc(m.fromLokasi || m.toLokasi);
+      lr.txCount++; lr.outQty += qty;
+    } else if (typ === 'MOVE') {
+      totals.moveQty += qty;
+      dRec.moveQty += qty;
+      const lf = ensureLoc(m.fromLokasi);
+      lf.txCount++; lf.moveOutQty += qty;
+      const lt = ensureLoc(m.toLokasi);
+      lt.txCount++; lt.moveInQty += qty;
+    } else if (typ === 'REJECT') {
+      totals.rejectQty += qty;
+      dRec.rejectQty += qty;
+      const lr = ensureLoc(m.fromLokasi || m.toLokasi);
+      lr.txCount++; lr.rejectQty += qty;
+    }
+  });
+
+  const dateRows = [...byDate.values()].sort((a, b) => b.date.localeCompare(a.date));
+  const locRows = [...byLoc.values()].sort((a, b) => (b.txCount + b.voidCount) - (a.txCount + a.voidCount) || a.lokasi.localeCompare(b.lokasi));
+  return { totals, dateRows, locRows };
+}
+
+function exportMutasiExcel() {
+  if (typeof XLSX === 'undefined') {
+    showToast('Library Excel belum siap. Coba muat ulang halaman.', 'error');
+    return;
+  }
+  if (isMutDateRangeReversed()) {
+    showToast('Rentang tanggal tidak valid: tanggal "Dari" lebih besar dari "Sampai".', 'warn');
+    return;
+  }
+  const list = getFilteredMutations();
+  if (!list.length) {
+    showToast('Tidak ada data mutasi untuk diekspor sesuai filter saat ini.', 'info');
+    return;
+  }
+  const { totals, dateRows, locRows } = buildMutasiReconciliationSummary(list);
+  const safe = (v) => (typeof sanitizeExcelCell === 'function' ? sanitizeExcelCell(v) : v);
+
+  const txData = list.map((m, i) => {
+    const typ = String(m.type || 'IN').toUpperCase();
+    return {
+      No: i + 1,
+      Tanggal: safe(getMutIsoDate(m)),
+      Waktu: safe(fmtShortTime(m.effectiveAt || m.createdAt) || fmtTs(m.effectiveAt || m.createdAt)),
+      Tipe: safe((MUT_TYPES[typ] && MUT_TYPES[typ].label) || typ),
+      Status: safe(String(m.status || 'ACTIVE').toUpperCase()),
+      Kode: safe(m.code || ''),
+      Nama: safe(m.name || ''),
+      Batch: safe(m.batch || ''),
+      'Dari Lokasi': safe(m.fromLokasi || ''),
+      'Ke Lokasi': safe(m.toLokasi || ''),
+      Qty: Number(m.qty) || 0,
+      Satuan: safe(m.unit || ''),
+      Referensi: safe(m.refNo || ''),
+      Alasan: safe(m.reason || ''),
+      Catatan: safe(m.note || ''),
+      PIC: safe(m.createdBy || ''),
+      'Dibatalkan Oleh': safe(m.voidedBy || ''),
+      'Alasan Void': safe(m.voidReason || ''),
+      Sinkron: m._pendingSync ? 'Menunggu' : 'Tersinkron'
+    };
+  });
+
+  const dateData = dateRows.map(r => ({
+    Tanggal: safe(r.date),
+    'Tx Aktif': r.txCount,
+    'Void': r.voidCount,
+    'Masuk (+)': r.inQty,
+    'Keluar (-)': r.outQty,
+    'Pindah Rak': r.moveQty,
+    'Rusak/Retur (-)': r.rejectQty
+  }));
+  dateData.push({
+    Tanggal: 'TOTAL',
+    'Tx Aktif': totals.active,
+    'Void': totals.voidCount,
+    'Masuk (+)': totals.inQty,
+    'Keluar (-)': totals.outQty,
+    'Pindah Rak': totals.moveQty,
+    'Rusak/Retur (-)': totals.rejectQty
+  });
+
+  const locData = locRows.map(r => ({
+    Lokasi: safe(r.lokasi),
+    'Tx Aktif': r.txCount,
+    'Void': r.voidCount,
+    'Masuk (+)': r.inQty,
+    'Keluar (-)': r.outQty,
+    'Pindah Masuk': r.moveInQty,
+    'Pindah Keluar': r.moveOutQty,
+    'Rusak/Retur (-)': r.rejectQty
+  }));
+
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(txData), 'Riwayat Mutasi');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(dateData), 'Rekap Tanggal');
+  XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(locData), 'Rekap Lokasi');
+
+  const safeSheet = String(_mutState.sheetName || 'Gudang').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32);
+  const stamp = new Date().toISOString().slice(0, 10);
+  XLSX.writeFile(wb, `Mutasi_${safeSheet}_${stamp}.xlsx`);
+  showToast(`Excel mutasi berhasil diekspor (${list.length} baris)`, 'success');
+}
+
+function exportMutasiPdf() {
+  const jspdfLib = typeof window !== 'undefined' && window.jspdf && window.jspdf.jsPDF ? window.jspdf.jsPDF : (typeof jsPDF !== 'undefined' ? jsPDF : null);
+  if (!jspdfLib) {
+    showToast('Library PDF belum siap. Coba muat ulang halaman.', 'error');
+    return;
+  }
+  if (isMutDateRangeReversed()) {
+    showToast('Rentang tanggal tidak valid: tanggal "Dari" lebih besar dari "Sampai".', 'warn');
+    return;
+  }
+  const list = getFilteredMutations();
+  if (!list.length) {
+    showToast('Tidak ada data mutasi untuk diekspor sesuai filter saat ini.', 'info');
+    return;
+  }
+  const { totals, dateRows, locRows } = buildMutasiReconciliationSummary(list);
+  const doc = new jspdfLib({ unit: 'mm', format: 'a4', orientation: 'landscape' });
+  const pageW = 297, pageH = 210, margin = 12, maxY = 192;
+  const pLabel = (_mutState.activePeriod && _mutState.activePeriod.periodId) || 'Periode Aktif';
+  const typeLabel = _mutState.filterType === 'ALL'
+    ? 'Semua Tipe'
+    : ((MUT_TYPES[_mutState.filterType] && MUT_TYPES[_mutState.filterType].label) || _mutState.filterType);
+  const rangeLabel = (_mutState.filterFromDate || _mutState.filterToDate)
+    ? `${_mutState.filterFromDate || 'Awal'} s/d ${_mutState.filterToDate || 'Sekarang'}`
+    : 'Semua Tanggal';
+
+  doc.setFontSize(14);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`LAPORAN BUKU MUTASI HARIAN — ${_mutState.warehouseName || _mutState.sheetName || 'Gudang'}`, margin, 14);
+  doc.setFontSize(9.5);
+  doc.setFont('helvetica', 'normal');
+  doc.text(`Periode: ${pLabel}  |  Rentang: ${rangeLabel}  |  Tipe: ${typeLabel}  |  Status: ${_mutState.filterStatus}  |  Dicetak: ${new Date().toLocaleString('id-ID')}`, margin, 20);
+  doc.setFont('helvetica', 'bold');
+  doc.text(`Ringkasan: ${totals.active} aktif, ${totals.voidCount} void  |  Masuk: +${fmtNumId(totals.inQty)}  |  Keluar: -${fmtNumId(totals.outQty)}  |  Pindah: ${fmtNumId(totals.moveQty)}  |  Rusak/Retur: -${fmtNumId(totals.rejectQty)}`, margin, 26);
+
+  const cols = [
+    { h: 'No', x: 12, w: 9 },
+    { h: 'Tanggal', x: 21, w: 22 },
+    { h: 'Tipe', x: 43, w: 20 },
+    { h: 'Kode', x: 63, w: 30 },
+    { h: 'Nama Material', x: 93, w: 56 },
+    { h: 'Lokasi / Rak', x: 149, w: 38 },
+    { h: 'Qty', x: 187, w: 22 },
+    { h: 'PIC', x: 209, w: 26 },
+    { h: 'Ref / Catatan', x: 235, w: 50 }
+  ];
+
+  let y = 34;
+  const drawHead = () => {
+    doc.setFillColor(17, 50, 90);
+    doc.rect(margin, y - 4.5, pageW - margin * 2, 6.5, 'F');
+    doc.setTextColor(255, 255, 255);
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'bold');
+    cols.forEach(c => doc.text(c.h, c.x + 1, y));
+    doc.setTextColor(20, 24, 31);
+    doc.setFont('helvetica', 'normal');
+    y += 6.2;
+  };
+  drawHead();
+
+  list.forEach((m, i) => {
+    if (y > maxY) {
+      doc.addPage();
+      y = 16;
+      drawHead();
+    }
+    const typ = String(m.type || 'IN').toUpperCase();
+    const isVoid = String(m.status || 'ACTIVE').toUpperCase() === 'VOID';
+    const meta = MUT_TYPES[typ] || { label: typ, sign: '' };
+    const locTx = typ === 'MOVE' ? `${m.fromLokasi || '-'} -> ${m.toLokasi || '-'}` : (typ === 'IN' ? (m.toLokasi || m.fromLokasi || '-') : (m.fromLokasi || m.toLokasi || '-'));
+    const refTx = [m.refNo, m.reason, isVoid ? `VOID (${m.voidedBy || '-'})` : m.note].filter(Boolean).join(' · ');
+    doc.setFontSize(7.8);
+    if (i % 2 === 1) {
+      doc.setFillColor(244, 246, 250);
+      doc.rect(margin, y - 3.8, pageW - margin * 2, 5.2, 'F');
+    }
+    const vals = [
+      String(i + 1),
+      getMutIsoDate(m),
+      isVoid ? `${meta.label} (VOID)` : meta.label,
+      String(m.code || '').slice(0, 18),
+      String(m.name || '-').slice(0, 34),
+      locTx.slice(0, 24),
+      `${meta.sign}${fmtNumId(m.qty)} ${m.unit || ''}`.trim().slice(0, 14),
+      String(m.createdBy || '-').slice(0, 16),
+      refTx.slice(0, 34)
+    ];
+    vals.forEach((v, ci) => doc.text(v, cols[ci].x + 1, y));
+    y += 5.2;
+  });
+
+  // Ringkasan Rekonsiliasi Harian & per Lokasi
+  const drawSumSection = (title, sCols, sRows) => {
+    if (!sRows.length) return;
+    y += 8;
+    if (y > maxY - 18) { doc.addPage(); y = 16; }
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(10.5);
+    doc.setTextColor(17, 50, 90);
+    doc.text(title, margin, y);
+    y += 5.5;
+    const drawSHead = () => {
+      doc.setFillColor(226, 232, 240);
+      doc.rect(margin, y - 4, pageW - margin * 2, 5.8, 'F');
+      doc.setFontSize(8.2);
+      doc.setFont('helvetica', 'bold');
+      doc.setTextColor(20, 24, 31);
+      sCols.forEach(c => doc.text(c.h, c.x + 1, y));
+      doc.setFont('helvetica', 'normal');
+      y += 5.4;
+    };
+    drawSHead();
+    sRows.forEach((rowVals, ri) => {
+      if (y > maxY) { doc.addPage(); y = 16; drawSHead(); }
+      doc.setFontSize(7.9);
+      if (ri % 2 === 1) {
+        doc.setFillColor(248, 250, 252);
+        doc.rect(margin, y - 3.6, pageW - margin * 2, 4.9, 'F');
+      }
+      rowVals.forEach((v, ci) => doc.text(String(v), sCols[ci].x + 1, y));
+      y += 4.9;
+    });
+  };
+
+  drawSumSection(
+    'Rekap Harian',
+    [
+      { h: 'Tanggal', x: 12 },
+      { h: 'Tx Aktif', x: 52 },
+      { h: 'Void', x: 78 },
+      { h: 'Masuk (+)', x: 102 },
+      { h: 'Keluar (-)', x: 142 },
+      { h: 'Pindah Rak', x: 182 },
+      { h: 'Rusak/Retur (-)', x: 222 }
+    ],
+    dateRows.slice(0, 31).map(r => [r.date, r.txCount, r.voidCount, `+${fmtNumId(r.inQty)}`, `-${fmtNumId(r.outQty)}`, fmtNumId(r.moveQty), `-${fmtNumId(r.rejectQty)}`])
+  );
+
+  drawSumSection(
+    'Rekap per Lokasi',
+    [
+      { h: 'Lokasi / Rak', x: 12 },
+      { h: 'Tx Aktif', x: 64 },
+      { h: 'Void', x: 88 },
+      { h: 'Masuk (+)', x: 112 },
+      { h: 'Keluar (-)', x: 148 },
+      { h: 'Pindah Masuk / Keluar', x: 184 },
+      { h: 'Rusak/Retur (-)', x: 238 }
+    ],
+    locRows.slice(0, 31).map(r => [r.lokasi.slice(0, 26), r.txCount, r.voidCount, `+${fmtNumId(r.inQty)}`, `-${fmtNumId(r.outQty)}`, `+${fmtNumId(r.moveInQty)} / -${fmtNumId(r.moveOutQty)}`, `-${fmtNumId(r.rejectQty)}`])
+  );
+
+  // Nomor halaman pada setiap halaman PDF
+  const totalPages = typeof doc.getNumberOfPages === 'function' ? doc.getNumberOfPages() : 1;
+  if (typeof doc.setPage === 'function') {
+    for (let p = 1; p <= totalPages; p++) {
+      doc.setPage(p);
+      doc.setFontSize(8);
+      doc.setFont('helvetica', 'normal');
+      doc.setTextColor(100, 116, 139);
+      doc.text(`StokCek · Buku Mutasi Harian (${rangeLabel})`, margin, pageH - 6);
+      doc.text(`Halaman ${p} / ${totalPages}`, pageW - margin - 26, pageH - 6);
+    }
+  }
+
+  const safeSheet = String(_mutState.sheetName || 'Gudang').replace(/[^a-zA-Z0-9_-]+/g, '_').slice(0, 32);
+  const stamp = new Date().toISOString().slice(0, 10);
+  doc.save(`Mutasi_${safeSheet}_${stamp}.pdf`);
+  showToast(`PDF mutasi berhasil diekspor (${list.length} baris)`, 'success');
+}
+
+function renderMutasiActivitySection() {
+  const el = document.getElementById('mut-activity-box');
+  if (!el) return;
+  const esc = escapeHtml;
+  const list = getFilteredMutations();
 
   const limit = _mutState.showAllLogs ? list.length : 40;
   const shown = list.slice(0, limit);
+
+  let summaryBoxHtml = '';
+  if (_mutState.showSummary) {
+    const { totals, dateRows, locRows } = buildMutasiReconciliationSummary(list);
+    const dRowsHtml = dateRows.slice(0, 14).map(r => `
+      <tr>
+        <td class="tnum">${esc(r.date)}</td>
+        <td class="num tnum">${r.txCount}${r.voidCount ? ` <small style="color:var(--err)">(${r.voidCount} void)</small>` : ''}</td>
+        <td class="num tnum" style="color:var(--green)">+${fmtNumId(r.inQty)}</td>
+        <td class="num tnum" style="color:var(--blue)">-${fmtNumId(r.outQty)}</td>
+        <td class="num tnum" style="color:var(--warn)">${fmtNumId(r.moveQty)}</td>
+        <td class="num tnum" style="color:var(--err)">-${fmtNumId(r.rejectQty)}</td>
+      </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--tx3);padding:12px">Belum ada data</td></tr>`;
+
+    const lRowsHtml = locRows.slice(0, 14).map(r => `
+      <tr>
+        <td><b>${esc(r.lokasi)}</b></td>
+        <td class="num tnum">${r.txCount}${r.voidCount ? ` <small style="color:var(--err)">(${r.voidCount} void)</small>` : ''}</td>
+        <td class="num tnum" style="color:var(--green)">+${fmtNumId(r.inQty)}</td>
+        <td class="num tnum" style="color:var(--blue)">-${fmtNumId(r.outQty)}</td>
+        <td class="num tnum" style="color:var(--warn)">+${fmtNumId(r.moveInQty)} / -${fmtNumId(r.moveOutQty)}</td>
+        <td class="num tnum" style="color:var(--err)">-${fmtNumId(r.rejectQty)}</td>
+      </tr>`).join('') || `<tr><td colspan="6" style="text-align:center;color:var(--tx3);padding:12px">Belum ada data</td></tr>`;
+
+    summaryBoxHtml = `
+      <div class="mut-summary-panel">
+        <div class="mut-summary-kpis">
+          <span><b>${totals.active}</b> aktif</span>
+          <span><b>${totals.voidCount}</b> void</span>
+          <span style="color:var(--green)">Masuk <b>+${fmtNumId(totals.inQty)}</b></span>
+          <span style="color:var(--blue)">Keluar <b>-${fmtNumId(totals.outQty)}</b></span>
+          <span style="color:var(--warn)">Pindah <b>${fmtNumId(totals.moveQty)}</b></span>
+          <span style="color:var(--err)">Rusak/Retur <b>-${fmtNumId(totals.rejectQty)}</b></span>
+        </div>
+        <div class="mut-summary-grid">
+          <div class="mut-summary-table-wrap">
+            <div class="mut-summary-title">Rekap Harian (Maks 14 tanggal terbaru)</div>
+            <div class="data-table-scroll">
+              <table class="data-table mut-sum-table">
+                <thead><tr><th>Tanggal</th><th class="num">Tx</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Pindah</th><th class="num">Rusak</th></tr></thead>
+                <tbody>${dRowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+          <div class="mut-summary-table-wrap">
+            <div class="mut-summary-title">Rekap per Lokasi (Maks 14 rak teraktif)</div>
+            <div class="data-table-scroll">
+              <table class="data-table mut-sum-table">
+                <thead><tr><th>Lokasi</th><th class="num">Tx</th><th class="num">Masuk</th><th class="num">Keluar</th><th class="num">Pindah (M/K)</th><th class="num">Rusak</th></tr></thead>
+                <tbody>${lRowsHtml}</tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </div>`;
+  }
 
   const rowsHtml = shown.length ? shown.map(m => {
     const typ = String(m.type || 'IN').toUpperCase();
@@ -737,6 +1162,9 @@ function renderMutasiActivitySection() {
       </div>`;
   }).join('') : `<div class="empty-state" style="padding:24px 16px"><p>Belum ada catatan mutasi yang cocok dengan filter ini.</p></div>`;
 
+  const reversedDateHtml = isMutDateRangeReversed()
+    ? `<div class="settings-status" style="margin:0 16px 10px;background:var(--warn-lt);color:var(--warn)">${SVG.warn}<span>Rentang tanggal terbalik: tanggal <b>Dari</b> (${esc(_mutState.filterFromDate)}) lebih besar dari <b>Sampai</b> (${esc(_mutState.filterToDate)}).</span></div>`
+    : '';
   const truncHtml = _mutState.truncated
     ? `<div class="settings-status" style="margin:0 16px 10px;background:var(--warn-lt);color:var(--warn)">${SVG.warn}<span>Menampilkan ${_mutState.mutations.length} dari ${_mutState.totalAvailable} mutasi terbaru di periode ini. Pertimbangkan Tutup Periode jika arsip sudah panjang.</span></div>`
     : '';
@@ -761,9 +1189,20 @@ function renderMutasiActivitySection() {
             <option value="ALL" ${_mutState.filterStatus === 'ALL' ? 'selected' : ''}>Semua + Void</option>
             <option value="VOID" ${_mutState.filterStatus === 'VOID' ? 'selected' : ''}>Void Saja</option>
           </select>
+          <input type="date" class="field-input" aria-label="Dari tanggal mutasi" value="${esc(_mutState.filterFromDate)}" data-change="mut-filter-from" style="width:auto;min-height:38px">
+          <input type="date" class="field-input" aria-label="Sampai tanggal mutasi" value="${esc(_mutState.filterToDate)}" data-change="mut-filter-to" style="width:auto;min-height:38px">
           <input type="text" class="field-input" aria-label="Cari riwayat mutasi" placeholder="Cari kode, nama, rak, ref..." value="${esc(_mutState.filterQuery)}" data-input="mut-filter-query" style="min-width:170px;min-height:38px">
         </div>
       </div>
+      <div class="mut-toolbar-bar">
+        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="mut-toggle-summary" aria-pressed="${_mutState.showSummary ? 'true' : 'false'}">${_mutState.showSummary ? 'Tutup Ringkasan' : 'Ringkasan Harian & Lokasi'}</button>
+        <div class="mut-export-group">
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="mut-export-xlsx">Export Excel</button>
+          <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="mut-export-pdf">Export PDF</button>
+        </div>
+      </div>
+      ${summaryBoxHtml}
+      ${reversedDateHtml}
       ${truncHtml}
       <div>${rowsHtml}</div>
       ${list.length > shown.length ? `<div style="padding:12px 16px;text-align:center;border-top:1px solid var(--divider)"><button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="mut-show-all">Tampilkan Semua (${list.length})</button></div>` : ''}

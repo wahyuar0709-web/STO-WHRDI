@@ -1,6 +1,6 @@
-# RDI-STO — Aplikasi Stock Opname Gudang
+# StokCek — Aplikasi Stock Opname Gudang
 
-**RDI-STO** adalah aplikasi di HP untuk **menghitung stok fisik gudang** (*stock opname* atau STO) dan membandingkannya dengan stok di sistem. Hasilnya langsung berupa daftar selisih, nilai akurasi (**IRA**), dan laporan PDF/Excel. Dibuat untuk PT Rayard Deli Indonesia.
+**StokCek** adalah aplikasi di HP untuk **menghitung stok fisik gudang** (*stock opname* atau STO) dan membandingkannya dengan stok di sistem. Hasilnya langsung berupa daftar selisih, nilai akurasi (**IRA**), dan laporan PDF/Excel. Dibuat untuk PT Rayard Deli Indonesia.
 
 - **Versi aplikasi:** 5.3.0 · **Versi backend (`Code.gs`):** v5.1
 - **Bahasa:** Indonesia · **Jenis:** PWA (bisa dipasang di layar utama HP, tetap jalan saat sinyal putus)
@@ -14,7 +14,7 @@
 flowchart LR
     A["Admin<br/>unggah master Excel"] --> S[("Google Sheets<br/>sebagai database")]
     S <--> B["Backend<br/>Google Apps Script<br/>(Code.gs)"]
-    B <--> H["HP operator<br/>aplikasi RDI-STO"]
+    B <--> H["HP operator<br/>aplikasi StokCek"]
     H --> L["Simpan lokal di HP<br/>(aman saat offline)"]
     H --> R["Hasil: IRA, daftar selisih,<br/>PDF dan Excel"]
 ```
@@ -254,7 +254,7 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 ### Aplikasi (frontend)
 1. Ubah konstanta `CLOUD_URL` di `index.html` ke URL `/exec` Anda (atau isi di menu Pengaturan → Cloud Sync URL).
 2. Taruh isi repo di hosting statis, misalnya **GitHub Pages** (Settings → Pages, branch `main`), atau jalankan sendiri: `npm install` lalu `npm start` (server Express di port 3000).
-3. Setiap rilis, **naikkan nama cache di `sw.js`** (`rdi-sto-vX.YY`) supaya HP mengambil versi baru.
+3. Setiap rilis, **naikkan nama cache di `sw.js`** (`sto-app-vX.Y.Z`) supaya HP mengambil versi baru.
 
 ### Akun dan keamanan
 - Password disimpan terenkripsi (SHA-256 + salt). Login berlaku 24 jam. Lima kali salah, akun terkunci 5 menit.

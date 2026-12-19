@@ -5120,7 +5120,7 @@ async function main() {
 
     const unitRes = vm.runInContext(`
       (() => {
-        appState.auth = { token: 't', username: 'Satria', role: 'operator' };
+        appState.auth = { token: 't', username: 'Satria', role: 'admin' };
         appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
         appState.accounts = [{ id: 'wp', name: 'Gudang Poll', sheetName: 'WH_POLL' }];
         _dash.warehouseKey = 'WH_POLL';
@@ -5186,6 +5186,13 @@ async function main() {
         renderDashboard();
         const html1 = document.getElementById('dashboard-root').innerHTML;
 
+        // Verify operator Blind Count view hides both system stock (999) and admin ops panel
+        appState.auth.role = 'operator';
+        renderDashboard();
+        const htmlOpBlind = document.getElementById('dashboard-root').innerHTML;
+        appState.auth.role = 'admin';
+        renderDashboard();
+
         // Click Dewa card -> sets operator filter & keeps all cards visible with Dewa selected
         dashHandleClick({ dataset: { val: 'Dewa' } }, 'toggleOperatorCard');
         const opFilterAfterClick = _dash.f.operator;
@@ -5197,7 +5204,7 @@ async function main() {
         dashHandleClick({ dataset: {} }, 'toggleOpsExpand');
         const htmlExpanded = document.getElementById('dashboard-root').innerHTML;
 
-        return { prevM, walkExcluded, html1, opFilterAfterClick, filteredRowsCount, htmlSelected, htmlExpanded };
+        return { prevM, walkExcluded, html1, htmlOpBlind, opFilterAfterClick, filteredRowsCount, htmlSelected, htmlExpanded };
       })()
     `, ctx);
 
@@ -5217,7 +5224,9 @@ async function main() {
     assert.ok(opsPanel1.includes('<span>Rata² / Item</span>'));
     assert.ok(opsPanel1.includes('(+2 lainnya)'), 'Lebih dari 6 petugas wajib dilipat dengan tombol Lihat semua');
     assert.ok(!opsPanel1.includes('Kendro'), 'Petugas ke-7 belum tampil sebelum expand');
-    assert.ok(!unitRes.html1.includes('999'), 'Nilai sistem tidak boleh bocor ke kartu saat Mode Blind Count');
+    assert.ok(!opsPanel1.includes('999'), 'Nilai sistem tidak boleh bocor ke kartu saat Mode Blind Count');
+    assert.ok(!unitRes.htmlOpBlind.includes('999'), 'Nilai sistem tidak boleh bocor ke operator saat Mode Blind Count');
+    assert.ok(!unitRes.htmlOpBlind.includes('dash-ops-panel'), 'Panel petugas admin tidak tampil pada Dasbor operator');
 
     assert.strictEqual(unitRes.opFilterAfterClick, 'Dewa');
     assert.strictEqual(unitRes.filteredRowsCount, 1);
@@ -5570,6 +5579,1017 @@ async function main() {
     assert.strictEqual(res.openDivs, res.closeDivs, 'Drawer rincian Audit STO wajib memiliki tag <div> dan </div> yang seimbang');
     assert.strictEqual(res.gsumAfterReasonHasSelected, true, 'setRowReasonCode di Sesi Bersama wajib langsung menyegarkan ringkasan #wk-gsum');
     assert.strictEqual(res.inProgSound, 'count', 'notifyIfBadVariance wajib memakai bunyi normal (bukan warn) saat penghitungan Mode Jalan masih berjalan');
+  });
+
+  await test('Reg-33 (Polling Backoff, >=12px Typography, Semantic h1 & Version Sync)', async () => {
+    const css = readRel('styles/app.css');
+    const html = readRel('index.html');
+    const gs = readRel('Code.gs');
+    const cfg = readRel('js/core/config.js');
+    const sw = readRel('sw.js');
+    const pkg = JSON.parse(readRel('package.json'));
+
+    const smallCss = css.match(/font-size\s*:\s*(?:[0-9]|10|11)(?:\.\d+)?px/gi) || [];
+    assert.strictEqual(smallCss.length, 0, 'styles/app.css tidak boleh memiliki font-size < 12px');
+
+    const h1Matches = html.match(/<h1\b/gi) || [];
+    assert.ok(h1Matches.length >= 10, `index.html wajib memiliki <h1> untuk login & semua halaman utama (dapat: ${h1Matches.length})`);
+    assert.strictEqual((html.match(/<div\s+class="page-title"/gi) || []).length, 0, 'Tidak boleh ada <div class="page-title"> tersisa');
+
+    const gsHeader = (gs.match(/Backend Google Apps Script v([0-9]+\.[0-9]+(?:\.[0-9]+)?)/) || [])[1];
+    const gsConst = (gs.match(/const BACKEND_VERSION = '([^']+)'/) || [])[1];
+    assert.strictEqual(gsHeader, gsConst, 'Header komentar Code.gs wajib cocok dengan BACKEND_VERSION');
+    assert.strictEqual((cfg.match(/const APP_VERSION = '([^']+)'/) || [])[1], pkg.version, 'APP_VERSION wajib cocok dengan package.json');
+    assert.strictEqual((sw.match(/const CACHE_NAME = 'sto-app-v([^']+)'/) || [])[1], pkg.version, 'sw.js CACHE_NAME wajib cocok dengan package.json');
+
+    const jsSmall = [];
+    for (const rel of ['js/features/sampling.js', 'js/features/reports-upload.js', 'js/features/dashboard.js', 'js/features/mutations.js', 'js/features/app.js']) {
+      const src = readRel(rel);
+      const hits = src.match(/font-size\s*:\s*(?:[0-9]|10|11)(?:\.\d+)?px/gi) || [];
+      if (hits.length) jsSmall.push(`${rel}: ${hits.join(', ')}`);
+    }
+    assert.strictEqual(jsSmall.length, 0, `Inline JS template tidak boleh memiliki font-size < 12px (${jsSmall.join('; ')})`);
+
+    const { ctx } = createAppSandbox();
+    const pollRes = await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'andi', role: 'operator' };
+        appState.shared = true;
+        SH = { sid: 's_backoff', status: 'shared', since: 0, pollFail: 0, parts: [{ u: 'andi', ago: 1 }], entries: new Map(), queue: new Map(), polling: false, pollT: null };
+        document.hidden = false;
+        navigator.onLine = true;
+        const origDelay = shPollDelay;
+        const d0 = shPollDelay();
+        callApi = async () => ({ ok: false });
+        await shPoll();
+        const fail1 = SH.pollFail;
+        const d1 = shPollDelay();
+        await shPoll();
+        const fail2 = SH.pollFail;
+        const d2 = shPollDelay();
+        // Reset on success
+        callApi = async () => ({ ok: true, seq: 1, entries: [], participants: [{ u: 'andi', ago: 1 }], status: 'shared' });
+        await shPoll();
+        const failAfterOk = SH.pollFail;
+        // Hidden stops timer without rescheduling
+        document.hidden = true;
+        shSchedulePoll();
+        const timerWhenHidden = SH.pollT;
+        // Restore
+        document.hidden = false;
+        shStopPoll();
+        const timerAfterStop = SH.pollT;
+        return { d0, fail1, d1, fail2, d2, failAfterOk, timerWhenHidden, timerAfterStop, hasOrigDelay: typeof origDelay === 'function' };
+      })()
+    `, ctx);
+
+    assert.strictEqual(pollRes.d0, 5000);
+    assert.strictEqual(pollRes.fail1, 1);
+    assert.strictEqual(pollRes.d1, 5000);
+    assert.strictEqual(pollRes.fail2, 2);
+    assert.strictEqual(pollRes.d2, 10000);
+    assert.strictEqual(pollRes.failAfterOk, 0);
+    assert.strictEqual(pollRes.timerWhenHidden, null, 'shSchedulePoll wajib menghentikan timer saat document.hidden === true');
+    assert.strictEqual(pollRes.timerAfterStop, null);
+  });
+
+  await test('Reg-34 (Mutasi Date Filter, Daily/Location Summary & Excel/PDF Export)', async () => {
+    const { ctx } = createAppSandbox();
+    const res = await vm.runInContext(`
+      (() => {
+        const sheetsWritten = [];
+        let xlsxFile = '';
+        let pdfFile = '';
+        let pdfPages = 1;
+        XLSX = {
+          utils: {
+            book_new: () => ({ sheets: {} }),
+            json_to_sheet: (rows) => ({ rows }),
+            book_append_sheet: (wb, ws, name) => { wb.sheets[name] = ws; sheetsWritten.push({ name, rows: ws.rows }); }
+          },
+          writeFile: (wb, fname) => { xlsxFile = fname; }
+        };
+        const pdfTexts = [];
+        window.jspdf = {
+          jsPDF: function() {
+            this.setFontSize = () => {};
+            this.setFont = () => {};
+            this.setFillColor = () => {};
+            this.setTextColor = () => {};
+            this.rect = () => {};
+            this.text = (t) => { pdfTexts.push(String(t)); };
+            this.addPage = () => { pdfPages++; };
+            this.getNumberOfPages = () => pdfPages;
+            this.setPage = () => {};
+            this.save = (fname) => { pdfFile = fname; };
+          }
+        };
+        _mutState.sheetName = 'Gudang Utama';
+        _mutState.warehouseName = 'Gudang Utama';
+        _mutState.filterType = 'ALL';
+        _mutState.filterStatus = 'ALL';
+        _mutState.filterQuery = '';
+        _mutState.filterFromDate = '2026-12-01';
+        _mutState.filterToDate = '2026-12-02';
+        _mutState.mutations = [
+          { mutId: 'm1', type: 'IN', status: 'ACTIVE', code: 'A1', name: '=HYPERLINK("x")', toLokasi: 'R1', qty: 10, unit: 'Pcs', effectiveAt: '2026-12-01T08:00:00Z', createdBy: 'admin' },
+          { mutId: 'm2', type: 'MOVE', status: 'ACTIVE', code: 'A1', name: 'Baut', fromLokasi: 'R1', toLokasi: 'R2', qty: 4, unit: 'Pcs', effectiveAt: '2026-12-02T09:00:00Z', createdBy: 'admin' },
+          { mutId: 'm3', type: 'OUT', status: 'VOID', code: 'A1', name: 'Baut', fromLokasi: 'R2', qty: 2, unit: 'Pcs', effectiveAt: '2026-12-02T10:00:00Z', createdBy: 'admin', voidedBy: 'admin' },
+          { mutId: 'm4', type: 'OUT', status: 'ACTIVE', code: 'B2', name: 'Mur', fromLokasi: 'R1', qty: 5, unit: 'Pcs', effectiveAt: '2026-11-28T08:00:00Z', createdBy: 'admin' },
+          { mutId: 'm5', type: 'MOVE', status: 'VOID', code: 'A1', name: 'Baut', fromLokasi: 'R3', toLokasi: 'R4', qty: 1, unit: 'Pcs', effectiveAt: '2026-12-02T11:00:00Z', createdBy: 'admin', voidedBy: 'admin' }
+        ];
+        const filtered = getFilteredMutations();
+        const sum = buildMutasiReconciliationSummary(filtered);
+        exportMutasiExcel();
+        exportMutasiPdf();
+        const firstTxSheet = sheetsWritten.find(s => s.name === 'Riwayat Mutasi');
+        const dateSheet = sheetsWritten.find(s => s.name === 'Rekap Tanggal');
+        const totalRow = dateSheet ? dateSheet.rows[dateSheet.rows.length - 1] : null;
+        const r3 = sum.locRows.find(r => r.lokasi === 'R3');
+        const r4 = sum.locRows.find(r => r.lokasi === 'R4');
+
+        // Reversed date range check
+        _mutState.filterFromDate = '2026-12-05';
+        _mutState.filterToDate = '2026-12-01';
+        const revFlag = isMutDateRangeReversed();
+        const revLen = getFilteredMutations().length;
+
+        return {
+          filteredLen: filtered.length,
+          totals: sum.totals,
+          dateCount: sum.dateRows.length,
+          locCount: sum.locRows.length,
+          sheetNames: sheetsWritten.map(s => s.name),
+          sanitizedName: firstTxSheet && firstTxSheet.rows[0] ? firstTxSheet.rows[0].Nama : '',
+          totalRowTanggal: totalRow ? totalRow.Tanggal : '',
+          totalRowIn: totalRow ? totalRow['Masuk (+)'] : -1,
+          r3Void: r3 ? r3.voidCount : 0,
+          r4Void: r4 ? r4.voidCount : 0,
+          hasPdfPageLabel: pdfTexts.some(t => t.includes('Halaman 1 /')),
+          hasPdfTypeFilter: pdfTexts.some(t => t.includes('Tipe: Semua Tipe')),
+          hasPdfSummary: pdfTexts.some(t => t === 'Rekap Harian') && pdfTexts.some(t => t === 'Rekap per Lokasi'),
+          revFlag,
+          revLen,
+          xlsxFile,
+          pdfFile,
+          pdfPages
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.filteredLen, 4, 'Filter tanggal wajib menyaring m4 (2026-11-28)');
+    assert.strictEqual(res.totals.active, 2);
+    assert.strictEqual(res.totals.voidCount, 2);
+    assert.strictEqual(res.totals.inQty, 10);
+    assert.strictEqual(res.totals.moveQty, 4);
+    assert.strictEqual(res.dateCount, 2);
+    assert.strictEqual(res.locCount, 4);
+    assert.strictEqual(res.r3Void, 1, 'VOID MOVE wajib menghitung void di lokasi asal');
+    assert.strictEqual(res.r4Void, 1, 'VOID MOVE wajib menghitung void di lokasi tujuan');
+    assert.deepStrictEqual(Array.from(res.sheetNames), ['Riwayat Mutasi', 'Rekap Tanggal', 'Rekap Lokasi']);
+    assert.strictEqual(res.totalRowTanggal, 'TOTAL', 'Sheet Rekap Tanggal wajib punya baris TOTAL');
+    assert.strictEqual(res.totalRowIn, 10);
+    assert.ok(String(res.sanitizedName).startsWith("'="), 'Export Excel mutasi wajib mengamankan formula injection');
+    assert.strictEqual(res.hasPdfPageLabel, true, 'PDF mutasi wajib memuat penomoran Halaman X / Y');
+    assert.strictEqual(res.hasPdfTypeFilter, true, 'PDF mutasi wajib mencantumkan filter Tipe');
+    assert.strictEqual(res.hasPdfSummary, true, 'PDF mutasi wajib menyertakan Rekap Harian & Rekap per Lokasi');
+    assert.strictEqual(res.revFlag, true, 'Rentang tanggal terbalik harus terdeteksi');
+    assert.strictEqual(res.revLen, 0, 'Rentang tanggal terbalik tidak boleh mengembalikan baris');
+    assert.ok(res.xlsxFile.startsWith('Mutasi_Gudang_Utama_') && res.xlsxFile.endsWith('.xlsx'));
+    assert.ok(res.pdfFile.startsWith('Mutasi_Gudang_Utama_') && res.pdfFile.endsWith('.pdf'));
+  });
+
+  await test('Reg-35 (Offline Barcode/QR Scanner for Mode Daftar & Mode Jalan)', async () => {
+    const serverSrc = readRel('server.js');
+    assert.ok(serverSrc.includes("camera=(self)"), 'server.js wajib mengizinkan camera=(self) di Permissions-Policy');
+    assert.ok(!serverSrc.includes('camera=()'), 'server.js tidak boleh lagi memblokir camera=()');
+
+    const htmlSrc = readRel('index.html');
+    ['id="smp-scan-btn"', 'id="modal-scanner"', 'id="scan-video"', 'id="scan-torch-btn"', 'id="scan-beep-btn"', 'id="scan-manual-input"', 'id="scan-status"'].forEach(tok => {
+      assert.ok(htmlSrc.includes(tok), `index.html wajib memuat ${tok}`);
+    });
+
+    const appSrc = readRel('js/features/app.js');
+    assert.ok(appSrc.includes('closeScanModal'), 'visibilitychange wajib menutup kamera scanner saat tab/aplikasi disembunyikan');
+    assert.ok(/addEventListener\('offline'[\s\S]{0,120}shStopPoll/.test(appSrc), 'Event offline wajib langsung menghentikan polling Sesi Bersama');
+
+    const { ctx } = createAppSandbox();
+    const res = await vm.runInContext(`
+      (async function () {
+        const jumped = [];
+        const toasts = [];
+        const sounds = [];
+        const modalEvents = [];
+        const origJump = jumpToTagRow;
+        const origToast = showToast;
+        const origRenderList = renderSamplingList;
+        const origRenderWalk = renderWalkEntry;
+        const origSound = playTxSound;
+        const origFocusOpen = focusModalOnOpen;
+        const origRestoreFocus = restoreModalFocus;
+        const origResetScroll = resetModalScroll;
+        let listRenders = 0;
+        let walkRenders = 0;
+
+        jumpToTagRow = function (idx) { jumped.push(idx); };
+        showToast = function (msg, type) { toasts.push({ msg, type }); };
+        playTxSound = function (kind) { sounds.push(kind); return true; };
+        renderSamplingList = function () { listRenders++; };
+        renderWalkEntry = function () { walkRenders++; };
+        focusModalOnOpen = function (id) { modalEvents.push('focus:' + id); };
+        restoreModalFocus = function (id) { modalEvents.push('restore:' + id); };
+        resetModalScroll = function (id) { modalEvents.push('scroll:' + id); };
+
+        const fakeEls = {};
+        function ensureEl(id) {
+          if (!fakeEls[id]) {
+            fakeEls[id] = {
+              id, value: '', textContent: '', innerHTML: '', className: '', hidden: false, disabled: false,
+              attrs: {},
+              classList: {
+                _set: new Set(),
+                add(c) { this._set.add(c); },
+                remove(c) { this._set.delete(c); },
+                toggle(c, f) { if (f === undefined) { if (this._set.has(c)) this._set.delete(c); else this._set.add(c); } else if (f) this._set.add(c); else this._set.delete(c); },
+                contains(c) { return this._set.has(c); }
+              },
+              setAttribute(k, v) { this.attrs[k] = String(v); },
+              focus() {},
+              pause() {},
+              play() { return Promise.resolve(); }
+            };
+          }
+          return fakeEls[id];
+        }
+        const origGet = document.getElementById.bind(document);
+        document.getElementById = function (id) { return ensureEl(id); };
+
+        appState.rows = [
+          { 'Material Code': 'SKU-100', 'Material Name': 'Baut Baja M10', 'Lokasi': 'A-01', 'Batch': 'B1', stokFisik: 5, tagNo: 'TAG-01' },
+          { 'Material Code': 'SKU-100', 'Material Name': 'Baut Baja M10', 'Lokasi': 'A-02', 'Batch': 'B2', stokFisik: '', tagNo: 'TAG-02' },
+          { 'Material Code': '8991234567890', 'Material Name': 'Oli Mesin 1L', 'Lokasi': 'B-01', 'Batch': '', stokFisik: '', tagNo: '' }
+        ];
+
+        const cleaned = normalizeScannedCode('  SKU-100\\r\\n\\t ');
+        walkMode = false;
+        ensureEl('smp-filter-lokasi').value = 'B-01';
+        const rListSku = applyScannedCode('SKU-100', 'list');
+        const listSearchVal = ensureEl('smp-search').value;
+        const listFilterCleared = ensureEl('smp-filter-lokasi').value === '';
+        const listFilterToastNotified = toasts[toasts.length - 1] && toasts[toasts.length - 1].msg.includes('filter aktif dibuka');
+
+        const rListTag = applyScannedCode('TAG-01', 'list');
+        const soundsBeforeMiss = sounds.length;
+        const rListMiss = applyScannedCode('NO-SUCH-CODE', 'list');
+        const missSound = sounds[soundsBeforeMiss];
+
+        walkMode = true;
+        walkSel = null;
+        const rWalkEan = applyScannedCode('8991234567890', 'walk');
+        const walkSelectedCode = walkSel ? walkSel.code : '';
+        const rWalkTag = applyScannedCode('TAG-02', 'walk');
+        const rWalkMiss = applyScannedCode('ZZZ-MISSING', 'walk');
+
+        // Modal lifecycle & guard when already closed
+        closeScanModal();
+        const modalEventsWhenClosed = modalEvents.length;
+
+        const origMedia = navigator.mediaDevices;
+        const origBD = typeof BarcodeDetector !== 'undefined' ? BarcodeDetector : undefined;
+
+        // 1) Fallback when BarcodeDetector missing
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { throw new Error('Should not be called without BarcodeDetector'); } } });
+        globalThis.BarcodeDetector = undefined;
+        openScanModal('list');
+        await new Promise(r => setTimeout(r, 10));
+        const noBdMsg = ensureEl('scan-status').textContent;
+        const lifecycleOnOpen = modalEvents.slice();
+        closeScanModal();
+        const lifecycleAfterClose = modalEvents.slice();
+
+        // 2) Async race condition: close during getSupportedFormats -> getUserMedia MUST NOT be called
+        let gumCalls = 0;
+        globalThis.BarcodeDetector = function () { this.detect = async () => []; };
+        globalThis.BarcodeDetector.getSupportedFormats = () => new Promise(r => setTimeout(() => r(['qr_code', 'code_128', 'ean_13']), 25));
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { gumCalls++; return { getTracks: () => [], getVideoTracks: () => [] }; } } });
+        openScanModal('walk');
+        closeScanModal();
+        await new Promise(r => setTimeout(r, 40));
+
+        // 3) Permission denied message + retry button revealed
+        globalThis.BarcodeDetector.getSupportedFormats = async () => ['qr_code', 'code_128', 'ean_13'];
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: { getUserMedia: async () => { const err = new Error('denied'); err.name = 'NotAllowedError'; throw err; } } });
+        openScanModal('list');
+        await new Promise(r => setTimeout(r, 15));
+        const deniedMsg = ensureEl('scan-status').textContent;
+        const retryVisibleOnDenied = ensureEl('scan-retry-btn').hidden === false;
+        closeScanModal();
+
+        // 4) Torch toggle + close cleanup
+        let stoppedTracks = 0;
+        let torchConstraints = [];
+        _scanState.open = true;
+        _scanState.torchOn = false;
+        _scanState.torchSupported = true;
+        _scanState.track = {
+          applyConstraints(c) { torchConstraints.push(c); return Promise.resolve(); },
+          stop() { stoppedTracks++; }
+        };
+        _scanState.stream = { getTracks() { return [_scanState.track]; } };
+        await toggleScanTorch();
+        const torchOnAfterToggle = _scanState.torchOn;
+        closeScanModal();
+
+        Object.defineProperty(navigator, 'mediaDevices', { configurable: true, value: origMedia });
+        if (origBD !== undefined) globalThis.BarcodeDetector = origBD;
+        else delete globalThis.BarcodeDetector;
+        document.getElementById = origGet;
+        jumpToTagRow = origJump;
+        showToast = origToast;
+        playTxSound = origSound;
+        focusModalOnOpen = origFocusOpen;
+        restoreModalFocus = origRestoreFocus;
+        resetModalScroll = origResetScroll;
+        renderSamplingList = origRenderList;
+        renderWalkEntry = origRenderWalk;
+
+        return {
+          cleaned,
+          rListSku,
+          listSearchVal,
+          listFilterCleared,
+          listFilterToastNotified,
+          rListTag,
+          rListMiss,
+          missSound,
+          hitSound: sounds[0],
+          rWalkEan,
+          walkSelectedCode,
+          rWalkTag,
+          rWalkMiss,
+          jumped,
+          modalEventsWhenClosed,
+          lifecycleOnOpen,
+          lifecycleAfterClose,
+          noBdMsg,
+          gumCalls,
+          deniedMsg,
+          retryVisibleOnDenied,
+          torchOnAfterToggle,
+          stoppedTracks,
+          torchOffCalled: torchConstraints.length >= 2 && torchConstraints[torchConstraints.length - 1].advanced[0].torch === false,
+          scanOpenAfterClose: _scanState.open,
+          formats: Array.from(SCAN_FORMATS),
+          listRenders,
+          walkRenders
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.cleaned, 'SKU-100');
+    assert.deepStrictEqual(Array.from(res.formats), ['code_128', 'ean_13', 'qr_code']);
+    assert.strictEqual(res.rListSku.ok, true);
+    assert.strictEqual(res.rListSku.idx, 1, 'Mode Daftar harus memprioritaskan baris belum dihitung untuk SKU duplikat');
+    assert.strictEqual(res.listSearchVal, 'SKU-100');
+    assert.strictEqual(res.listFilterCleared, true, 'Filter lokasi harus dibersihkan jika hasil scan ada di lokasi lain');
+    assert.strictEqual(res.listFilterToastNotified, true, 'Toast harus memberi tahu jika filter aktif ikut dibuka');
+    assert.strictEqual(res.hitSound, 'count', 'Scan cocok harus memutar nada count');
+    assert.strictEqual(res.missSound, 'warn', 'Scan tidak ditemukan harus memutar nada warn');
+    assert.strictEqual(res.rListTag.ok, true);
+    assert.strictEqual(res.rListTag.action, 'open-tag');
+    assert.strictEqual(res.rListTag.idx, 0);
+    assert.strictEqual(res.rListMiss.ok, false);
+    assert.strictEqual(res.rWalkEan.ok, true);
+    assert.strictEqual(res.walkSelectedCode, '8991234567890');
+    assert.strictEqual(res.rWalkTag.ok, true);
+    assert.strictEqual(res.rWalkTag.idx, 1);
+    assert.strictEqual(res.rWalkMiss.ok, false);
+    assert.strictEqual(res.modalEventsWhenClosed, 0, 'closeScanModal saat modal tertutup tidak boleh memanggil restoreModalFocus');
+    assert.deepStrictEqual(Array.from(res.lifecycleOnOpen), ['scroll:modal-scanner', 'focus:modal-scanner']);
+    assert.ok(Array.from(res.lifecycleAfterClose).includes('restore:modal-scanner'));
+    assert.ok(res.noBdMsg.includes('Android Chrome'), 'Fallback BarcodeDetector harus memberi panduan jelas');
+    assert.strictEqual(res.gumCalls, 0, 'Tutup cepat saat getSupportedFormats pending tidak boleh memanggil getUserMedia');
+    assert.ok(res.deniedMsg.includes('Izin kamera ditolak'));
+    assert.strictEqual(res.retryVisibleOnDenied, true);
+    assert.strictEqual(res.torchOnAfterToggle, true);
+    assert.strictEqual(res.stoppedTracks, 1, 'Menutup modal scanner wajib menghentikan track kamera');
+    assert.strictEqual(res.torchOffCalled, true, 'Menutup modal scanner wajib mematikan lampu kilat');
+    assert.strictEqual(res.scanOpenAfterClose, false);
+  });
+
+  await test('Reg-36 (Large-List 5,000+ SKU Performance: Incremental Append, Cached Search/LokInfo, Lazy Tag BinTotals & History Pagination)', async () => {
+    const cssSrc = readRel('styles/app.css');
+    const smpSrc = readRel('js/features/sampling.js');
+    const rptSrc = readRel('js/features/reports-upload.js');
+    const evSrc = readRel('js/core/events.js');
+
+    assert.ok(cssSrc.includes('content-visibility:auto'), 'CSS harus memakai content-visibility:auto untuk daftar panjang');
+    assert.ok(smpSrc.includes('IntersectionObserver'), 'Mode Daftar harus mendukung auto-scroll via IntersectionObserver');
+    assert.ok(smpSrc.includes('insertAdjacentHTML'), 'loadMoreSampling harus melakukan append inkremental tanpa rebuild penuh');
+    assert.ok(evSrc.includes("case 'walk-search': onWalkSearchInput()"), 'walk-search harus ter-debounce via onWalkSearchInput');
+    assert.ok(evSrc.includes("case 'load-more-history': loadMoreHistory()"), 'load-more-history harus terhubung di events.js');
+    assert.ok(rptSrc.includes('const HIST_PAGE = 40;'), 'Riwayat sesi harus dipaginasi per 40 item');
+    assert.ok(!rptSrc.includes('>Tampilkan Semua (${sumSorted.length})<'), 'Audit Report tidak boleh membuang semua 5,000+ baris sekaligus ke DOM');
+
+    const { ctx } = createAppSandbox();
+    const res = vm.runInContext(`(() => {
+      const rows = [];
+      for (let i = 0; i < 5000; i++) {
+        rows.push({
+          'Material Code': 'SKU-' + String(i).padStart(5, '0'),
+          'Material Name': 'Item Uji ' + i,
+          'Spesifikasi': 'Spec ' + (i % 50),
+          'Batch': i === 10 || i === 11 ? 'B-DUP' : ('B-' + (i % 100)),
+          'Lokasi': i === 10 || i === 11 ? 'A-01' : ('R-' + (i % 40)),
+          'Unit': 'Pcs',
+          stokSistem: 10,
+          stokFisik: i === 10 ? 10 : '',
+          tagNo: i === 10 ? 'TAG-900' : (i === 11 ? 'TAG-901' : '')
+        });
+      }
+      // Make rows 10 and 11 share Material Code + Batch + Lokasi to verify lazy binTotals itemLabel
+      rows[11]['Material Code'] = rows[10]['Material Code'];
+      appState.rows = rows;
+      invalidateGroups();
+
+      const t0 = Date.now();
+      const idx = walkCodeIndex();
+      const missTags = findRowsByTagQuery(rows, 'NOTAG-ZZZ', false);
+      const hitTags = findRowsByTagQuery(rows, 'TAG-90', false);
+      const lok1 = getWalkLokInfo('A-01');
+      const lok2 = getWalkLokInfo('A-01');
+      const sameCacheRef = lok1 === lok2;
+      invalidateGroups();
+      const lok3 = getWalkLokInfo('A-01');
+      const clearedAfterInvalidate = lok3 !== lok1;
+      const elapsed = Date.now() - t0;
+
+      // Verify incremental loadMoreSampling appends into sentinel instead of full innerHTML rebuild
+      const domNodes = {
+        'sampling-list': {
+          innerHTML: '', dataset: {},
+          _sentinel: null,
+          get querySelector() { return () => null; }
+        }
+      };
+      let insertCount = 0;
+      let appendedChunkLen = 0;
+      let removedSentinel = false;
+      let updatedBtnText = '';
+      const fakeBtn = { textContent: '' };
+      const fakeSentinel = {
+        parentElement: null,
+        insertAdjacentHTML(pos, html) { insertCount++; appendedChunkLen += html.length; },
+        remove() { removedSentinel = true; },
+        querySelector() { return fakeBtn; }
+      };
+      fakeSentinel.parentElement = domNodes['sampling-list'];
+      const origGetById = document.getElementById;
+      document.getElementById = (id) => {
+        if (id === 'sampling-list') return domNodes['sampling-list'];
+        if (id === 'smp-load-more-sentinel') return fakeSentinel;
+        return origGetById ? origGetById(id) : null;
+      };
+      walkMode = false;
+      _smpLastGroups = new Array(200).fill(null).map((_, k) => ([{ r: rows[k], i: k }]));
+      _smpShownCount = 80;
+      smpRenderLimit = 80;
+      loadMoreSampling();
+      const shownAfterAppend = _smpShownCount;
+      updatedBtnText = fakeBtn.textContent;
+      loadMoreSampling();
+      const shownAfterAppend2 = _smpShownCount;
+      document.getElementById = origGetById;
+
+      // Verify history pagination
+      const fakeHistEl = { innerHTML: '' };
+      const origGetById2 = document.getElementById;
+      document.getElementById = (id) => (id === 'history-list' ? fakeHistEl : (origGetById2 ? origGetById2(id) : null));
+      historySessions = new Array(95).fill(null).map((_, k) => ({
+        sessionId: 'S-' + k,
+        status: 'final',
+        operator: 'op' + (k % 3),
+        updatedAt: '2026-12-01T08:00:00Z',
+        stats: { match: 5, over: 0, short: 0, total: 5, ira: 100, needRecount: 0 }
+      }));
+      resetHistoryRenderLimit();
+      renderHistoryList();
+      const histPage1HasMore = fakeHistEl.innerHTML.includes('data-act="load-more-history"') && fakeHistEl.innerHTML.includes('40 dari 95 sesi');
+      loadMoreHistory();
+      const histPage2HasMore = fakeHistEl.innerHTML.includes('80 dari 95 sesi');
+      loadMoreHistory();
+      const histPage3NoMore = !fakeHistEl.innerHTML.includes('data-act="load-more-history"');
+      document.getElementById = origGetById2;
+
+      return {
+        idxLen: idx.length,
+        hasCodeLow: idx[0].codeLow === idx[0].code.toLowerCase(),
+        missCount: missTags.length,
+        hitLabels: hitTags.map(h => h.itemLabel).sort(),
+        sameCacheRef,
+        clearedAfterInvalidate,
+        elapsed,
+        insertCount,
+        appendedChunkLen,
+        shownAfterAppend,
+        updatedBtnText,
+        shownAfterAppend2,
+        removedSentinel,
+        histPage1HasMore,
+        histPage2HasMore,
+        histPage3NoMore
+      };
+    })()`, ctx);
+
+    assert.strictEqual(res.idxLen, 4999, '5000 baris dengan 1 kode duplikat harus menghasilkan 4999 SKU unik');
+    assert.strictEqual(res.hasCodeLow, true, 'walkCodeIndex wajib menyimpan codeLow ter-precompute');
+    assert.strictEqual(res.missCount, 0);
+    assert.deepStrictEqual(Array.from(res.hitLabels), ['Item #1/2', 'Item #2/2'], 'Lazy binTotals wajib mempertahankan label Item #pos/total akurat');
+    assert.strictEqual(res.sameCacheRef, true, 'getWalkLokInfo harus memakai cache untuk rak & rows yang sama');
+    assert.strictEqual(res.clearedAfterInvalidate, true, 'invalidateGroups wajib menghapus cache walkLokInfo');
+    assert.ok(res.elapsed < 1000, 'Operasi pencarian & indeks 5,000 baris harus cepat (<1s di VM test)');
+    assert.strictEqual(res.insertCount, 2, 'loadMoreSampling harus memanggil insertAdjacentHTML secara inkremental');
+    assert.ok(res.appendedChunkLen > 0);
+    assert.strictEqual(res.shownAfterAppend, 160);
+    assert.ok(res.updatedBtnText.includes('160 dari 200 item'));
+    assert.strictEqual(res.shownAfterAppend2, 200);
+    assert.strictEqual(res.removedSentinel, true, 'Sentinel harus dihapus setelah semua item termuat');
+    assert.strictEqual(res.histPage1HasMore, true);
+    assert.strictEqual(res.histPage2HasMore, true);
+    assert.strictEqual(res.histPage3NoMore, true);
+  });
+
+  await test('Reg-37 (Non-Blocking Transaction Notifications: Top Anchor, Slot Key Replacement & No Stacking)', () => {
+    const cssSrc = readRel('styles/app.css');
+    const smpSrc = readRel('js/features/sampling.js');
+    const mutSrc = readRel('js/features/mutations.js');
+    const appSrc = readRel('js/features/app.js');
+
+    assert.ok(cssSrc.includes('top:calc(12px + var(--offline-offset, 0px)'), 'Toast mobile harus berada di atas agar tidak menutup input/tombol Simpan/keyboard');
+    assert.ok(cssSrc.includes('.toast-dur-xs .toast-prog'), 'Toast transaksi singkat harus punya progress bar toast-dur-xs');
+    assert.ok(smpSrc.includes("dismissToastByKey('scan')"), 'Simpan item setelah scan harus menutup toast scan lama');
+    assert.ok(smpSrc.includes("{ key: 'tx', duration: 2000 }"), 'Toast simpan STO harus memakai slot key tx singkat');
+    assert.ok(mutSrc.includes("{ key: 'mut-tx'"), 'Toast simpan/sync/void Mutasi harus memakai slot key mut-tx');
+    assert.ok(!appSrc.includes("triggerLoginShake();\n    showToast(msg, 'error');"), 'Error login inline tidak boleh dobel dengan toast melayang');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const toastRoot = ensureEl('toast');
+    const idA = ctx.showToast('SKU-001: +10 · Total 10', 'success', { key: 'tx', duration: 2000 });
+    const idB = ctx.showToast('SKU-002: +5 · Total 5', 'success', { key: 'tx', duration: 2000 });
+    const idC = ctx.showToast('Qty tidak valid', 'error', { key: 'tx' });
+    assert.strictEqual(idA, idB, 'Toast transaksi berturut-turut dengan key sama harus mengganti elemen yang sama');
+    assert.strictEqual(idA, idC, 'Perubahan tipe di key yang sama harus tetap memakai slot yang sama');
+    assert.strictEqual(toastRoot.children.length, 1, '3 transaksi cepat hanya boleh menampilkan 1 toast aktif');
+    assert.ok(toastRoot.children[0].className.includes('toast-error'), 'Kelas tipe toast harus ikut berubah saat diganti in-place');
+    assert.strictEqual(toastRoot.children[0].getAttribute('role'), 'alert');
+
+    ctx.showToast('Tag ditemukan: TAG-01', 'info', { key: 'scan', duration: 1800 });
+    assert.strictEqual(toastRoot.children.length, 2);
+    ctx.dismissToastByKey('scan');
+    assert.ok(toastRoot.children[1].classList.contains('is-leaving'), 'dismissToastByKey harus menutup toast scan saat item disimpan');
+  });
+
+  await test('Reg-38 (Web Audio Reliability): interrupted/suspended unlock, resume dedup, statechange, mute-on-resume, silentSound & call sites', async () => {
+    const cfgSrc = readRel('js/core/config.js');
+    const smpSrc = readRel('js/features/sampling.js');
+    const mutSrc = readRel('js/features/mutations.js');
+    const appSrc = readRel('js/features/app.js');
+
+    // Static checks for mobile gesture & lifecycle listeners and call-site pre-unlock
+    assert.ok(cfgSrc.includes("['pointerdown', 'touchend', 'click', 'keydown']"), 'unlock listeners harus mencakup touchend & click');
+    assert.ok(cfgSrc.includes("visibilitychange"), 'harus ada listener visibilitychange untuk bangun audio');
+    assert.ok(cfgSrc.includes("pageshow"), 'harus ada listener pageshow untuk bangun audio');
+    assert.ok(smpSrc.includes("playTxSound('error', 'save-auth')"), 'authExpired pada saveItemNow harus memutar bunyi error');
+    assert.ok(smpSrc.includes("playTxSound(pend ? 'error' : 'done', 'sh-closed-other')"), 'shOnClosedByOther tidak boleh mencampur done + error');
+    assert.ok(smpSrc.includes("pend ? { silentSound: true } : {}"), 'shOnClosedByOther harus membungkam toast error ganda');
+    assert.ok(smpSrc.includes("unlockTxAudio(true)"), 'sharedFinish/finishSampling/openScanModal harus pre-unlock audio');
+    assert.ok(appSrc.includes("unlockTxAudio(true)"), 'doLogin harus pre-unlock audio sebelum fetch');
+    assert.ok(mutSrc.includes("playTxSound('done', 'mut-sync')"), 'syncMutasiQueueNow sukses harus memutar nada done');
+
+    const { ctx } = createAppSandbox();
+    const res = await vm.runInContext(`
+      (async () => {
+        let resumeCalls = 0;
+        let primeStarts = 0;
+        let oscStarts = 0;
+        let oscDisc = 0;
+        let gainDisc = 0;
+        let lastGain = 0;
+        let fakeNow = 10000;
+        let resolveDelayedResume = null;
+        let nextResumeMode = 'fast';
+        let lastOscOnEnded = null;
+        let stateListeners = [];
+
+        Date.now = () => fakeNow;
+        window.AudioContext = function FakeAudioContext() {
+          this.state = 'interrupted';
+          this.currentTime = 0;
+          this.destination = {};
+          this.addEventListener = (ev, fn) => { if (ev === 'statechange') stateListeners.push(fn); };
+          this.resume = () => {
+            resumeCalls++;
+            if (nextResumeMode === 'delayed') {
+              return new Promise(resolve => { resolveDelayedResume = resolve; });
+            }
+            this.state = 'running';
+            return Promise.resolve();
+          };
+          this.createBuffer = () => ({});
+          this.createBufferSource = () => ({
+            buffer: null,
+            connect() {},
+            disconnect() {},
+            onended: null,
+            start() { primeStarts++; }
+          });
+          this.createOscillator = () => {
+            const osc = {
+              type: 'sine',
+              frequency: { setValueAtTime() {} },
+              connect() {},
+              disconnect() { oscDisc++; },
+              start() { oscStarts++; },
+              stop() {},
+              onended: null
+            };
+            lastOscOnEnded = osc;
+            return osc;
+          };
+          this.createGain = () => ({
+            gain: {
+              setValueAtTime() {},
+              exponentialRampToValueAtTime(v) { if (v > lastGain) lastGain = v; }
+            },
+            connect() {},
+            disconnect() { gainDisc++; }
+          });
+        };
+
+        // 1. Resume deduplication on overlapping pointerdown/touchend/click while blocked
+        _resetTxAudioCtx();
+        nextResumeMode = 'delayed';
+        unlockTxAudio(true);
+        unlockTxAudio(true);
+        unlockTxAudio(true);
+        const dedupedResumeCalls = resumeCalls;
+        const primedBeforeRunning = _txAudioPrimed;
+        _txAudioCtx.state = 'running';
+        if (resolveDelayedResume) resolveDelayedResume();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const primedAfterRunning = _txAudioPrimed;
+        const primeCountAfterWake = primeStarts;
+
+        // 2. statechange resets _txAudioPrimed when context drops to interrupted
+        _txAudioCtx.state = 'interrupted';
+        stateListeners.forEach(fn => fn());
+        const primedAfterInterrupt = _txAudioPrimed;
+
+        // 3. Rapid consecutive sounds with same key: 120ms blocked, 300ms allowed
+        _txAudioCtx.state = 'running';
+        const firstPlay = playTxSound('error', 'toast-err');
+        fakeNow += 120;
+        const blockedDoubleTap = playTxSound('error', 'toast-err');
+        fakeNow += 180; // total +300ms since firstPlay
+        const secondRapidPlay = playTxSound('error', 'toast-err');
+
+        // 4. Node cleanup on ended
+        if (lastOscOnEnded && typeof lastOscOnEnded.onended === 'function') lastOscOnEnded.onended();
+
+        // 5. Deferred resume: two overlapping calls play only ONCE, and 500ms cold wake succeeds
+        _txAudioCtx.state = 'suspended';
+        nextResumeMode = 'delayed';
+        const beforeColdOsc = oscStarts;
+        fakeNow += 500;
+        playTxSound('done', 'cold-test');
+        playTxSound('done', 'cold-test');
+        fakeNow += 500; // within 750ms cold-wake window
+        _txAudioCtx.state = 'running';
+        if (resolveDelayedResume) resolveDelayedResume();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const coldWakeOscPlayed = oscStarts - beforeColdOsc;
+
+        // 6. Stale resume (>750ms) does NOT play a late ghost tone
+        _txAudioCtx.state = 'suspended';
+        nextResumeMode = 'delayed';
+        const beforeStaleOsc = oscStarts;
+        fakeNow += 500;
+        playTxSound('done', 'late-test');
+        fakeNow += 900; // exceeds 750ms max delay
+        _txAudioCtx.state = 'running';
+        if (resolveDelayedResume) resolveDelayedResume();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const stalePlayed = oscStarts > beforeStaleOsc;
+
+        // 7. Muting while resume is pending cancels the queued chime
+        _txAudioCtx.state = 'suspended';
+        nextResumeMode = 'delayed';
+        const beforeMuteOsc = oscStarts;
+        fakeNow += 500;
+        playTxSound('done', 'mute-test');
+        setSoundEnabled(false, true);
+        _txAudioCtx.state = 'running';
+        if (resolveDelayedResume) resolveDelayedResume();
+        await Promise.resolve();
+        await Promise.resolve();
+        await Promise.resolve();
+        const mutedResumePlayed = oscStarts > beforeMuteOsc;
+        setSoundEnabled(true, true);
+
+        // 8. showToast silentSound prevents automatic toast-err sound
+        const beforeSilentToast = oscStarts;
+        fakeNow += 500;
+        showToast('err custom', 'error', { silentSound: true });
+        const silentToastPlayed = oscStarts > beforeSilentToast;
+
+        return {
+          dedupedResumeCalls,
+          primedBeforeRunning,
+          primedAfterRunning,
+          primeCountAfterWake,
+          primedAfterInterrupt,
+          firstPlay,
+          blockedDoubleTap,
+          secondRapidPlay,
+          oscDisc,
+          gainDisc,
+          lastGain,
+          coldWakeOscPlayed,
+          stalePlayed,
+          mutedResumePlayed,
+          silentToastPlayed
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.dedupedResumeCalls, 1, '3 panggilan unlockTxAudio saat resume berjalan harus digabung menjadi 1 resume()');
+    assert.strictEqual(res.primedBeforeRunning, false, '_txAudioPrimed tidak boleh true sebelum state running');
+    assert.strictEqual(res.primedAfterRunning, true, '_txAudioPrimed harus true setelah resume ke running');
+    assert.ok(res.primeCountAfterWake >= 1, 'unlockTxAudio harus memutar silent prime buffer');
+    assert.strictEqual(res.primedAfterInterrupt, false, 'statechange interrupted harus mereset _txAudioPrimed');
+    assert.strictEqual(res.firstPlay, true);
+    assert.strictEqual(res.blockedDoubleTap, false, 'double-tap <260ms tetap di-debounce');
+    assert.strictEqual(res.secondRapidPlay, true, 'transaksi beruntun >260ms tidak boleh dibungkam cooldown 1200ms lama');
+    assert.ok(res.oscDisc >= 1 && res.gainDisc >= 1, 'node oscillator dan gain harus di-disconnect setelah selesai');
+    assert.ok(res.lastGain >= 0.11, 'peakGain harus cukup terdengar untuk lingkungan gudang');
+    assert.strictEqual(res.coldWakeOscPlayed, 3, '2 panggilan identik saat resume cold-wake 500ms hanya boleh memutar 1 pola done (3 nada)');
+    assert.strictEqual(res.stalePlayed, false, 'resume yang tertunda >750ms tidak boleh memutar bunyi telat');
+    assert.strictEqual(res.mutedResumePlayed, false, 'mematikan bunyi saat resume tertunda harus membatalkan nada');
+    assert.strictEqual(res.silentToastPlayed, false, 'showToast dengan silentSound:true tidak boleh memutar nada error');
+  });
+
+  await test('Reg-39 (Operator Beranda Declutter): deduplicates active session, hides admin telemetry/IRA ring & keeps 2 simple recent rows', async () => {
+    const html = readRel('index.html');
+    const css = readRel('styles/app.css');
+
+    assert.ok(!html.includes('id="home-op-account-sub"'), 'Kartu duplikat Akun & Pengaturan mobile operator harus dihapus dari Beranda');
+    assert.ok(html.includes('class="admin-only mobile-home-only"'), 'Shortcut mobile Analitik & Laporan harus disembunyikan untuk operator');
+    assert.ok(css.includes('body:not(.is-admin) #home-wh-meta-left{display:none}'), 'Meta jumlah gudang duplikat disembunyikan untuk operator');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const secEl = ensureEl('home-live-section', 'div');
+    const titleEl = ensureEl('home-live-title', 'div');
+    const liveBox = ensureEl('home-live-list', 'div');
+    const recentBox = ensureEl('home-recent-list', 'div');
+    const heroMetric = ensureEl('home-hero-metric', 'div');
+    const heroSub = ensureEl('home-hero-sub', 'div');
+    const heroRing = ensureEl('home-hero-ring', 'div');
+    ensureEl('home-hero-ring-fg', 'div');
+    ensureEl('home-hero-ring-val', 'div');
+
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Budi', role: 'operator' };
+        appState.currentAccount = { id: 'a1', name: 'Gudang Utama', sheetName: 'Sheet10' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang Utama', sheetName: 'Sheet10' }];
+
+        // 1. Operator Hero hides IRA ring & accuracy jargon
+        updateHomeHeroMetricFromSessions([{
+          sessionId: 'S-OLD',
+          status: 'final',
+          updatedAt: '2026-06-01T08:00:00.000Z',
+          stats: { match: 80, over: 10, short: 10, total: 100, counted: 100, ira: 80, needRecount: 5 }
+        }]);
+        const opHero = {
+          metric: document.getElementById('home-hero-metric').textContent,
+          sub: document.getElementById('home-hero-sub').textContent,
+          ringHidden: document.getElementById('home-hero-ring').classList.contains('is-hidden')
+        };
+
+        // 2. Operator duplicate active session is hidden from live section
+        _homeResumeSessionId = 'SH-OWN';
+        renderHomeLiveList([{
+          sessionId: 'SH-OWN',
+          sheetName: 'Sheet10',
+          warehouseName: 'Gudang Utama',
+          status: 'shared',
+          mode: 'shared',
+          operator: 'Budi',
+          participants: ['Budi'],
+          stats: { match: 5, over: 0, short: 0, total: 20, counted: 5, ira: 100 }
+        }]);
+        const dupHidden = document.getElementById('home-live-section').style.display === 'none';
+        const dupHtml = document.getElementById('home-live-list').innerHTML;
+
+        // 3. Operator sees simplified card for another team session (no Aktivitas Per Petugas / KPI / Batalkan)
+        renderHomeLiveList([{
+          sessionId: 'SH-OTHER',
+          sheetName: 'Sheet10',
+          warehouseName: 'Gudang Utama',
+          status: 'shared',
+          mode: 'shared',
+          operator: 'Sari',
+          participants: ['Sari', 'Dewa'],
+          operatorStats: [{ name: 'Sari', rakCount: 3, txCount: 9, itemCount: 8, avgPerItemLabel: '12 dtk', activeNow: true }],
+          pace: { totalRaks: 3, totalTx: 9, avgPerItemLabel: '12 dtk', activeLabel: '5 mnt', hasMeasure: true },
+          updatedAt: '2026-06-01T08:05:00.000Z',
+          stats: { match: 10, over: 2, short: 1, total: 50, counted: 13, ira: 76.9 }
+        }]);
+        const opLiveTitle = document.getElementById('home-live-title').textContent;
+        const opLiveHtml = document.getElementById('home-live-list').innerHTML;
+
+        // 4. Operator Recent Activity caps at 2 rows without IRA% or perlu cek
+        renderHomeRecentList([
+          { sessionId: 'R1', status: 'final', operator: 'Budi', updatedAt: '2026-06-01T08:00:00.000Z', stats: { match: 9, over: 1, short: 0, total: 10, counted: 10, ira: 90, needRecount: 1 } },
+          { sessionId: 'R2', status: 'final', operator: 'Sari', updatedAt: '2026-06-01T07:00:00.000Z', stats: { match: 5, over: 0, short: 0, total: 5, counted: 5, ira: 100, needRecount: 0 } },
+          { sessionId: 'R3', status: 'final', operator: 'Dewa', updatedAt: '2026-05-31T08:00:00.000Z', stats: { match: 4, over: 0, short: 0, total: 4, counted: 4, ira: 100, needRecount: 0 } }
+        ]);
+        const opRecentHtml = document.getElementById('home-recent-list').innerHTML;
+
+        return { opHero, dupHidden, dupHtml, opLiveTitle, opLiveHtml, opRecentHtml };
+      })()
+    `, ctx);
+
+    assert.strictEqual(out.opHero.metric, 'Siap Hitung Stok');
+    assert.ok(!out.opHero.sub.includes('IRA') && !out.opHero.sub.includes('selisih'), 'Hero operator tidak boleh penuh istilah IRA/selisih');
+    assert.strictEqual(out.opHero.ringHidden, true, 'Ring IRA disembunyikan pada hero idle operator');
+    assert.strictEqual(out.dupHidden, true, 'Sesi yang sudah muncul di Resume tidak boleh diduplikasi di Sesi Tim Aktif');
+    assert.strictEqual(out.dupHtml, '');
+    assert.strictEqual(out.opLiveTitle, 'Sesi Tim Aktif');
+    assert.ok(out.opLiveHtml.includes('Gabung Hitung'), 'Kartu tim operator wajib punya 1 aksi utama Gabung Hitung');
+    assert.ok(out.opLiveHtml.includes('Detail'), 'Kartu tim operator wajib punya aksi sekunder Detail');
+    assert.ok(!out.opLiveHtml.includes('Aktivitas Per Petugas'), 'Grid per-petugas disembunyikan dari Beranda operator');
+    assert.ok(!out.opLiveHtml.includes('transaksi'), 'Strip KPI transaksi disembunyikan dari Beranda operator');
+    assert.ok(!out.opLiveHtml.includes('Batalkan'), 'Tombol Batalkan tidak tampil langsung di Beranda operator');
+    assert.ok(out.opRecentHtml.includes('R1') && out.opRecentHtml.includes('R2'));
+    assert.ok(!out.opRecentHtml.includes('R3'), 'Riwayat Beranda operator dibatasi maks 2 item');
+    assert.ok(!out.opRecentHtml.includes('% Sesuai') && !out.opRecentHtml.includes('perlu cek'), 'Riwayat operator bebas jargon IRA & perlu cek');
+    assert.ok(secEl && titleEl && liveBox && recentBox && heroMetric && heroSub && heroRing);
+  });
+
+  await test('Reg-40 (Beranda CTA & Dasbor Cleanup): single refresh, active STO Baru secondary, Belum Sinkron, progressive +100 & role-aware Dasbor', async () => {
+    const html = readRel('index.html');
+    const dashSrc = readRel('js/features/dashboard.js');
+
+    // 1. Beranda: no duplicate Perbarui link inside home-live-section, hero CTA id exists
+    const liveIdx = html.indexOf('id="home-live-section"');
+    const liveHeadSlice = html.slice(liveIdx, liveIdx + 300);
+    assert.ok(!liveHeadSlice.includes('data-act="home-refresh"'), 'Link Perbarui duplikat di header STO Sedang Berjalan harus dihapus');
+    assert.ok(html.includes('id="home-hero-start-btn"'), 'Tombol Mulai STO di hero harus memiliki id home-hero-start-btn');
+
+    // 2. Dasbor: Indonesian Belum Sinkron, no bulk Semua (totalCount) DOM dump, filter hint present
+    assert.ok(!dashSrc.includes('>UNSYNCED<'), 'Label bahasa Inggris UNSYNCED harus diganti ke Belum Sinkron');
+    assert.ok(dashSrc.includes('>Belum Sinkron<'), 'Chip status harus memakai Belum Sinkron');
+    assert.ok(!dashSrc.includes('Semua (${totalCount})'), 'Tombol Semua (N) yang merender 5000+ baris sekaligus harus dihapus dari Dasbor');
+    assert.ok(dashSrc.includes('Ketuk kartu untuk filter'), 'Panel aktivitas petugas di Dasbor Admin harus memberi petunjuk klik filter');
+
+    // 3. Runtime check: Operator vs Admin Dasbor hero/KPI/controls + Beranda resume CTA demotion
+    const { ctx, ensureEl } = createAppSandbox();
+    const homePage = ensureEl('page-home', 'div');
+    const startBtn = ensureEl('home-hero-start-btn', 'button');
+    startBtn.classList.add('is-primary');
+    const startSpan = { textContent: 'Mulai STO' };
+    startBtn.querySelector = (sel) => sel === 'span' ? startSpan : null;
+    ensureEl('home-resume-slot', 'div');
+    ensureEl('home-live-list', 'div');
+    ensureEl('home-live-section', 'div');
+    ensureEl('dashboard-root', 'div');
+
+    const rt = await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 't', username: 'Budi', role: 'operator' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang Utama', sheetName: 'Sheet10' }];
+        appState.currentAccount = appState.accounts[0];
+        appState.sessionId = 'S-ACTIVE-1';
+        appState.rows = [{ 'Material Code': 'SKU1', stokFisik: 5, stokSistem: 5, Lokasi: 'A1' }];
+        await renderHomeResumeSlot();
+        const hasResumeCls = document.getElementById('page-home').classList.contains('is-has-resume');
+        const btnPrimaryWhenActive = document.getElementById('home-hero-start-btn').classList.contains('is-primary');
+        const btnLabelWhenActive = document.getElementById('home-hero-start-btn').querySelector('span').textContent;
+
+        // Operator Dashboard render
+        _dash.warehouseKey = 'Sheet10';
+        _dash.sessions = [{
+          sessionId: 'S-D1', sheetName: 'Sheet10', status: 'shared', operator: 'Sari',
+          updatedAt: '2026-06-01T08:00:00.000Z', dateKey: '2026-06-01',
+          stats: { total: 2, counted: 1, match: 1, over: 0, short: 0, ira: 100 }
+        }];
+        _dash.cache.set('S-D1', {
+          sessionId: 'S-D1', sheetName: 'Sheet10', status: 'shared', operator: 'Sari',
+          updatedAt: '2026-06-01T08:00:00.000Z', dateKey: '2026-06-01',
+          rows: [
+            { 'Material Code': 'M1', 'Material Name': 'Item 1', Lokasi: 'R1', stokSistem: 10, stokFisik: 10, countedBy: 'Sari', countedAt: '2026-06-01T08:00:00.000Z' },
+            { 'Material Code': 'M2', 'Material Name': 'Item 2', Lokasi: 'R2', stokSistem: 5, stokFisik: '' }
+          ],
+          docConfig: { blindCount: false }
+        });
+        dashInvalidateMemo();
+        renderDashboard();
+        const opDashHtml = document.getElementById('dashboard-root').innerHTML;
+
+        // Admin Dashboard render
+        appState.auth = { token: 't', username: 'Admin', role: 'admin' };
+        dashInvalidateMemo();
+        renderDashboard();
+        const admDashHtml = document.getElementById('dashboard-root').innerHTML;
+
+        return { hasResumeCls, btnPrimaryWhenActive, btnLabelWhenActive, opDashHtml, admDashHtml };
+      })()
+    `, ctx);
+
+    assert.strictEqual(rt.hasResumeCls, true);
+    assert.strictEqual(rt.btnPrimaryWhenActive, false, 'Tombol Mulai STO di hero tidak boleh tetap is-primary saat sesi aktif tampil');
+    assert.strictEqual(rt.btnLabelWhenActive, 'STO Baru');
+
+    assert.ok(rt.opDashHtml.includes('dash-kpi-strip is-two-col'), 'KPI Dasbor Operator harus 2 kolom ringkas');
+    assert.ok(!rt.opDashHtml.includes('dash-scope-bar'), 'Tab multi-sesi disembunyikan dari Dasbor Operator');
+    assert.ok(!rt.opDashHtml.includes('dash-ops-panel'), 'Panel Aktivitas Petugas disembunyikan dari Dasbor Operator');
+    assert.ok(!rt.opDashHtml.includes('Akurasi Stok (IRA)'), 'Kartu IRA disembunyikan dari Dasbor Operator');
+    assert.ok(!rt.opDashHtml.includes('Grafik Tren'), 'Tombol Grafik Tren disembunyikan dari Dasbor Operator');
+    assert.ok(!rt.opDashHtml.includes('Salin Ringkasan'), 'Tombol Salin Ringkasan disembunyikan dari Dasbor Operator');
+
+    assert.ok(rt.admDashHtml.includes('dash-scope-bar'), 'Tab cakupan sesi tetap tersedia untuk Admin');
+    assert.ok(rt.admDashHtml.includes('dash-ops-panel'), 'Panel Aktivitas Petugas tetap tersedia untuk Admin');
+    assert.ok(rt.admDashHtml.includes('Akurasi Stok (IRA)'), 'Kartu IRA tetap tersedia untuk Admin');
+    assert.ok(rt.admDashHtml.includes('Salin Ringkasan'), 'Tombol Salin Ringkasan tetap tersedia untuk Admin');
+    assert.ok(homePage);
+  });
+
+  await test('Reg-41 (Dashboard Mobile Item Details UI/UX): clean unboxed status, Fisik label, structured Sistem & Selisih, flat mobile Level 2/3 & 44px touch targets', async () => {
+    const css = readRel('styles/app.css');
+    assert.ok(css.includes('.dash-lvl1-mcard.is-open{border-color:var(--blue);content-visibility:visible}'), 'Kartu terbuka wajib menonaktifkan content-visibility agar tinggi drilldown tidak meloncat');
+    assert.ok(css.includes('.dash-lvl1-mcard .dash-lvl2-acts') && css.includes('min-height:44px;width:100%'), 'Tombol aksi Level 2 di mobile wajib 2 kolom dengan target sentuh >=44px');
+    assert.ok(css.includes('.dash-lvl1-mcard .dash-lvl3-list') && css.includes('border-left:none'), 'Level 3 di mobile harus rata tanpa border kiri berlapis');
+    assert.ok(css.includes('.dash-mfoot-card .sto-rpt-foot') && css.includes('flex-direction:column'), 'Footer daftar item mobile wajib tersusun vertikal rapi');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('dashboard-root', 'div');
+    const res = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Admin', role: 'admin' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang A', sheetName: 'WH_MOB' }];
+        _dash.warehouseKey = 'WH_MOB';
+        _dash.sessions = [{
+          sessionId: 'SH-M1', sheetName: 'WH_MOB', status: 'shared', operator: 'Sari',
+          updatedAt: '2026-06-01T09:00:00.000Z', dateKey: '2026-06-01',
+          docConfig: { blindCount: false }
+        }];
+        _dash.cache.set('SH-M1', {
+          sessionId: 'SH-M1', sheetName: 'WH_MOB', status: 'shared', operator: 'Sari',
+          updatedAt: '2026-06-01T09:00:00.000Z', dateKey: '2026-06-01',
+          docConfig: { blindCount: false },
+          rows: [
+            {
+              'Material Code': 'BRG-01', 'Material Name': 'Baut Baja M8', Lokasi: 'A-01', Unit: 'Pcs',
+              stokSistem: 100, stokFisik: 95,
+              operators: [{ op: 'Sari', qty: 95, ts: '2026-06-01T09:00:00.000Z' }]
+            }
+          ]
+        });
+        dashInvalidateMemo();
+        renderDashboard();
+        const opItemKey = _dash.lastFilteredOpItems[0].itemKey;
+        const locKey = _dash.lastFilteredOpItems[0].locations[0].compositeKey;
+        _dash.expandedItems.add(opItemKey);
+        _dash.expandedLocs.add(locKey);
+        renderDashboard();
+        const adminHtml = document.getElementById('dashboard-root').innerHTML;
+
+        appState.auth = { token: 't', username: 'Budi', role: 'operator' };
+        _dash.cache.get('SH-M1').docConfig = { blindCount: true };
+        dashInvalidateMemo();
+        renderDashboard();
+        const blindHtml = document.getElementById('dashboard-root').innerHTML;
+        return { adminHtml, blindHtml };
+      })()
+    `, ctx);
+
+    const mWrap = res.adminHtml.slice(res.adminHtml.indexOf('class="mobile-cards-wrap"'), res.adminHtml.indexOf('class="desktop-table-wrap"'));
+    assert.ok(mWrap.includes('dash-mcard-st-row'), 'Status kartu mobile harus tampil pada baris teks rapi tanpa tumpukan pill di header');
+    assert.ok(mWrap.includes('dash-lvl1-mqty-lbl">Fisik<'), 'Qty kartu mobile harus diberi label Fisik');
+    assert.ok(mWrap.includes('dash-sys-pair') && mWrap.includes('Sistem &amp; Selisih'), 'Baris Sistem & Selisih harus terstruktur rapi');
+    assert.ok(mWrap.includes('dash-lvl2-head-info'), 'Header Level 2 harus terbungkus terpisah dari tombol aksi');
+    assert.ok(mWrap.includes('dash-loc-st is-'), 'Status lokasi Level 2 harus berupa teks semantik rapi tanpa pill');
+    assert.ok(mWrap.includes('aria-label="Hitung / Cycle Count BRG-01"'), 'Tombol aksi Cycle Count harus memiliki aria-label lengkap');
+    assert.ok(mWrap.includes('dash-lvl3-rec'), 'Catatan Level 3 tetap ter-render saat dibuka');
+    assert.ok(!res.blindHtml.includes('Sistem &amp; Selisih'), 'Mode Blind Count operator tidak boleh menampilkan Sistem & Selisih');
+    assert.ok(!res.blindHtml.includes('stokSistem'), 'Data mentah sistem tidak bocor ke HTML mobile');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

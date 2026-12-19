@@ -1,5 +1,5 @@
 /* eslint-disable no-restricted-globals */
-// Offline-ready Excel parser & validator worker for RDI-STO
+// Offline-ready Excel parser & validator worker for StokCek
 importScripts('xlsx.min.js');
 
 const UPLOAD_REQUIRED_COLS = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit'];

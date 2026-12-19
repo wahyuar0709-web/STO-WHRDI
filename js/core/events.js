@@ -33,6 +33,8 @@ function handleDelegatedAction(actEl, evt) {
     // Auth & Theme
     case 'login': doLogin(); return true;
     case 'save-login-url': saveLoginCloudUrl(); return true;
+    case 'toggle-login-pw': toggleLoginPasswordVisibility(); return true;
+    case 'toggle-login-help': toggleLoginHelp(); return true;
     case 'logout': doLogout(); return true;
     case 'toggle-dark-mode': setDarkMode(!document.body.classList.contains('dark')); return true;
 
@@ -171,6 +173,12 @@ function handleDelegatedAction(actEl, evt) {
       _mutState.showAllLogs = true;
       renderMutasiActivitySection();
       return true;
+    case 'mut-toggle-summary':
+      _mutState.showSummary = !_mutState.showSummary;
+      renderMutasiActivitySection();
+      return true;
+    case 'mut-export-xlsx': exportMutasiExcel(); return true;
+    case 'mut-export-pdf': exportMutasiPdf(); return true;
     case 'open-stock-card': {
       const onSmp = !!document.getElementById('page-sampling')?.classList.contains('active');
       const onDash = !!document.getElementById('page-dashboard')?.classList.contains('active');
@@ -229,6 +237,7 @@ function handleDelegatedAction(actEl, evt) {
     case 'export-excel': exportExcel(); return true;
     case 'set-status-filter': setStatusFilter(actEl.dataset.key); return true;
     case 'load-more-sampling': loadMoreSampling(); return true;
+    case 'load-more-history': loadMoreHistory(); return true;
     case 'apply-mutasi-reason': applyMutasiReasonToRow(Number(actEl.dataset.idx)); return true;
 
     // Sampling Walk Mode
@@ -244,6 +253,14 @@ function handleDelegatedAction(actEl, evt) {
     case 'walk-pick-group': walkPickGroup(Number(actEl.dataset.idx)); return true;
     case 'open-walk-log-calc': openWalkLogCalc(actEl); return true;
     case 'walk-clear-row': walkClearRow(Number(actEl.dataset.idx), actEl); return true;
+
+    // Barcode & QR Scanner
+    case 'scan-open': openScanModal(actEl.dataset.target || ''); return true;
+    case 'scan-close': closeScanModal(); return true;
+    case 'scan-torch': toggleScanTorch(); return true;
+    case 'scan-toggle-beep': toggleScanBeep(); return true;
+    case 'scan-retry': startScanCamera(); return true;
+    case 'scan-manual-submit': submitScanManual(); return true;
 
     // Sampling Rows & Groups
     case 'toggle-row-recounted': toggleRowRecounted(Number(actEl.dataset.idx)); return true;
@@ -338,7 +355,7 @@ function initEventDelegation() {
       case 'stok-fisik': updateStokFisik(Number(el.dataset.idx), el.value); break;
       case 'item-field': updateItemField(Number(el.dataset.idx), el.dataset.field, el.value); break;
       case 'multiloc-field': updateMultiLocRow(Number(el.dataset.idx), el.dataset.field, el.value); break;
-      case 'walk-search': walkSearch(); break;
+      case 'walk-search': onWalkSearchInput(); break;
       case 'walk-batch-hint': walkBatchHint(); break;
       case 'walk-lok-tag-hint':
         if (typeof shEntryHint === 'function') shEntryHint();
@@ -410,6 +427,14 @@ function initEventDelegation() {
         break;
       case 'mut-filter-status':
         _mutState.filterStatus = el.value || 'ACTIVE';
+        renderMutasiActivitySection();
+        break;
+      case 'mut-filter-from':
+        _mutState.filterFromDate = el.value || '';
+        renderMutasiActivitySection();
+        break;
+      case 'mut-filter-to':
+        _mutState.filterToDate = el.value || '';
         renderMutasiActivitySection();
         break;
     }
@@ -491,6 +516,7 @@ function initEventDelegation() {
     }
 
     if (e.key !== 'Escape') return;
+    if (document.getElementById('modal-scanner')?.classList.contains('open')) { closeScanModal(); return; }
     if (document.getElementById('modal-confirm')?.classList.contains('open')) { _confirmClose(false); return; }
     if (document.getElementById('modal-calc')?.classList.contains('open')) { closeCalcModal(); return; }
     if (document.getElementById('modal-stock-card')?.classList.contains('open')) { closeStockCardModal(); return; }

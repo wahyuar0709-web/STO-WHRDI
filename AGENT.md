@@ -1,6 +1,6 @@
-# AGENT.md — Panduan Rekayasa & Konteks Kode RDI-STO
+# AGENT.md — Panduan Rekayasa & Konteks Kode StokCek
 
-Dokumen ini adalah acuan teknis bagi AI coding agent maupun engineer yang memodifikasi repositori **RDI-STO** (aplikasi Stock Take Opname Gudang PT Rayard Deli Indonesia, frontend **v5.3.0**, backend Google Apps Script **v5.1**).
+Dokumen ini adalah acuan teknis bagi AI coding agent maupun engineer yang memodifikasi repositori **StokCek** (aplikasi Stock Take Opname & Mutasi Gudang PT Rayard Deli Indonesia, frontend **v5.3.0**, backend Google Apps Script **v5.1**).
 
 ---
 

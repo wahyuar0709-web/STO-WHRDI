@@ -55,6 +55,11 @@ function enterHistoryPage() {
     });
 }
 
+const HIST_PAGE = 40;
+let historyRenderLimit = HIST_PAGE;
+function resetHistoryRenderLimit() { historyRenderLimit = HIST_PAGE; }
+function loadMoreHistory() { historyRenderLimit += HIST_PAGE; renderHistoryList(); }
+
 function renderHistoryList() {
   const listEl = document.getElementById('history-list');
   const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
@@ -72,9 +77,11 @@ function renderHistoryList() {
     });
     return;
   }
+  const hasMoreHist = filtered.length > historyRenderLimit;
+  const visibleSessions = hasMoreHist ? filtered.slice(0, historyRenderLimit) : filtered;
 
   const groupMapHist = new Map();
-  filtered.forEach(s => {
+  visibleSessions.forEach(s => {
     const ts = resolveSessionTs(s);
     const dk = dashDateKey(ts) || 'tanpa-tanggal';
     let grp = groupMapHist.get(dk);
@@ -194,7 +201,10 @@ function renderHistoryList() {
     <tbody>${tableRows}</tbody>
   </table></div></div>`;
 
-  listEl.innerHTML = mobileHtml + desktopHtml;
+  const histMoreHtml = hasMoreHist
+    ? `<div style="padding:10px 0 14px;text-align:center"><button type="button" class="btn btn-secondary" style="width:100%;max-width:360px" data-act="load-more-history">Muat ${Math.min(HIST_PAGE, filtered.length - visibleSessions.length)} lagi (${visibleSessions.length} dari ${filtered.length} sesi)</button></div>`
+    : '';
+  listEl.innerHTML = mobileHtml + desktopHtml + histMoreHtml;
 }
 
 async function deleteDraftSession(sessionId) {
@@ -894,7 +904,7 @@ function onStoSearchInput(containerId, val) {
   _stoSearchTimers.set(containerId, setTimeout(() => {
     _stoSearchTimers.delete(containerId);
     paintStoAuditReport(containerId);
-  }, 90));
+  }, 160));
 }
 
 function updateStoReportState(containerId, patch) {
@@ -1458,10 +1468,11 @@ function paintStoAuditReport(containerId) {
   }).join('') : `<div style="padding:20px 14px;text-align:center;color:var(--tx3)">Tidak ada barang yang cocok dengan filter saat ini.</div>`;
 
   const hasMore = sumSorted.length > sumShown.length;
+  const nextLimit = Math.min(sumSorted.length, sumShown.length + 100);
   const footHtml = `
     <div class="sto-sum-foot">
       <span>Menampilkan <b class="tnum">${sumShown.length}</b> dari <b class="tnum">${sumSorted.length}</b> barang (SKU)${sumSorted.length !== (audit.itemSummaries || []).length ? ` · disaring dari ${(audit.itemSummaries || []).length} total` : ''}</span>
-      ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="sto-rpt-click" data-patch="limit" data-cid="${eid}" data-val="${sumSorted.length}">Tampilkan Semua (${sumSorted.length})</button>` : ''}
+      ${hasMore ? `<button type="button" class="btn btn-secondary btn-sm" style="width:auto;margin-top:0" data-act="sto-rpt-click" data-patch="limit" data-cid="${eid}" data-val="${nextLimit}">Muat ${Math.min(100, sumSorted.length - sumShown.length)} lagi (${sumSorted.length - sumShown.length} tersisa)</button>` : ''}
     </div>`;
 
   const skuSummarySectionHtml = `
@@ -2038,7 +2049,7 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
     html += `<div class="error-box" style="margin-bottom:0"><h4>${SVG.warn} ${problems.length} baris bermasalah — perbaiki pemetaan atau file</h4><ul class="error-list">
       ${problems.slice(0, 10).map(x => `<li>${SVG.error}<span>Baris ${x.n}: ${escapeHtml(x.why)}</span></li>`).join('')}
       ${problems.length > 10 ? `<li><span>dan ${problems.length - 10} baris lain</span></li>` : ''}</ul>
-      <div style="font-size:11.5px;color:var(--tx3);margin-top:6px">Sesuaikan pemetaan kolom atau nilai default di atas, atau perbaiki file sumber.</div></div>`;
+      <div style="font-size:12px;color:var(--tx3);margin-top:6px">Sesuaikan pemetaan kolom atau nilai default di atas, atau perbaiki file sumber.</div></div>`;
   } else {
     const PAGE_GAP = 50;
     const renderRowBullets = (items, kind) => {

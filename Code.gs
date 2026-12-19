@@ -1,6 +1,6 @@
 /**
  * ============================================================
- *  RDI-STO — Backend Google Apps Script v4.2 (file utuh: Code.gs)
+ *  StokCek — Backend Google Apps Script v5.1 (file utuh: Code.gs)
  *  ============================================================
  *  Riwayat:
  *  v2.1  Klasifikasi selisih standar cycle counting (match/minor/major/unrecorded/criticalShort),
@@ -772,7 +772,7 @@ function cleanupExpiredTokens() {
 function doGet(e) {
   return jsonOut({
     ok: true,
-    message: 'RDI-STO v' + BACKEND_VERSION + ' backend aktif',
+    message: 'StokCek v' + BACKEND_VERSION + ' backend aktif',
     version: BACKEND_VERSION
   });
 }

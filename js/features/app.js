@@ -195,6 +195,7 @@ let _homeRecentSeq = 0;
 let _homeRecentCache = { sheetName: '', ts: 0, sessions: [] };
 let _homeLiveSeq = 0;
 let _homeLiveCache = { ts: 0, items: [], lastMerged: [] };
+let _homeResumeSessionId = '';
 let _homeLivePollTimer = null;
 const _homeLiveExpandedOps = new Set();
 const _homeLiveAnimatedOps = new Set();
@@ -518,16 +519,34 @@ async function renderHomeResumeSlot() {
     }
   }
 
+  const syncHeroStartCta = (hasResume) => {
+    const pageEl = document.getElementById('page-home');
+    if (pageEl && pageEl.classList) pageEl.classList.toggle('is-has-resume', !!hasResume);
+    const startBtn = document.getElementById('home-hero-start-btn');
+    if (startBtn) {
+      startBtn.classList.toggle('is-primary', !hasResume);
+      const sp = startBtn.querySelector ? startBtn.querySelector('span') : null;
+      if (sp) sp.textContent = hasResume ? 'STO Baru' : 'Mulai STO';
+    }
+  };
+  const prevResumeId = _homeResumeSessionId;
   if (!candidate) {
+    _homeResumeSessionId = '';
     slot.innerHTML = '';
+    syncHeroStartCta(false);
+    if (prevResumeId && appState.auth.role !== 'admin' && _homeLiveCache.lastMerged.length) {
+      renderHomeLiveList(_homeLiveCache.lastMerged);
+    }
     return;
   }
+  _homeResumeSessionId = String(candidate.sessionId || '');
+  syncHeroStartCta(true);
   const pct = candidate.total > 0 ? Math.round((candidate.filled / candidate.total) * 100) : 0;
   slot.innerHTML = `
     <div class="home-resume-card">
       <div class="home-resume-tx">
-        <div class="home-resume-title">Sesi Hitung Anda Sedang Aktif</div>
-        <div class="home-resume-sub">${escapeHtml(candidate.warehouseName)} · <b>${candidate.filled}/${candidate.total}</b> barang (${pct}%)${candidate.isShared ? ' · Hitung Bersama' : ''}${candidate.unsynced ? ' · Menunggu sinkron' : ''}</div>
+        <div class="home-resume-title">Sesi Hitung Anda Aktif</div>
+        <div class="home-resume-sub">${escapeHtml(candidate.warehouseName)} · <b>${candidate.filled}/${candidate.total}</b> barang (${pct}%)${candidate.isShared ? ' · Hitung Bersama' : ''}${candidate.unsynced ? ' · Belum sinkron' : ''}</div>
       </div>
       <button type="button" class="btn btn-primary btn-sm"
         data-act="home-resume-active"
@@ -535,6 +554,9 @@ async function renderHomeResumeSlot() {
         data-sid="${escapeHtml(candidate.sessionId)}"
         data-sheet="${escapeHtml(candidate.sheetName || '')}">Lanjutkan Hitung</button>
     </div>`;
+  if (_homeResumeSessionId !== prevResumeId && appState.auth.role !== 'admin' && _homeLiveCache.lastMerged.length) {
+    renderHomeLiveList(_homeLiveCache.lastMerged);
+  }
 }
 
 async function homeCollectLocalActiveSessions() {
@@ -798,47 +820,62 @@ function homeMergeLiveSessions(localList, cloudList) {
 function renderHomeLiveList(sessions, opts) {
   const box = document.getElementById('home-live-list');
   const titleEl = document.getElementById('home-live-title');
+  const secEl = document.getElementById('home-live-section');
   if (!box) return;
   const o = opts || {};
   const isAdmin = appState.auth.role === 'admin';
+  const rawSessions = Array.isArray(sessions) ? sessions : [];
+  const visibleSessions = (!isAdmin && _homeResumeSessionId)
+    ? rawSessions.filter(s => s && String(s.sessionId || '') !== _homeResumeSessionId)
+    : rawSessions;
+
   if (titleEl) {
     titleEl.textContent = (isAdmin && (appState.accounts || []).length > 1)
       ? 'STO Sedang Berjalan (Semua Gudang)'
-      : 'STO Sedang Berjalan';
+      : (isAdmin ? 'STO Sedang Berjalan' : 'Sesi Tim Aktif');
   }
-  if (o.loading && (!sessions || !sessions.length)) {
-    box.innerHTML = renderSkeletonCards(2, 'list');
+  if (o.loading && !visibleSessions.length) {
+    if (secEl && secEl.style) secEl.style.display = '';
+    box.innerHTML = renderSkeletonCards(isAdmin ? 2 : 1, 'list');
     return;
   }
-  if (o.error && (!sessions || !sessions.length)) {
+  if (o.error && !visibleSessions.length) {
+    if (secEl && secEl.style) secEl.style.display = '';
     box.innerHTML = `<div class="home-live-empty">
       <div>
         <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Status live belum dapat dimuat</div>
-        <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">Koneksi ke spreadsheet terganggu. Ketuk Perbarui saat sinyal kembali.</div>
+        <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">Koneksi terganggu. Ketuk Perbarui saat sinyal kembali.</div>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="home-refresh">Perbarui</button>
     </div>`;
     return;
   }
-  if (!sessions || !sessions.length) {
-    _homeLiveCache.lastMerged = [];
+  if (!visibleSessions.length) {
+    _homeLiveCache.lastMerged = rawSessions;
+    if (!isAdmin && _homeResumeSessionId) {
+      if (secEl && secEl.style) secEl.style.display = 'none';
+      box.innerHTML = '';
+      return;
+    }
+    if (secEl && secEl.style) secEl.style.display = '';
     const emptyDesc = isAdmin
       ? 'Saat operator mulai menghitung stok di gudang mana pun, progres barang per item akan muncul otomatis di sini.'
-      : 'Belum ada tim atau draf STO yang aktif. Mulai dari menu Hitung di navigasi saat siap bertugas.';
+      : 'Belum ada sesi tim lain yang aktif.';
     box.innerHTML = `<div class="home-live-empty">
       <div>
-        <div style="font-size:13.5px;font-weight:700;color:var(--tx)">Belum ada STO yang sedang berjalan</div>
+        <div style="font-size:13.5px;font-weight:700;color:var(--tx)">${isAdmin ? 'Belum ada STO yang sedang berjalan' : 'Belum ada sesi tim aktif'}</div>
         <div style="font-size:12px;color:var(--tx3);margin-top:4px;line-height:1.45">${escapeHtml(emptyDesc)}</div>
       </div>
     </div>`;
     return;
   }
 
-  _homeLiveCache.lastMerged = sessions;
+  if (secEl && secEl.style) secEl.style.display = '';
+  _homeLiveCache.lastMerged = rawSessions;
   const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
   const nextKeys = new Set();
 
-  const rowsHtml = sessions.map(s => {
+  const rowsHtml = visibleSessions.map(s => {
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
     const total = st.total || 0;
     const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
@@ -862,6 +899,38 @@ function renderHomeLiveList(sessions, opts) {
     const activeDevTx = isShared && s.activeNow ? ` · ${s.activeNow} HP aktif` : '';
     const whLabel = homeWarehouseDisplayName(s.sheetName, s.warehouseName);
     const isOwnDraft = !isShared && (s.isLocalOnThisDevice || (myLow && String(s.operator || '').toLowerCase() === myLow));
+
+    // Calm, uncluttered card for field operators (detailed team telemetry stays in Admin / Detail view)
+    if (!isAdmin) {
+      const opMetaTx = isShared
+        ? `${modeTx} · ${whoTx}`
+        : `${modeTx}${agoTx && agoTx !== '-' ? ' · ' + agoTx : ''}`;
+      const primaryActHtml = isShared
+        ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung Hitung</button>`
+        : (isOwnDraft
+          ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-continue-draft" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Lanjutkan</button>`
+          : '');
+      return `<div class="home-live-item is-simple">
+        <div class="home-live-top">
+          <div style="min-width:0;flex:1">
+            <div class="home-live-title">${escapeHtml(whLabel)}</div>
+            <div class="home-live-meta">${escapeHtml(opMetaTx)}</div>
+          </div>
+          <div class="home-live-pct">
+            <b>${pct}%</b>
+            <span>${done}/${total}</span>
+          </div>
+        </div>
+        <div class="home-live-track" aria-hidden="true"><div class="home-live-fill${pct >= 100 ? ' done' : ''}" style="width:${pct}%"></div></div>
+        <div class="home-live-foot is-simple">
+          <div class="home-live-acts is-simple">
+            ${primaryActHtml}
+            <button type="button" class="btn btn-ghost btn-sm" data-act="open-session-detail" data-live="1" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Detail</button>
+          </div>
+        </div>
+      </div>`;
+    }
+
     const statHtml = isBlindMasked
       ? `Mode Blind aktif · Terhitung <b>${done}</b> dari <b>${total}</b> item`
       : `<b>${st.match || 0}</b> sesuai · <b>${diff}</b> selisih · Akurasi ${iraLabel(st.ira, done)}`;
@@ -1090,7 +1159,8 @@ function renderHomeRecentList(sessions, opts) {
     return;
   }
 
-  const top = sessions.slice(0, 3);
+  const isAdmin = appState.auth.role === 'admin';
+  const top = sessions.slice(0, isAdmin ? 3 : 2);
   const rowsHtml = top.map(s => {
     const isDraft = s.status === 'draft' || s.status === 'shared';
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
@@ -1108,16 +1178,22 @@ function renderHomeRecentList(sessions, opts) {
     const opLabel = Array.isArray(s.participants) && s.participants.length > 1
       ? s.participants.join(', ')
       : (s.operator || 'Petugas');
+    const subTx = isAdmin
+      ? `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang${!isBlindMasked && st.needRecount ? ` · ${st.needRecount} perlu cek` : ''}`
+      : `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang`;
+    const valTx = isAdmin
+      ? (isBlindMasked ? 'Blind' : `${st.ira}% Sesuai`)
+      : `${done}/${st.total}`;
     return `
       <button type="button" class="mcard-row home-recent-row" data-act="home-open-recent" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(s.sheetName || acc.sheetName || '')}">
         <div class="mcard-3col">
           <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
           <div class="mcard-main">
             <div class="mcard-title">${escapeHtml(opLabel)}</div>
-            <div class="mcard-sub">${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang${!isBlindMasked && st.needRecount ? ` · ${st.needRecount} perlu cek` : ''}</div>
+            <div class="mcard-sub">${subTx}</div>
           </div>
           <div class="mcard-right">
-            <div class="mcard-val" style="color:${stColor}">${isBlindMasked ? 'Blind' : `${st.ira}% Sesuai`}</div>
+            <div class="mcard-val" style="color:${stColor}">${valTx}</div>
             <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
           </div>
         </div>
@@ -1172,6 +1248,7 @@ function updateHomeHeroMetricFromSessions(sessions) {
   const metricEl = document.getElementById('home-hero-metric');
   const subEl = document.getElementById('home-hero-sub');
   if (!metricEl || !subEl) return;
+  const isAdmin = appState.auth.role === 'admin';
   const acc = appState.currentAccount;
   if (!acc) {
     const syncing = isWarehouseBootSyncing();
@@ -1187,7 +1264,9 @@ function updateHomeHeroMetricFromSessions(sessions) {
     const total = appState.rows.length;
     const p = total > 0 ? Math.round((filled / total) * 100) : 0;
     metricEl.textContent = `${filled} / ${total} Barang`;
-    subEl.textContent = 'Hitungan di HP ini sedang berjalan · ketuk Lanjutkan Hitung di bawah';
+    subEl.textContent = isAdmin
+      ? 'Hitungan di HP ini sedang berjalan · ketuk Lanjutkan Hitung di bawah'
+      : 'Sesi aktif di HP ini · siap dilanjutkan';
     updateHomeHeroRing(p, p >= 100 ? 'ok' : '', 'PROGRES');
     return;
   }
@@ -1199,6 +1278,13 @@ function updateHomeHeroMetricFromSessions(sessions) {
     const ts = resolveSessionTs(latest);
     const dk = dashDateKey(ts);
     const whenTx = dk ? dashDateGroupLabel(dk) : fmtTs(ts);
+    if (!isAdmin) {
+      const activeTx = (latest.status === 'draft' || latest.status === 'shared') ? ' · Berjalan' : '';
+      metricEl.textContent = 'Siap Hitung Stok';
+      subEl.textContent = `Terakhir: ${done}/${st.total} barang · ${whenTx}${activeTx}`;
+      updateHomeHeroRing(null);
+      return;
+    }
     if (st.blindMasked) {
       const p = st.total > 0 ? Math.round((done / st.total) * 100) : 0;
       metricEl.textContent = `${done} / ${st.total} Barang`;
@@ -1214,7 +1300,9 @@ function updateHomeHeroMetricFromSessions(sessions) {
     return;
   }
   metricEl.textContent = 'Siap Hitung Stok';
-  subEl.textContent = 'Gunakan menu Hitung di navigasi untuk memulai STO';
+  subEl.textContent = isAdmin
+    ? 'Gunakan menu Hitung di navigasi untuk memulai STO'
+    : 'Ketuk Mulai STO di bawah untuk menghitung';
   updateHomeHeroRing(null);
 }
 
@@ -2285,17 +2373,34 @@ function saveLoginCloudUrl() {
   showToast('URL tersimpan, silakan login', 'success');
 }
 
+let _loginShakeTimer = null;
+function triggerLoginShake() {
+  const card = document.querySelector('#login-overlay .login-card');
+  if (!card) return;
+  card.classList.remove('is-shaking');
+  void card.offsetWidth;
+  card.classList.add('is-shaking');
+  clearTimeout(_loginShakeTimer);
+  _loginShakeTimer = setTimeout(() => card.classList.remove('is-shaking'), 460);
+}
+
 let _loginBusy = false;
 async function doLogin() {
   if (_loginBusy) return;
+  if (typeof unlockTxAudio === 'function' && typeof isSoundEnabled === 'function' && isSoundEnabled()) unlockTxAudio(true);
   const username = document.getElementById('login-username').value.trim();
   const password = document.getElementById('login-password').value;
   const statusEl = document.getElementById('login-status');
-  const showErr = msg => { statusEl.innerHTML = `<div class="settings-status error" style="margin-bottom:8px">${SVG.error}<span>${escapeHtml(msg)}</span></div>`; showToast(msg, 'error'); };
+  const showErr = msg => {
+    statusEl.innerHTML = `<div class="settings-status error" style="margin-bottom:8px">${SVG.error}<span>${escapeHtml(msg)}</span></div>`;
+    triggerLoginShake();
+    if (typeof playTxSound === 'function') playTxSound('error', 'login-err');
+  };
   statusEl.innerHTML = '';
   if (!appState.config.cloudSyncUrl || !isValidGasUrl(appState.config.cloudSyncUrl)) {
     document.getElementById('login-cloud-wrap').style.display = 'block';
-    showToast('Atur Google Apps Script URL yang valid dulu', 'error');
+    triggerLoginShake();
+    showToast('Atur Google Apps Script URL yang valid dulu', 'error', { key: 'auth' });
     return;
   }
   if (!username || !password) { showErr('Username & password wajib diisi'); return; }
@@ -2303,6 +2408,7 @@ async function doLogin() {
   _loginBusy = true;
   const btn = document.getElementById('login-btn');
   btn.disabled = true;
+  btn.classList.add('is-loading');
   document.getElementById('login-btn-label').textContent = 'Memeriksa...';
   try {
     let res;
@@ -2323,7 +2429,12 @@ async function doLogin() {
     lsSet('sto_username', res.username);
     appState.config.username = res.username;
     if (res.config && typeof res.config === 'object') applyServerConfig(res.config);
-    document.getElementById('login-password').value = '';
+    const pwEl = document.getElementById('login-password');
+    if (pwEl) { pwEl.value = ''; pwEl.type = 'password'; }
+    const pwBtn = document.getElementById('login-pw-toggle');
+    if (pwBtn) { pwBtn.setAttribute('aria-pressed', 'false'); pwBtn.setAttribute('aria-label', 'Tampilkan password'); }
+    const pwIc = document.getElementById('login-pw-icon');
+    if (pwIc) pwIc.innerHTML = '<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
     const ov = document.getElementById('login-overlay');
     if (ov) {
       ov.classList.remove('is-open');
@@ -2346,8 +2457,43 @@ async function doLogin() {
   } finally {
     _loginBusy = false;
     btn.disabled = false;
+    btn.classList.remove('is-loading');
     document.getElementById('login-btn-label').textContent = 'Masuk';
   }
+}
+
+let _loginEyeTimer = null;
+function toggleLoginPasswordVisibility() {
+  const inp = document.getElementById('login-password');
+  const btn = document.getElementById('login-pw-toggle');
+  const ic = document.getElementById('login-pw-icon');
+  if (!inp) return;
+  const show = inp.type === 'password';
+  inp.type = show ? 'text' : 'password';
+  if (btn) {
+    btn.setAttribute('aria-pressed', show ? 'true' : 'false');
+    btn.setAttribute('aria-label', show ? 'Sembunyikan password' : 'Tampilkan password');
+    btn.classList.remove('is-pulsing');
+    void btn.offsetWidth;
+    btn.classList.add('is-pulsing');
+    clearTimeout(_loginEyeTimer);
+    _loginEyeTimer = setTimeout(() => btn.classList.remove('is-pulsing'), 260);
+  }
+  if (ic) {
+    ic.innerHTML = show
+      ? '<path d="M3 3l18 18"/><path d="M10.6 10.6a2.5 2.5 0 0 0 2.8 2.8"/><path d="M9.5 5.4A10.7 10.7 0 0 1 12 5c6.2 0 10 7 10 7a17.6 17.6 0 0 1-3.2 4.1"/><path d="M6.6 6.7A17.7 17.7 0 0 0 2 12s3.8 7 10 7c1.6 0 3.1-.4 4.4-1"/>'
+      : '<path d="M2 12s3.8-6.5 10-6.5S22 12 22 12s-3.8 6.5-10 6.5S2 12 2 12Z"/><circle cx="12" cy="12" r="3"/>';
+  }
+  inp.focus();
+}
+
+function toggleLoginHelp() {
+  const note = document.getElementById('login-help-note');
+  const btn = document.getElementById('login-help-btn');
+  if (!note) return;
+  const open = note.hidden;
+  note.hidden = !open;
+  if (btn) btn.setAttribute('aria-expanded', open ? 'true' : 'false');
 }
 
 async function doLogout() {
@@ -2642,7 +2788,7 @@ async function triggerPwaInstall() {
       await promptEv.prompt();
       const choice = await promptEv.userChoice;
       if (choice && choice.outcome === 'accepted') {
-        showToast('Aplikasi RDI-STO berhasil dipasang', 'success');
+        showToast('Aplikasi StokCek berhasil dipasang', 'success');
       }
     } catch (e) {
       reportLocalError('pwa_install_prompt', e);
@@ -2749,7 +2895,10 @@ function initApp() {
       shSchedulePoll(200);
     }
   });
-  window.addEventListener('offline', updateConnectionBanner);
+  window.addEventListener('offline', () => {
+    updateConnectionBanner();
+    if (typeof shStopPoll === 'function') shStopPoll();
+  });
   window.addEventListener('resize', () => { if (!navigator.onLine) updateConnectionBanner(); });
 
   window.addEventListener('pagehide', () => {
@@ -2763,6 +2912,8 @@ function initApp() {
     if (document.hidden) {
       stopHomeLivePoll();
       if (typeof stopDashLivePoll === 'function') stopDashLivePoll();
+      if (typeof shStopPoll === 'function') shStopPoll();
+      if (typeof closeScanModal === 'function') closeScanModal();
       try { flushAutosaveNow(); } catch (e) { reportLocalError('vis_hide_autosave', e); }
       try {
         if (typeof SH !== 'undefined' && SH && SH.dirty) shSaveLocalSnap();
@@ -2783,8 +2934,9 @@ function initApp() {
   });
 
   setInterval(() => {
+    if (document.hidden || navigator.onLine === false) return;
     flushPendingStoSessions();
-    if (navigator.onLine !== false && typeof flushPendingMutations === 'function' && appState.auth && appState.auth.token) {
+    if (typeof flushPendingMutations === 'function' && appState.auth && appState.auth.token) {
       flushPendingMutations().catch(err => reportLocalError('interval_mut_flush', err));
     }
   }, 30000);
