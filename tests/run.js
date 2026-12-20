@@ -3325,28 +3325,54 @@ async function main() {
       const andiFinalDash = devAndi.ensureEl('dashboard-root').innerHTML;
       assert.ok(andiFinalDash.includes('Sistem &amp; Selisih'), 'Sesi final dapat diaudit di Dashboard pasca-STO setelah Blind Count dinonaktifkan');
 
-      // 5. SKENARIO D: Verifikasi server Express live di port 3000 (HTML, CSS, JS, PWA, & security guard)
-      const checkHttp = (urlPath) => new Promise((resolve, reject) => {
-        http.get(`http://127.0.0.1:3000${urlPath}`, (res) => {
-          let body = '';
-          res.setEncoding('utf8');
-          res.on('data', chunk => { body += chunk; });
-          res.on('end', () => resolve({ status: res.statusCode, body }));
-        }).on('error', reject);
+      // 5. SKENARIO D: Verifikasi server Express live di port acak/ephemeral (HTML, CSS, JS, PWA, & security guard)
+      const simPort = await new Promise((resolve, reject) => {
+        const srv = net.createServer();
+        srv.listen(0, '127.0.0.1', () => {
+          const port = srv.address().port;
+          srv.close(() => resolve(port));
+        });
+        srv.on('error', reject);
       });
-      const rHome = await checkHttp('/');
-      const rCss = await checkHttp('/styles/app.css');
-      const rDash = await checkHttp('/js/features/dashboard.js');
-      const rSw = await checkHttp('/sw.js');
-      const rGasBlocked = await checkHttp('/Code.gs');
-      const rSrvBlocked = await checkHttp('/server.js');
-      assert.strictEqual(rHome.status, 200);
-      assert.strictEqual(rCss.status, 200);
-      assert.ok(rCss.body.includes('.dash-mcards-list'));
-      assert.strictEqual(rDash.status, 200);
-      assert.strictEqual(rSw.status, 200);
-      assert.strictEqual(rGasBlocked.status, 404);
-      assert.strictEqual(rSrvBlocked.status, 404);
+      const simServer = spawn(process.execPath, [path.join(ROOT, 'server.js')], {
+        env: { ...process.env, PORT: String(simPort) },
+        stdio: ['ignore', 'pipe', 'pipe']
+      });
+      try {
+        await new Promise((resolve, reject) => {
+          let out = '';
+          const timer = setTimeout(() => reject(new Error('Reg-16 server start timeout: ' + out)), 5000);
+          simServer.stdout.on('data', chunk => {
+            out += chunk.toString();
+            if (out.includes(`:${simPort}`)) { clearTimeout(timer); resolve(); }
+          });
+          simServer.stderr.on('data', chunk => { out += chunk.toString(); });
+          simServer.on('exit', (code) => { clearTimeout(timer); reject(new Error('Reg-16 server exited early: ' + code + ' ' + out)); });
+        });
+        const checkHttp = (urlPath) => new Promise((resolve, reject) => {
+          http.get(`http://127.0.0.1:${simPort}${urlPath}`, (res) => {
+            let body = '';
+            res.setEncoding('utf8');
+            res.on('data', chunk => { body += chunk; });
+            res.on('end', () => resolve({ status: res.statusCode, body }));
+          }).on('error', reject);
+        });
+        const rHome = await checkHttp('/');
+        const rCss = await checkHttp('/styles/app.css');
+        const rDash = await checkHttp('/js/features/dashboard.js');
+        const rSw = await checkHttp('/sw.js');
+        const rGasBlocked = await checkHttp('/Code.gs');
+        const rSrvBlocked = await checkHttp('/server.js');
+        assert.strictEqual(rHome.status, 200);
+        assert.strictEqual(rCss.status, 200);
+        assert.ok(rCss.body.includes('.dash-mcards-list'));
+        assert.strictEqual(rDash.status, 200);
+        assert.strictEqual(rSw.status, 200);
+        assert.strictEqual(rGasBlocked.status, 404);
+        assert.strictEqual(rSrvBlocked.status, 404);
+      } finally {
+        try { simServer.kill('SIGTERM'); } catch (e) {}
+      }
     } finally {
       [devAdmin, devAndi, devBudi, devCitra].forEach(d => {
         try { d.ctx.shStop(); } catch (e) {}
