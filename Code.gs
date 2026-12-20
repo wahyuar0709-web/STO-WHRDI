@@ -1891,11 +1891,13 @@ function handleSaveSession(body, auth) {
           return { ok: false, code: 'TAG_REQUIRED', error: 'No Tag STO wajib diisi untuk ' + String(rr['Material Code'] || 'item') };
         }
         for (let ti = 0; ti < toks.length; ti++) {
-          const low = toks[ti].toLowerCase();
+          const low = normalizeTagKeyBackend(toks[ti]);
           if (seenTags[low]) {
-            return { ok: false, code: 'TAG_DUPLICATE', error: 'No Tag ' + toks[ti] + ' duplikat dalam sesi ini.' };
+            const prevTag = seenTags[low];
+            const dupHint = prevTag && prevTag !== toks[ti] ? ' (sama dengan ' + prevTag + ')' : '';
+            return { ok: false, code: 'TAG_DUPLICATE', error: 'No Tag ' + toks[ti] + dupHint + ' duplikat dalam sesi ini.' };
           }
-          seenTags[low] = true;
+          seenTags[low] = toks[ti];
         }
       }
     }
@@ -3134,7 +3136,10 @@ function syncReadableSessionOutputs(sessionId, sheetName, status, docConfigObj, 
                 if (mm && mm[1]) mm[1].split('+').forEach(seg => pushUniqueStr(ops, seenOp, seg.trim().replace(/\s+\d+(?:\.\d+)?$/, '')));
               }
             }
-            if (x.tagNo) parseTagTokensBackend(x.tagNo).forEach(t => pushUniqueStr(tags, seenTag, t));
+            if (x.tagNo) parseTagTokensBackend(x.tagNo).forEach(t => {
+              const low = normalizeTagKeyBackend(t);
+              if (low && !seenTag[low]) { seenTag[low] = true; tags.push(t); }
+            });
             if (x.reasonCode) pushUniqueStr(reasons, seenRsn, x.reasonCode);
             if (x.recounted) { recountedFlag = true; if (x.recountedBy) recountedByName = String(x.recountedBy).trim(); }
             if (x.calcNote && hasStokValBackend(x.stokFisik)) pushUniqueStr(notes, seenNote, x.calcNote);
@@ -3368,7 +3373,7 @@ function ADMIN_rapikanSpreadsheet() {
       }
       return;
     }
-    if (def.name === COUNTS_SHEET) ensureCountTagColumn(sh);
+    if (def.name === COUNTS_SHEET) ensureCountTagColumn(sh, true);
     styleHeaderRow(sh, def.headers);
     const maxR = Math.max(2, sh.getLastRow());
     if (def.compact && def.compact.length && maxR >= 2) {
@@ -3717,6 +3722,13 @@ function handleSharedReady(body, auth) {
   return { ok: true, done: isDone, doneAt: doneAt, doneArea: doneArea, participants: participants };
 }
 
+function normalizeTagKeyBackend(tag) {
+  const s = String(tag === undefined || tag === null ? '' : tag).trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) return s.replace(/^0+(?=\d)/, '');
+  return s;
+}
+
 function parseTagTokensBackend(raw) {
   const parts = String(raw === undefined || raw === null ? '' : raw).split(/[,;\n]+/);
   const seen = {};
@@ -3724,7 +3736,7 @@ function parseTagTokensBackend(raw) {
   for (let i = 0; i < parts.length; i++) {
     const t = parts[i].trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 40);
     if (!t) continue;
-    const low = t.toLowerCase();
+    const low = normalizeTagKeyBackend(t);
     if (!seen[low]) {
       seen[low] = true;
       out.push(t);
@@ -3733,10 +3745,17 @@ function parseTagTokensBackend(raw) {
   return out;
 }
 
-function ensureCountTagColumn(sh) {
+function ensureCountTagColumn(sh, formatAll) {
   if (!sh) return;
+  let added = false;
   if (sh.getLastColumn() < COUNT_HEADERS.length) {
     sh.getRange(1, COUNT_HEADERS.length).setValue('tagNo');
+    added = true;
+  }
+  if ((added || formatAll) && typeof sh.getMaxRows === 'function') {
+    const maxRows = Math.max(1, sh.getMaxRows() - 1);
+    const rng = sh.getRange(2, COUNT_HEADERS.length, maxRows, 1);
+    if (rng && typeof rng.setNumberFormat === 'function') rng.setNumberFormat('@');
   }
 }
 
@@ -4189,9 +4208,9 @@ function handleSharedPush(body, auth) {
       if (rSid === sessionId && r[13] !== 'yes' && colCount >= 17) {
         const toks = parseTagTokensBackend(r[16]);
         if (toks.length) {
-          eidTags[rEid] = toks.map(t => t.toLowerCase());
+          eidTags[rEid] = toks.map(t => normalizeTagKeyBackend(t));
           toks.forEach(t => {
-            tagOwners[t.toLowerCase()] = { eid: rEid, code: String(r[3] || ''), op: String(rOwner || '') };
+            tagOwners[normalizeTagKeyBackend(t)] = { eid: rEid, tag: t, code: String(r[3] || ''), op: String(rOwner || '') };
           });
         }
       }
@@ -4226,16 +4245,17 @@ function handleSharedPush(body, auth) {
     if (!e.del && toks.length) {
       let conflict = null;
       for (let ti = 0; ti < toks.length; ti++) {
-        const low = toks[ti].toLowerCase();
+        const low = normalizeTagKeyBackend(toks[ti]);
         const ownerHit = tagOwners[low];
         if (ownerHit && ownerHit.eid !== eid) {
-          conflict = { tag: toks[ti], code: ownerHit.code, op: ownerHit.op };
+          conflict = { tag: toks[ti], existingTag: ownerHit.tag || toks[ti], code: ownerHit.code, op: ownerHit.op };
           break;
         }
       }
       if (conflict) {
         rejected.push(eid);
-        rejectReasons[eid] = 'No Tag ' + conflict.tag + ' sudah dipakai untuk ' + (conflict.code || '-') + (conflict.op ? ' oleh ' + conflict.op : '');
+        const sameNote = conflict.existingTag && conflict.existingTag !== conflict.tag ? ' (tercatat ' + conflict.existingTag + ')' : '';
+        rejectReasons[eid] = 'No Tag ' + conflict.tag + sameNote + ' sudah dipakai untuk ' + (conflict.code || '-') + (conflict.op ? ' oleh ' + conflict.op : '');
         return;
       }
     }
@@ -4244,9 +4264,9 @@ function handleSharedPush(body, auth) {
       eidTags[eid].forEach(oldLow => { if (tagOwners[oldLow] && tagOwners[oldLow].eid === eid) delete tagOwners[oldLow]; });
     }
     if (!e.del && toks.length) {
-      eidTags[eid] = toks.map(t => t.toLowerCase());
+      eidTags[eid] = toks.map(t => normalizeTagKeyBackend(t));
       toks.forEach(t => {
-        tagOwners[t.toLowerCase()] = { eid: eid, code: String(e.code || ''), op: String((hit && hit.owner) || auth.username || '') };
+        tagOwners[normalizeTagKeyBackend(t)] = { eid: eid, tag: t, code: String(e.code || ''), op: String((hit && hit.owner) || auth.username || '') };
       });
     } else {
       delete eidTags[eid];
@@ -4264,10 +4284,14 @@ function handleSharedPush(body, auth) {
     seq = base;
     updates.forEach(function (u) {
       seq++;
+      const uTagRng = sh.getRange(u.rowNum, COUNT_HEADERS.length, 1, 1);
+      if (uTagRng && typeof uTagRng.setNumberFormat === 'function') uTagRng.setNumberFormat('@');
       sh.getRange(u.rowNum, 1, 1, COUNT_HEADERS.length).setValues([shRow(u.eid, sessionId, seq, u.e, u.owner, now)]);
     });
     if (appends.length) {
       const rows = appends.map(function (a) { seq++; return shRow(a.eid, sessionId, seq, a.e, auth.username, now); });
+      const aTagRng = sh.getRange(last + 1, COUNT_HEADERS.length, rows.length, 1);
+      if (aTagRng && typeof aTagRng.setNumberFormat === 'function') aTagRng.setNumberFormat('@');
       sh.getRange(last + 1, 1, rows.length, COUNT_HEADERS.length).setValues(rows);
     }
   } catch (err) {
@@ -4407,7 +4431,7 @@ function shBuildAuthoritativeRows(sheetName, sessionId, tolerancePercent, baseli
     const seenTags = {};
     l.forEach(x => {
       parseTagTokensBackend(x.tagNo).forEach(t => {
-        const low = t.toLowerCase();
+        const low = normalizeTagKeyBackend(t);
         if (!seenTags[low]) { seenTags[low] = true; tagList.push(t); }
       });
     });

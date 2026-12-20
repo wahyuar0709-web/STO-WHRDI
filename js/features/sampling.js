@@ -1,4 +1,15 @@
 // ====== TAG STO HELPERS ======
+function normalizeTagKey(tag) {
+  const s = String(tag === undefined || tag === null ? '' : tag).trim().replace(/\s+/g, ' ').toLowerCase();
+  if (!s) return '';
+  if (/^\d+$/.test(s)) return s.replace(/^0+(?=\d)/, '');
+  return s;
+}
+function formatTagConflictLabel(cf) {
+  if (!cf) return '';
+  const sameNote = cf.existingTag && cf.existingTag !== cf.tag ? ` (tercatat ${cf.existingTag})` : '';
+  return `${cf.tag}${sameNote}`;
+}
 function parseTagTokens(raw) {
   const parts = String(raw === undefined || raw === null ? '' : raw).split(/[,;\n]+/);
   const seen = new Set();
@@ -6,7 +17,7 @@ function parseTagTokens(raw) {
   for (let i = 0; i < parts.length; i++) {
     const t = parts[i].trim().replace(/\s+/g, ' ').toUpperCase().slice(0, 40);
     if (!t) continue;
-    const low = t.toLowerCase();
+    const low = normalizeTagKey(t);
     if (!seen.has(low)) {
       seen.add(low);
       out.push(t);
@@ -35,10 +46,10 @@ function getRowTagIndex() {
     if (!r || !r.tagNo) continue;
     const rToks = parseTagTokens(r.tagNo);
     for (let j = 0; j < rToks.length; j++) {
-      const low = rToks[j].toLowerCase();
+      const low = normalizeTagKey(rToks[j]);
       let list = idx.get(low);
       if (!list) { list = []; idx.set(low, list); }
-      list.push({ rowIdx: i, code: r['Material Code'] || '', name: r['Material Name'] || '', batch: r['Batch'] || '', lokasi: r['Lokasi'] || '', op: r.countedBy || '' });
+      list.push({ rowIdx: i, tag: rToks[j], code: r['Material Code'] || '', name: r['Material Name'] || '', batch: r['Batch'] || '', lokasi: r['Lokasi'] || '', op: r.countedBy || '' });
     }
   }
   _rowTagIdx = idx; _rowTagIdxRef = rows; _rowTagIdxLen = rows.length; _rowTagIdxRev = _tagIndexRev;
@@ -53,10 +64,10 @@ function getShTagIndex() {
     if (!e || e.del || !e.tagNo) continue;
     const eToks = parseTagTokens(e.tagNo);
     for (let j = 0; j < eToks.length; j++) {
-      const low = eToks[j].toLowerCase();
+      const low = normalizeTagKey(eToks[j]);
       let list = idx.get(low);
       if (!list) { list = []; idx.set(low, list); }
-      list.push({ eid: e.eid, code: e.code || '', name: e.name || '', batch: e.batch || '', lokasi: e.lokasi || '', op: e.op || '' });
+      list.push({ eid: e.eid, tag: eToks[j], code: e.code || '', name: e.name || '', batch: e.batch || '', lokasi: e.lokasi || '', op: e.op || '' });
     }
   }
   _shTagIdx = idx; _shTagIdxRef = entries; _shTagIdxSize = entries.size; _shTagIdxRev = _tagIndexRev;
@@ -69,24 +80,24 @@ function findTagConflict(tagRaw, excludeRowIdx, excludeEid) {
     const idx = getShTagIndex();
     if (!idx) return null;
     for (let j = 0; j < tokens.length; j++) {
-      const list = idx.get(tokens[j].toLowerCase());
+      const list = idx.get(normalizeTagKey(tokens[j]));
       if (!list) continue;
       for (let k = 0; k < list.length; k++) {
         const hit = list[k];
         if (excludeEid && hit.eid === excludeEid) continue;
-        return { tag: tokens[j], code: hit.code, name: hit.name, batch: hit.batch, lokasi: hit.lokasi, op: hit.op, eid: hit.eid };
+        return { tag: tokens[j], existingTag: hit.tag || tokens[j], code: hit.code, name: hit.name, batch: hit.batch, lokasi: hit.lokasi, op: hit.op, eid: hit.eid };
       }
     }
     return null;
   }
   const idx = getRowTagIndex();
   for (let j = 0; j < tokens.length; j++) {
-    const list = idx.get(tokens[j].toLowerCase());
+    const list = idx.get(normalizeTagKey(tokens[j]));
     if (!list) continue;
     for (let k = 0; k < list.length; k++) {
       const hit = list[k];
       if (excludeRowIdx !== undefined && excludeRowIdx !== null && hit.rowIdx === excludeRowIdx) continue;
-      return { tag: tokens[j], code: hit.code, name: hit.name, batch: hit.batch, lokasi: hit.lokasi, op: hit.op, rowIdx: hit.rowIdx };
+      return { tag: tokens[j], existingTag: hit.tag || tokens[j], code: hit.code, name: hit.name, batch: hit.batch, lokasi: hit.lokasi, op: hit.op, rowIdx: hit.rowIdx };
     }
   }
   return null;
@@ -105,7 +116,7 @@ function validateSessionTagsBeforeFinish() {
         missingTagRows.push({ code: e.code || '-', lokasi: e.lokasi || '-', op: e.op || '' });
       }
       toks.forEach(t => {
-        const low = t.toLowerCase();
+        const low = normalizeTagKey(t);
         if (!tagMap.has(low)) tagMap.set(low, []);
         tagMap.get(low).push({ tag: t, code: e.code || '-', lokasi: e.lokasi || '-', op: e.op || '' });
       });
@@ -123,7 +134,7 @@ function validateSessionTagsBeforeFinish() {
       missingTagRows.push({ idx, code: r['Material Code'] || '-', lokasi: r['Lokasi'] || '-' });
     }
     toks.forEach(t => {
-      const low = t.toLowerCase();
+      const low = normalizeTagKey(t);
       if (!tagMap.has(low)) tagMap.set(low, []);
       tagMap.get(low).push({ tag: t, idx, code: r['Material Code'] || '-', lokasi: r['Lokasi'] || '-' });
     });
@@ -1531,14 +1542,17 @@ function findRowsByTagQuery(rows, query, includeAllTagged) {
       let bestTok = 0;
       for (let ti = 0; ti < tags.length; ti++) {
         const tg = tags[ti];
-        if (tg === qt) bestTok = Math.max(bestTok, 3);
+        const tgNorm = normalizeTagKey(tg);
+        const qtNorm = normalizeTagKey(qt);
+        if (tg === qt || (tgNorm && qtNorm && tgNorm === qtNorm)) bestTok = Math.max(bestTok, 3);
         else if (tg.startsWith(qt)) bestTok = Math.max(bestTok, 2);
         else if (tg.includes(qt)) bestTok = Math.max(bestTok, 1);
       }
       if (!bestTok) return -1;
       totalScore += bestTok;
     }
-    if (tags.some(tg => tg === rawQ)) totalScore += 10;
+    const rawQNorm = normalizeTagKey(rawQ);
+    if (tags.some(tg => tg === rawQ || (rawQNorm && normalizeTagKey(tg) === rawQNorm))) totalScore += 10;
     return totalScore;
   };
 
@@ -1985,7 +1999,7 @@ function quickHintHtml(i) {
   const hasVal = hasStokValue(r.stokFisik);
   const tagCf = r.tagNo ? findTagConflict(r.tagNo, i) : null;
   const tagErr = tagCf
-    ? `<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(tagCf.tag)} sudah dipakai di ${escapeHtml(tagCf.code)}${tagCf.lokasi ? ' (' + escapeHtml(tagCf.lokasi) + ')' : ''}! Cek potensi hitung dobel</span>`
+    ? `<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(formatTagConflictLabel(tagCf))} sudah dipakai di ${escapeHtml(tagCf.code)}${tagCf.lokasi ? ' (' + escapeHtml(tagCf.lokasi) + ')' : ''}! Cek potensi hitung dobel</span>`
     : '';
   if (!hasVal) return tagErr;
   const c = classifyRow(r);
@@ -2354,7 +2368,7 @@ function walkTagHint() {
   if (tagRaw) {
     const cf = findTagConflict(tagRaw);
     if (cf) {
-      msgs.push(`<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(cf.tag)} sudah dipakai untuk ${escapeHtml(cf.code || '-')}${cf.lokasi ? ' (' + escapeHtml(cf.lokasi) + ')' : ''}${cf.op ? ' oleh ' + escapeHtml(cf.op) : ''} — berisiko hitung dobel!</span>`);
+      msgs.push(`<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(formatTagConflictLabel(cf))} sudah dipakai untuk ${escapeHtml(cf.code || '-')}${cf.lokasi ? ' (' + escapeHtml(cf.lokasi) + ')' : ''}${cf.op ? ' oleh ' + escapeHtml(cf.op) : ''} — berisiko hitung dobel!</span>`);
     } else {
       msgs.push(`<span style="color:var(--green)">✓ No Tag unik, siap dicatat</span>`);
     }
@@ -2586,7 +2600,7 @@ async function walkSave() {
   if (tagNo) {
     const tagCf = findTagConflict(tagNo);
     if (tagCf) {
-      const errMsg = `No Tag ${tagCf.tag} sudah dipakai di ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}${tagCf.op ? ' oleh ' + tagCf.op : ''}. Gunakan No Tag baru agar tidak dobel hitung.`;
+      const errMsg = `No Tag ${formatTagConflictLabel(tagCf)} sudah dipakai di ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}${tagCf.op ? ' oleh ' + tagCf.op : ''}. Gunakan No Tag baru agar tidak dobel hitung.`;
       showError('wk-status', errMsg);
       showToast(errMsg, 'error');
       $id('wk-tag')?.focus();
@@ -2879,9 +2893,9 @@ function walkEditTag(i, rawVal, el) {
     }
     if (formatted) {
       const cf = findTagConflict(formatted, j);
-      if (cf && !myEntries.some(e => parseTagTokens(e.tagNo).some(t => t.toLowerCase() === String(cf.tag || '').toLowerCase()))) {
+      if (cf && !myEntries.some(e => parseTagTokens(e.tagNo).some(t => normalizeTagKey(t) === normalizeTagKey(cf.tag)))) {
         if (el) el.value = mergeTagTokens('', myEntries.map(e => e.tagNo).filter(Boolean).join(', '));
-        showToast(`No Tag ${cf.tag} sudah dipakai untuk ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}${cf.op ? ' oleh ' + cf.op : ''}`, 'error');
+        showToast(`No Tag ${formatTagConflictLabel(cf)} sudah dipakai untuk ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}${cf.op ? ' oleh ' + cf.op : ''}`, 'error');
         return;
       }
     }
@@ -2905,7 +2919,7 @@ function walkEditTag(i, rawVal, el) {
     const cf = findTagConflict(formatted, j);
     if (cf) {
       if (el) el.value = r.tagNo || '';
-      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}`, 'error', { key: 'tx-err' });
+      showToast(`No Tag ${formatTagConflictLabel(cf)} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}`, 'error', { key: 'tx-err' });
       return;
     }
     r.tagNo = formatted;
@@ -3470,7 +3484,7 @@ function saveNewItem() {
   if (tagNo) {
     const tagCf = findTagConflict(tagNo);
     if (tagCf) {
-      showError('newitem-status', `No Tag ${tagCf.tag} sudah dipakai untuk ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}. Gunakan No Tag berbeda agar tidak dobel hitung.`);
+      showError('newitem-status', `No Tag ${formatTagConflictLabel(tagCf)} sudah dipakai untuk ${tagCf.code || '-'}${tagCf.lokasi ? ' (' + tagCf.lokasi + ')' : ''}. Gunakan No Tag berbeda agar tidak dobel hitung.`);
       document.getElementById('newitem-tag')?.focus();
       return;
     }
@@ -3798,7 +3812,7 @@ function commitTagNo(idx, rawVal, el) {
     const cf = findTagConflict(formatted, idx);
     if (cf) {
       hasConflict = true;
-      showToast(`No Tag ${cf.tag} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}! Gunakan No Tag unik agar tidak dobel hitung.`, 'error');
+      showToast(`No Tag ${formatTagConflictLabel(cf)} sudah dipakai di ${cf.code || '-'}${cf.lokasi ? ' (' + cf.lokasi + ')' : ''}! Gunakan No Tag unik agar tidak dobel hitung.`, 'error');
     }
     r.tagNo = formatted;
   } else {
@@ -6136,7 +6150,8 @@ function applyScannedCode(rawCode, targetMode) {
   const q = code.toLowerCase();
 
   const { tagMatches, exactCodeIndices, partialIndices } = findScannedRowMatches(rows, code);
-  const exactTagMatch = tagMatches.find(m => Array.isArray(m.tags) && m.tags.some(t => String(t || '').trim().toLowerCase() === q))
+  const qNorm = normalizeTagKey(code);
+  const exactTagMatch = tagMatches.find(m => Array.isArray(m.tags) && m.tags.some(t => String(t || '').trim().toLowerCase() === q || (qNorm && normalizeTagKey(t) === qNorm)))
     || (tagMatches.length === 1 ? tagMatches[0] : null);
 
   if (mode === 'walk' || walkMode) {

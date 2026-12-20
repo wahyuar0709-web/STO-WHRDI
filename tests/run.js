@@ -6948,6 +6948,130 @@ async function main() {
     void ensureEl;
   });
 
+  await test('Reg-46: Tag STO nol di depan tetap tersimpan sebagai teks & terdeteksi duplikat (04001 vs 4001)', () => {
+    const { ctx } = createAppSandbox();
+    const fe = vm.runInContext(`
+      (() => {
+        const keys = {
+          z1: normalizeTagKey('04001'),
+          z2: normalizeTagKey('4001'),
+          z3: normalizeTagKey('004001'),
+          z0: normalizeTagKey('000'),
+          a1: normalizeTagKey('TAG-001'),
+          a2: normalizeTagKey('TAG-1')
+        };
+        const dedup = parseTagTokens('04001, 4001, TAG-001, TAG-1');
+        // Solo mode: row 0 saved as 4001, row 1 checks 04001
+        appState.shared = false;
+        appState.config = { requireTag: true };
+        appState.rows = [
+          { 'Material Code': 'M1', 'Material Name': 'Item 1', 'Lokasi': 'R1', stokFisik: 10, tagNo: '4001' },
+          { 'Material Code': 'M2', 'Material Name': 'Item 2', 'Lokasi': 'R2', stokFisik: 5, tagNo: '04001' },
+          { 'Material Code': 'M3', 'Material Name': 'Item 3', 'Lokasi': 'R3', stokFisik: 2, tagNo: 'TAG-001' },
+          { 'Material Code': 'M4', 'Material Name': 'Item 4', 'Lokasi': 'R4', stokFisik: 3, tagNo: 'TAG-1' }
+        ];
+        invalidateTagIndex();
+        const soloCf = findTagConflict('04001', 1);
+        const soloAlphaCf = findTagConflict('TAG-1', 3);
+        const soloLabel = formatTagConflictLabel(soloCf);
+        const soloFinish = validateSessionTagsBeforeFinish();
+
+        // Shared mode: SH.entries has 4001 (from Sheets), operator enters 04001
+        appState.shared = true;
+        SH = {
+          sid: 'SH-TAG-1',
+          entries: new Map([
+            ['eid-11111111', { eid: 'eid-11111111', code: 'M1', lokasi: 'R1', qty: 10, tagNo: '4001', op: 'titi', del: false }],
+            ['eid-22222222', { eid: 'eid-22222222', code: 'M2', lokasi: 'R2', qty: 5, tagNo: '04001', op: 'budi', del: false }]
+          ])
+        };
+        invalidateTagIndex();
+        const shCf = findTagConflict('04001', null, 'eid-22222222');
+        const shFinish = validateSessionTagsBeforeFinish();
+
+        return { keys, dedup, soloCf, soloAlphaCf, soloLabel, soloDupLen: soloFinish.duplicates.length, shCf, shDupLen: shFinish.duplicates.length };
+      })()
+    `, ctx);
+
+    assert.strictEqual(fe.keys.z1, '4001');
+    assert.strictEqual(fe.keys.z2, '4001');
+    assert.strictEqual(fe.keys.z3, '4001');
+    assert.strictEqual(fe.keys.z0, '0');
+    assert.notStrictEqual(fe.keys.a1, fe.keys.a2, 'Tag alfanumerik TAG-001 vs TAG-1 harus tetap berbeda');
+    assert.deepStrictEqual(Array.from(fe.dedup), ['04001', 'TAG-001', 'TAG-1'], 'Token pertama dengan nol di depan harus dipertahankan');
+    assert.ok(fe.soloCf && fe.soloCf.existingTag === '4001', 'Solo mode harus memblokir 04001 jika 4001 sudah ada');
+    assert.strictEqual(fe.soloAlphaCf, null, 'TAG-1 tidak boleh bentrok dengan TAG-001');
+    assert.strictEqual(fe.soloLabel, '04001 (tercatat 4001)');
+    assert.strictEqual(fe.soloDupLen, 1, 'validateSessionTagsBeforeFinish Solo harus menandai 04001 vs 4001');
+    assert.ok(fe.shCf && fe.shCf.existingTag === '4001' && fe.shCf.op === 'titi', 'Shared mode harus mendeteksi 04001 vs 4001');
+    assert.strictEqual(fe.shDupLen, 1, 'validateSessionTagsBeforeFinish Shared harus menandai 04001 vs 4001');
+
+    // Backend Code.gs checks
+    const { gasCtx } = createGasHarness({
+      _Sessions: [
+        ['sessionId', 'sheetName', 'status', 'docConfig', 'dataJson', 'operator', 'groupId', 'area', 'samplingType', 'cloudSynced', 'updatedAt'],
+        ['SH-TAG-01', 'Gudang_A', 'shared', JSON.stringify({ requireTag: true, blindCount: false, hasBaseline: true }), '[]', 'titi', 'Gudang_A', '', 'shared', 'yes', '2026-12-20T01:00:00Z']
+      ],
+      _Counts: [
+        ['eid', 'sessionId', 'seq', 'code', 'name', 'spek', 'unit', 'supplier', 'batch', 'lokasi', 'qty', 'note', 'isNew', 'deleted', 'operator', 'updatedAt', 'tagNo'],
+        ['eid_existing_01', 'SH-TAG-01', 1, 'M1', 'Item 1', '', 'Pcs', '', '', 'R1', 10, '', '', '', 'titi', '2026-12-20T01:01:00Z', 4001]
+      ],
+      _Tokens: [
+        ['token', 'username', 'role', 'createdAt'],
+        ['tok-titi', 'titi', 'operator', new Date().toISOString()]
+      ]
+    });
+
+    // Spy on setNumberFormat('@') for _Counts column 17 writes
+    const fmtCalls = [];
+    const origGetSheetByName = gasCtx.SpreadsheetApp.getActiveSpreadsheet().getSheetByName;
+    const ss = gasCtx.SpreadsheetApp.getActiveSpreadsheet();
+    const realCounts = origGetSheetByName.call(ss, '_Counts');
+    const origGetRange = realCounts.getRange.bind(realCounts);
+    realCounts.getRange = (row, col, numRows, numCols) => {
+      const rng = origGetRange(row, col, numRows, numCols);
+      const origFmt = rng.setNumberFormat;
+      rng.setNumberFormat = (fmt) => {
+        fmtCalls.push({ row, col, numRows, numCols, fmt });
+        return typeof origFmt === 'function' ? origFmt(fmt) : rng;
+      };
+      return rng;
+    };
+
+    const dupPush = gasCtx.handleSharedPush({
+      sessionId: 'SH-TAG-01',
+      entries: [{ eid: 'eid_dup_000001', code: 'M2', name: 'Item 2', unit: 'Pcs', lokasi: 'R2', qty: 5, tagNo: '04001' }]
+    }, { username: 'titi', role: 'operator' });
+    assert.strictEqual(dupPush.ok, true);
+    assert.deepStrictEqual(Array.from(dupPush.rejected), ['eid_dup_000001'], 'Backend handleSharedPush harus menolak 04001 saat 4001 sudah ada');
+    assert.ok(dupPush.rejectReasons.eid_dup_000001.includes('tercatat 4001'), 'Alasan penolakan harus menyebutkan tag tercatat 4001');
+
+    const okPush = gasCtx.handleSharedPush({
+      sessionId: 'SH-TAG-01',
+      entries: [{ eid: 'eid_new_000002', code: 'M3', name: 'Item 3', unit: 'Pcs', lokasi: 'R3', qty: 3, tagNo: '04002' }]
+    }, { username: 'titi', role: 'operator' });
+    assert.strictEqual(okPush.ok, true);
+    assert.deepStrictEqual(Array.from(okPush.accepted), ['eid_new_000002']);
+    assert.ok(fmtCalls.some(c => c.col === 17 && c.fmt === '@'), 'handleSharedPush harus memasang format teks @ pada kolom tagNo (17) sebelum menulis');
+    const savedTag = realCounts.getRange(3, 17, 1, 1).getValues()[0][0];
+    assert.strictEqual(savedTag, '04002', 'Nilai tagNo 04002 harus tetap menyimpan nol di depan');
+
+    // handleSaveSession TAG_DUPLICATE for 4001 vs 04001
+    const saveDup = gasCtx.handleSaveSession({
+      sessionId: 'SOLO-TAG-01',
+      sheetName: 'Gudang_A',
+      status: 'final',
+      docConfig: { requireTag: true },
+      dataJson: JSON.stringify([
+        { 'Material Code': 'M1', 'Material Name': 'Item 1', 'Lokasi': 'R1', stokSistem: 10, stokFisik: 10, tagNo: '4001' },
+        { 'Material Code': 'M2', 'Material Name': 'Item 2', 'Lokasi': 'R2', stokSistem: 5, stokFisik: 5, tagNo: '04001' }
+      ])
+    }, { username: 'titi', role: 'operator' });
+    assert.strictEqual(saveDup.ok, false);
+    assert.strictEqual(saveDup.code, 'TAG_DUPLICATE');
+    assert.ok(saveDup.error.includes('4001') && saveDup.error.includes('04001'));
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }
