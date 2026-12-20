@@ -7170,6 +7170,40 @@ async function main() {
     assert.ok(res.dashHtml.includes('dash-lvl3-head') && res.dashHtml.includes('Gudang: Gudang Bahan Baku'), 'Level 3 rincian hitungan harus mencantumkan gudang asal tiap item');
   });
 
+  await test('Reg-48 (Daftar Operator Mobile UI): struktur kartu responsif, ringkasan akun, urutan aktif/nonaktif, inisial & escape XSS', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    const res = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'adm-tok', username: 'admin.utama', role: 'admin' };
+        renderAdminUsers([
+          { username: 'zaki', role: 'operator', active: false },
+          { username: 'budi.gudang', role: 'operator', active: true },
+          { username: 'admin.utama', role: 'admin', active: true },
+          { username: '<img src=x onerror=alert(1)>', role: 'operator', active: true }
+        ]);
+        const listHtml = document.getElementById('admin-users-list').innerHTML;
+        renderAdminUsers([]);
+        const emptyHtml = document.getElementById('admin-users-list').innerHTML;
+        return { listHtml, emptyHtml };
+      })()
+    `, ctx);
+
+    const h = res.listHtml;
+    assert.ok(h.includes('admin-users-summary') && h.includes('4 akun · 3 aktif · 1 nonaktif · 1 admin'), 'Ringkasan akun harus akurat');
+    assert.ok(h.includes('admin-user-row') && h.includes('admin-user-top') && h.includes('admin-user-actions'), 'Baris harus memakai struktur top + action bar responsif');
+    assert.ok(!h.includes('style="display:flex;gap:6px'), 'Tidak boleh lagi memakai inline style pada wrapper tombol aksi');
+    assert.ok(h.includes('admin-user-avatar') && h.includes('>AU<') && h.includes('>BG<'), 'Avatar harus menampilkan inisial yang sesuai');
+    assert.ok(h.includes('· Anda'), 'Akun admin yang sedang login harus ditandai · Anda');
+    assert.ok(h.includes('Akun Nonaktif (1)') && h.includes('is-inactive-group'), 'Akun nonaktif harus dikelompokkan terpisah');
+    assert.ok(h.indexOf('admin.utama') < h.indexOf('budi.gudang') && h.indexOf('budi.gudang') < h.indexOf('zaki'), 'Urutan harus Admin aktif -> Operator aktif -> Nonaktif');
+    assert.ok(h.includes('data-act="open-reset-pw"') && h.includes('data-act="toggle-admin-user"'), 'Atribut data-act aksi wajib dipertahankan');
+    assert.ok(h.includes('is-disable') && h.includes('data-next-active="0"') && h.includes('Nonaktifkan'));
+    assert.ok(h.includes('is-enable') && h.includes('data-next-active="1"') && h.includes('Aktifkan'));
+    assert.ok(!h.includes('<img src=x'), 'Username harus di-escape untuk mencegah XSS');
+    assert.ok(h.includes('&lt;img src=x'), 'Username berbahaya harus dirender sebagai teks ter-escape');
+    assert.ok(res.emptyHtml.includes('Belum ada operator'), 'State kosong harus tetap tampil jika daftar kosong');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

@@ -2180,34 +2180,90 @@ async function loadAdminAuditLog() {
     el.innerHTML = renderEmptyState({ title: 'Belum ada aktivitas tercatat', desc: 'Aksi upload master, ubah pengaturan, kelola user, dan selesai STO tercatat otomatis di sini.' });
     return;
   }
-  el.innerHTML = `<div class="list-card">` + logs.map(lg => `
-    <div class="list-row" style="cursor:default;align-items:flex-start">
+  el.innerHTML = `<div class="list-card admin-audit-card">` + logs.map(lg => `
+    <div class="list-row admin-audit-row">
       <div class="list-row-ic">${SVG.info}</div>
       <div class="list-row-tx">
-        <div class="t">${escapeHtml(lg.action)} · <span style="font-weight:600;color:var(--blue)">${escapeHtml(lg.target || '-')}</span></div>
+        <div class="t">${escapeHtml(lg.action)} · <span class="admin-audit-target">${escapeHtml(lg.target || '-')}</span></div>
         <div class="s tnum">${escapeHtml(fmtTs(lg.timestamp))} · Oleh <b>${escapeHtml(lg.actor || '-')}</b> (${escapeHtml(lg.role || '-')})${lg.summary ? ' · ' + escapeHtml(lg.summary) : ''}</div>
       </div>
     </div>`).join('') + `</div>`;
 }
 
+function adminUserInitials(username) {
+  const parts = String(username || '').trim().split(/[._\-\s]+/).filter(Boolean);
+  if (!parts.length) return '?';
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return parts[0].slice(0, 2).toUpperCase();
+}
+
 function renderAdminUsers(users) {
   const listEl = document.getElementById('admin-users-list');
-  if (!users.length) {
+  if (!listEl) return;
+  const rows = Array.isArray(users) ? users.slice() : [];
+  if (!rows.length) {
     listEl.innerHTML = renderEmptyState({
       title: 'Belum ada operator',
       desc: 'Buat akun operator baru di formulir di atas.'
     });
     return;
   }
-  listEl.innerHTML = `<div class="list-card">` + users.map(u => `
-    <div class="list-row" style="cursor:default">
-      <div class="list-row-ic"><svg class="ic" viewBox="0 0 24 24"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 4-6 8-6s8 2 8 6"/></svg></div>
-      <div class="list-row-tx"><div class="t">${escapeHtml(u.username)}</div><div class="s">${u.role === 'admin' ? 'Admin' : 'Operator'}${u.active ? '' : ' · Nonaktif'}</div></div>
-      <div style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end;flex-shrink:0">
-        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="open-reset-pw" data-user="${escapeHtml(u.username)}">Reset PW</button>
-        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="toggle-admin-user" data-user="${escapeHtml(u.username)}" data-next-active="${!u.active ? '1' : '0'}">${u.active ? 'Nonaktifkan' : 'Aktifkan'}</button>
-      </div>
-    </div>`).join('') + `</div>`;
+
+  const currentUser = String((typeof appState !== 'undefined' && appState.auth && appState.auth.username) || '').trim().toLowerCase();
+  rows.sort((a, b) => {
+    const actDiff = (a.active ? 0 : 1) - (b.active ? 0 : 1);
+    if (actDiff !== 0) return actDiff;
+    const roleDiff = (a.role === 'admin' ? 0 : 1) - (b.role === 'admin' ? 0 : 1);
+    if (roleDiff !== 0) return roleDiff;
+    return String(a.username || '').localeCompare(String(b.username || ''), 'id', { sensitivity: 'base' });
+  });
+
+  const activeRows = rows.filter(u => u.active);
+  const inactiveRows = rows.filter(u => !u.active);
+  const adminCount = rows.filter(u => u.role === 'admin').length;
+
+  const summaryParts = [`${rows.length} akun`, `${activeRows.length} aktif`];
+  if (inactiveRows.length > 0) summaryParts.push(`${inactiveRows.length} nonaktif`);
+  if (adminCount > 0) summaryParts.push(`${adminCount} admin`);
+
+  const renderRow = u => {
+    const username = String(u.username || '').trim();
+    const isAdmin = u.role === 'admin';
+    const isInactive = !u.active;
+    const isMe = currentUser && username.toLowerCase() === currentUser;
+    const escUser = escapeHtml(username);
+    const initials = escapeHtml(adminUserInitials(username));
+    return `
+      <div class="admin-user-row${isAdmin ? ' is-admin' : ''}${isInactive ? ' is-inactive' : ''}${isMe ? ' is-me' : ''}">
+        <div class="admin-user-top">
+          <div class="admin-user-avatar" aria-hidden="true">${initials}</div>
+          <div class="admin-user-info">
+            <div class="admin-user-name-line">
+              <span class="admin-user-name">${escUser}</span>${isMe ? '<span class="admin-user-self"> · Anda</span>' : ''}
+            </div>
+            <div class="admin-user-meta">
+              <span class="admin-user-role${isAdmin ? ' is-admin' : ''}">${isAdmin ? 'Admin' : 'Operator'}</span>
+              <span class="admin-user-sep" aria-hidden="true">·</span>
+              <span class="admin-user-status${isInactive ? ' is-inactive' : ' is-active'}">${isInactive ? 'Nonaktif' : 'Aktif'}</span>
+            </div>
+          </div>
+        </div>
+        <div class="admin-user-actions">
+          <button type="button" class="btn btn-secondary btn-sm admin-user-btn" data-act="open-reset-pw" data-user="${escUser}">Reset PW</button>
+          <button type="button" class="btn btn-secondary btn-sm admin-user-btn ${isInactive ? 'is-enable' : 'is-disable'}" data-act="toggle-admin-user" data-user="${escUser}" data-next-active="${isInactive ? '1' : '0'}">${isInactive ? 'Aktifkan' : 'Nonaktifkan'}</button>
+        </div>
+      </div>`;
+  };
+
+  let html = `<div class="admin-users-summary tnum" role="status">${summaryParts.join(' · ')}</div>`;
+  if (activeRows.length) {
+    html += `<div class="list-card admin-users-card">${activeRows.map(renderRow).join('')}</div>`;
+  }
+  if (inactiveRows.length) {
+    html += `<div class="admin-users-group-label tnum">Akun Nonaktif (${inactiveRows.length})</div>`;
+    html += `<div class="list-card admin-users-card is-inactive-group">${inactiveRows.map(renderRow).join('')}</div>`;
+  }
+  listEl.innerHTML = html;
 }
 
 let _adminUserBusy = false;
