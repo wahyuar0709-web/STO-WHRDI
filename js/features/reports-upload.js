@@ -1812,6 +1812,9 @@ function formatUploadGapItem(kind, it) {
   if (kind === 'invalidDate') {
     return `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) — isi asli: “${escapeHtml(it.raw)}”`;
   }
+  if (kind === 'ambigUnit') {
+    return `Baris ${it.n} · <b>${escapeHtml(it.code)}</b> (${escapeHtml(it.name)}) — Unit: “${escapeHtml(it.raw)}”`;
+  }
   if (kind === 'dup') {
     return `Baris ${it.dup} sama dengan Baris ${it.first} · <b>${escapeHtml(it.label)}</b>`;
   }
@@ -1903,7 +1906,7 @@ function buildMasterValidationSummary(data, header) {
   const hasLokCol = hdrSet.has('Lokasi');
   const hasSpekCol = hdrSet.has('Spesifikasi');
   const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingLokRows = [], missingSpekRows = [];
-  const problems = [], zeroRows = [], dupRows = [];
+  const problems = [], zeroRows = [], dupRows = [], ambiguousUnitRows = [];
   const seenComposite = new Map();
   const skuSet = new Set(), locSet = new Set();
   let totalStok = 0;
@@ -1940,6 +1943,10 @@ function buildMasterValidationSummary(data, header) {
     ['Material Code', 'Material Name', 'Unit'].forEach(c => {
       if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
     });
+    const rawUnitStr = String(row['Unit'] ?? '').trim();
+    if (rawUnitStr && (typeof isAmbiguousUnit === 'function' ? isAmbiguousUnit(rawUnitStr) : (/^\d/.test(rawUnitStr) || (rawUnitStr.length > 8 && /\d/.test(rawUnitStr))))) {
+      ambiguousUnitRows.push({ n, code: codeStr, name: nameStr, lok: lokStr, raw: rawUnitStr });
+    }
     const stok = row['Stok Inventory'];
     const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
     let sn = stokStr === '' ? NaN : Number(stokStr);
@@ -1970,7 +1977,7 @@ function buildMasterValidationSummary(data, header) {
   return {
     hasTglCol, hasSupCol, hasBatchCol, hasLokCol, hasSpekCol,
     missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingLokRows, missingSpekRows,
-    problems, zeroRows, dupRows,
+    problems, zeroRows, dupRows, ambiguousUnitRows,
     skuCount: skuSet.size, locCount: locSet.size, totalStok
   };
 }
@@ -2032,19 +2039,27 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
   const {
     hasTglCol, hasSupCol, hasBatchCol, hasLokCol, hasSpekCol,
     missingDateRows, invalidDateRows, missingSupRows, missingBatchRows, missingLokRows = [], missingSpekRows,
-    problems, zeroRows, dupRows, skuCount, locCount, totalStok
+    problems, zeroRows, dupRows, ambiguousUnitRows = [], skuCount, locCount, totalStok
   } = summary;
 
   const prevCell = (v) => {
     const s = String(v ?? '').trim();
     return s ? escapeHtml(s) : `<span style="color:var(--warn);font-weight:700">Kosong</span>`;
   };
+  const prevUnitCell = (v) => {
+    const s = String(v ?? '').trim();
+    if (!s) return `<span style="color:var(--warn);font-weight:700">Kosong</span>`;
+    const isAmb = typeof isAmbiguousUnit === 'function' ? isAmbiguousUnit(s) : (/^\d/.test(s) || (s.length > 8 && /\d/.test(s)));
+    return isAmb
+      ? `<span style="color:var(--warn);font-weight:700" title="Nilai satuan tampak seperti angka/dimensi — akan dipisah dari angka stok di tampilan">${escapeHtml(s)}</span>`
+      : escapeHtml(s);
+  };
   const prev = data.slice(0, 5).map(r => `<tr>
     <td class="code">${escapeHtml(r['Material Code'])}</td><td>${escapeHtml(r['Material Name'])}</td>
     <td>${escapeHtml(r['Kategori'] || '-')}</td>
     <td>${prevCell(r['Lokasi'])}</td><td>${prevCell(r['Batch'])}</td>
     <td>${prevCell(r['Tanggal Kedatangan'])}</td><td>${prevCell(r['Supplier'])}</td>
-    <td class="num">${escapeHtml(r['Stok Inventory'])}</td><td>${escapeHtml(r['Unit'])}</td></tr>`).join('');
+    <td class="num">${escapeHtml(r['Stok Inventory'])}</td><td>${prevUnitCell(r['Unit'])}</td></tr>`).join('');
   const table = `<div class="data-table-scroll" style="margin:12px 0"><table class="data-table">
     <thead><tr><th>Kode</th><th>Nama Material</th><th>Kategori</th><th>Lokasi</th><th>Batch</th><th>Tgl Datang</th><th>Supplier</th><th class="num">Stok</th><th>Unit</th></tr></thead>
     <tbody>${prev}</tbody></table></div>`;
@@ -2127,6 +2142,13 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
         ${renderRowBullets(zeroRows, 'std')}
       </div>`);
     }
+    if (ambiguousUnitRows.length) {
+      gapCards.push(`<div class="upload-gap-item">
+        <div class="upload-gap-item-head"><span>Nilai Unit tampak seperti angka atau dimensi</span><span class="upload-gap-count">${ambiguousUnitRows.length} baris</span></div>
+        <div class="upload-gap-desc">Tetap bisa diupload, namun disarankan diperiksa (contoh: gunakan Pcs/Kg/m/Roll agar tidak membingungkan). Di aplikasi, nilai ini otomatis dipisah dengan label “Satuan:”.</div>
+        ${renderRowBullets(ambiguousUnitRows, 'ambigUnit')}
+      </div>`);
+    }
 
     gapItemCount = gapCards.length;
     const isAdmin = appState.auth && appState.auth.role === 'admin';
@@ -2135,7 +2157,7 @@ function renderUploadPreviewAndGaps(fileName, data, summary, extraPrefixHtml = '
       ? appState.currentAccount.name
       : 'Belum dipilih (pilih saat lanjut)';
     const readyTitle = gapItemCount
-      ? `${data.length} baris siap diupload (${gapItemCount} kolom opsional kosong tetap diterima)`
+      ? `${data.length} baris siap diupload (${gapItemCount} catatan pengecekan — tetap bisa diupload)`
       : `${data.length} baris lengkap & valid, siap diupload`;
 
     html += `<div class="upload-ready-bar" id="upload-ready-bar">

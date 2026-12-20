@@ -120,7 +120,7 @@ Untuk gudang besar yang dihitung 2 operator atau lebih sekaligus.
 1. Operator pertama menekan **Mulai / Gabung Sesi Bersama**.
 2. Operator lain membuka layar Sampling STO, lalu menekan **Gabung** pada banner "Sesi bersama sedang berjalan". (Kalau menekan tombol Mulai saat sesi sudah ada, aplikasi bertanya dulu sebelum menggabungkan.)
 3. Semua menghitung bebas dengan Mode Jalan.
-4. Hanya **pembuat sesi atau admin** yang bisa menekan **Selesai**. HP lain otomatis pindah ke layar hasil.
+4. Hanya **Admin** yang bisa menekan **Selesai**. HP lain otomatis pindah ke layar hasil.
 
 **Contoh:** Ani menghitung kayu batch B1 di rak R1 sebanyak 60. Budi menghitung barang yang sama di rak yang sama sebanyak 30. Di semua HP total tampil **90**, dan catatannya menyebut "ani 60 + budi 30".
 
@@ -144,7 +144,7 @@ sequenceDiagram
         B->>S: Ambil hitungan terbaru
     end
     Note over A,B: Kedua HP menjumlahkan 60 + 30 = 90
-    A->>S: Selesai (hanya pembuat atau admin)
+    A->>S: Selesai (khusus Admin)
     S-->>B: Sesi ditutup
     Note over B: HP Budi pindah ke layar hasil
 ```
@@ -200,7 +200,7 @@ Contoh: 20 barang dihitung, 19 sesuai atau dalam toleransi → IRA **95%**. Bara
 - Saat sinyal kembali, data terkirim otomatis. Banner peringatan muncul begitu HP offline.
 - Sesi yang belum selesai bisa dilanjutkan (dari banner **Lanjutkan**), bahkan tanpa jaringan.
 - Sesi yang sudah **Selesai** tidak bisa kembali menjadi draft.
-- Hasil sesi yang besar otomatis dipecah ke beberapa kolom di Sheets (maksimal sekitar 240.000 karakter).
+- Hasil sesi yang besar otomatis dikompresi (`__v: 2`) dan dipecah ke beberapa kolom di Sheets (hingga 60 kolom, maksimal sekitar 2.880.000 karakter).
 
 **Diagram penyimpanan data:**
 
@@ -232,14 +232,15 @@ Satu baris = satu kombinasi **kode + batch + lokasi**. Nama kolom harus persis:
 | `Material Code` | ✔ | Kode barang |
 | `Material Name` | ✔ | Nama barang |
 | `Spesifikasi` |  | Ukuran/spesifikasi |
+| `Kategori` |  | Kategori barang (untuk filter dashboard) |
 | `Tanggal Kedatangan` |  | Tanggal barang datang |
 | `Batch` |  | Nomor batch (boleh kosong) |
-| `Lokasi` | ✔ | Rak/lokasi |
+| `Lokasi` |  | Rak/lokasi (boleh kosong saat upload, bisa dilengkapi saat hitung STO) |
 | `Stok Inventory` | ✔ | Stok sistem, **angka** |
-| `Unit` | ✔ | Satuan (PCS, KG, LBR, dst.) |
+| `Unit` | ✔ | Satuan (PCS, KG, LBR, dst.; nilai berupa angka/dimensi seperti `450` atau `10000m` akan diberi peringatan saat preview) |
 | `Supplier` |  | Pemasok |
 
-Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan stok harus angka. Isi sel yang diawali `=`, `+`, `-`, atau `@` diamankan otomatis.
+Template bisa diunduh di menu **Upload**. Empat kolom wajib tidak boleh kosong dan stok harus angka. Pada mode hitung buta (*Blind Count*), Excel berfungsi sebagai database referensi barang (`kode`, `nama`, `spesifikasi`, `jumlah`, `unit`), sedangkan **`Batch` dan `Lokasi` sengaja opsional** karena ditambahkan operator langsung dari fisik barang di lapangan saat STO aktual. Isi sel yang diawali `=`, `+`, `-`, atau `@` diamankan otomatis.
 
 ## 9. Untuk admin: memasang
 
@@ -252,7 +253,7 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 6. Disarankan: pasang trigger harian untuk `cleanupExpiredTokens()`.
 
 ### Aplikasi (frontend)
-1. Ubah konstanta `CLOUD_URL` di `index.html` ke URL `/exec` Anda (atau isi di menu Pengaturan → Cloud Sync URL).
+1. Atur URL `/exec` deployment Apps Script Anda pada `js/core/config.js` (atau isi di menu Pengaturan → Cloud Sync URL).
 2. Taruh isi repo di hosting statis, misalnya **GitHub Pages** (Settings → Pages, branch `main`), atau jalankan sendiri: `npm install` lalu `npm start` (server Express di port 3000).
 3. Setiap rilis, **naikkan nama cache di `sw.js`** (`sto-app-vX.Y.Z`) supaya HP mengambil versi baru.
 
@@ -274,7 +275,7 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 | Hitungan teman tidak muncul | HP-nya di latar belakang | Buka aplikasi di layar depan, sinkron dalam beberapa detik |
 | Lupa password admin | | Ubah password di `ADMIN_resetPassword()` lalu Run |
 
-**Batas yang perlu diketahui:** sinkron antar HP memakai pengecekan berkala (5–10 detik), bukan seketika. Nyaman untuk sekitar 2–8 HP bersamaan. Ukuran hasil satu sesi maksimal sekitar 240.000 karakter.
+**Batas yang perlu diketahui:** sinkron antar HP memakai pengecekan berkala (5–10 detik), bukan seketika. Nyaman untuk sekitar 2–8 HP bersamaan. Ukuran hasil satu sesi maksimal sekitar 2.880.000 karakter (otomatis dipecah hingga 60 kolom di Google Sheets).
 
 ---
 
@@ -304,6 +305,7 @@ Template bisa diunduh di menu **Upload**. Kolom wajib tidak boleh kosong dan sto
 | 4.46–4.47 | Selesai lebih aman (menolak bila ada catatan lebih baru), akun sama di 2 HP tidak saling menimpa, tambah item baru jadi catatan sesi |
 | 4.48–4.50 | Rincian hitungan per operator, konfirmasi sebelum gabung, hasil memakai master terbaru, tutup sesi terlupa, jam selesai sama di semua HP, tanggal tidak lagi "Invalid Date" |
 | 4.51 | Alur STO tiga langkah yang jelas, **PWA** (pasang di HP, offline), tema warna baru, data sesi besar dipecah otomatis, dokumen UI/UX |
+| 5.0–5.3 | Mutasi harian + proyeksi `cutOffAt`, Blind Count ketat, validasi Tag STO, dashboard 3 tingkat bebas duplikasi, panel aktivitas petugas ringkas default, *smooth polling* + *scroll anchor*, deteksi & peringatan `Unit` ambigu saat upload, kompresi `__v: 2` hingga 60 kolom, serta dokumentasi `docs/PRD.md` & `docs/DATA_CONTRACT.md` |
 
 ---
 

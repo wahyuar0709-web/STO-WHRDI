@@ -3053,9 +3053,13 @@ async function main() {
     const devCitra = makeDevice('citra', 'Citra#123');
 
     try {
-      // 2. SKENARIO A: Mutasi Harian Sebelum STO (Offline queue Andi -> Flush, Negative stock validation + Void Budi/Admin)
-      await devAndi.ctx.enterMutasiPage();
-      devAndi.setOnline(false);
+      // 2. SKENARIO A: Mutasi Harian Sebelum STO (Operator ditolak server, Admin offline queue -> Flush, Negative stock validation + Void)
+      const opPushDenied = await devAndi.ctx.callApi('pushMutations', { sheetName: 'Gudang_Lapangan', entries: [] });
+      assert.strictEqual(opPushDenied.ok, false);
+      assert.strictEqual(opPushDenied.code, 'FORBIDDEN');
+
+      await devAdmin.ctx.enterMutasiPage();
+      devAdmin.setOnline(false);
       await vm.runInContext(`
         (async () => {
           _mutState.formType = 'OUT';
@@ -3070,17 +3074,17 @@ async function main() {
           _mutState.reason = 'Penataan Rak'; _mutState.refNo = 'MV-01';
           await submitMutasiForm();
         })()
-      `, devAndi.ctx);
+      `, devAdmin.ctx);
       // Signal returns -> flush offline mutations to Code.gs
-      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devAndi.ctx), 2);
+      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devAdmin.ctx), 2);
 
-      devAndi.setOnline(true);
-      const flMut = await devAndi.ctx.flushPendingMutations('Gudang_Lapangan');
+      devAdmin.setOnline(true);
+      const flMut = await devAdmin.ctx.flushPendingMutations('Gudang_Lapangan');
       assert.strictEqual(flMut.synced, 2);
       assert.strictEqual(flMut.rejectedCount, 0);
 
-      // Budi tries negative OUT on MAT-01 A-01 (projected 8, attempts 12 -> -4) WITHOUT reason -> blocked!
-      await devBudi.ctx.enterMutasiPage({ force: true });
+      // Admin tries negative OUT on MAT-01 A-01 (projected 8, attempts 12 -> -4) WITHOUT reason -> blocked!
+      await devAdmin.ctx.enterMutasiPage({ force: true });
       await vm.runInContext(`
         (async () => {
           _mutState.formType = 'OUT';
@@ -3089,19 +3093,19 @@ async function main() {
           _mutState.reason = '';
           await submitMutasiForm();
         })()
-      `, devBudi.ctx);
-      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devBudi.ctx), 0);
-      assert.strictEqual(vm.runInContext(`_mutState.showExtra`, devBudi.ctx), true);
+      `, devAdmin.ctx);
+      assert.strictEqual(await vm.runInContext(`StoLedgerDB.getPendingQueue('Gudang_Lapangan').then(q => q.length)`, devAdmin.ctx), 0);
+      assert.strictEqual(vm.runInContext(`_mutState.showExtra`, devAdmin.ctx), true);
 
-      // Budi adds valid reason -> accepted -> then Admin voids erroneous mutation
+      // Admin adds valid reason -> accepted -> then Admin voids erroneous mutation
       await vm.runInContext(`
         (async () => {
           _mutState.reason = 'Pemakaian Internal';
           _mutState.refNo = 'ERR-99';
           await submitMutasiForm();
         })()
-      `, devBudi.ctx);
-      await devBudi.ctx.flushPendingMutations('Gudang_Lapangan');
+      `, devAdmin.ctx);
+      await devAdmin.ctx.flushPendingMutations('Gudang_Lapangan');
       await devAdmin.ctx.enterMutasiPage({ force: true });
       const errMutId = vm.runInContext(`(_mutState.mutations.find(m => m.refNo === 'ERR-99') || {}).mutId`, devAdmin.ctx);
       assert.ok(errMutId, 'Mutasi ERR-99 harus tercatat di server');
@@ -6863,6 +6867,59 @@ async function main() {
     assert.strictEqual((mOpen.match(/Tag 4771/g) || []).length, 1, 'Tag 4771 harus muncul tepat 1 kali (tidak dobel)');
     assert.ok(mOpen.indexOf('Tag 4752') < mOpen.indexOf('Tag 4765') && mOpen.indexOf('Tag 4765') < mOpen.indexOf('Tag 4766') && mOpen.indexOf('Tag 4766') < mOpen.indexOf('Tag 4771'), 'Urutan rincian di C8 harus kronologis #1 (4752) sampai #4 (4771)');
     assert.ok(mOpen.includes('Rincian C8 (4 hitungan)') && mOpen.includes('Total: <b>66.336</b>'));
+  });
+
+  await test('Reg-45: Admin-only pushMutations/voidMutation di Code.gs & peringatan non-pemblokir Unit ambigu saat upload Excel', () => {
+    const { gasCtx } = createGasHarness({
+      _Tokens: [
+        ['token', 'username', 'role', 'createdAt'],
+        ['tok-op', 'budi', 'operator', new Date().toISOString()]
+      ]
+    });
+    assert.strictEqual(vm.runInContext("ADMIN_ONLY_ACTIONS.includes('pushMutations')", gasCtx), true);
+    assert.strictEqual(vm.runInContext("ADMIN_ONLY_ACTIONS.includes('voidMutation')", gasCtx), true);
+    const opPush = gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'pushMutations', token: 'tok-op', sheetName: 'Gudang_A', entries: [] }) } });
+    const opPushJson = JSON.parse(opPush.getContent());
+    assert.strictEqual(opPushJson.ok, false);
+    assert.strictEqual(opPushJson.code, 'FORBIDDEN');
+    const opVoid = gasCtx.doPost({ postData: { contents: JSON.stringify({ action: 'voidMutation', token: 'tok-op', mutId: 'MUT-1' }) } });
+    const opVoidJson = JSON.parse(opVoid.getContent());
+    assert.strictEqual(opVoidJson.ok, false);
+    assert.strictEqual(opVoidJson.code, 'FORBIDDEN');
+
+    const { ctx, ensureEl } = createAppSandbox();
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        appState.currentAccount = { id: 'a1', name: 'Gudang A', sheetName: 'Gudang_A' };
+        const hdr = ['Material Code', 'Material Name', 'Stok Inventory', 'Unit', 'Lokasi', 'Batch', 'Tanggal Kedatangan', 'Supplier', 'Spesifikasi'];
+        const rows = [
+          { 'Material Code': '10141712', 'Material Name': 'Taizhou', 'Stok Inventory': 10000, 'Unit': '450', 'Lokasi': 'F17', 'Batch': 'B1', 'Tanggal Kedatangan': '2026-12-01', 'Supplier': 'S1', 'Spesifikasi': '5*300' },
+          { 'Material Code': 'RDI-09', 'Material Name': 'Beige', 'Stok Inventory': 10000, 'Unit': '10000m', 'Lokasi': 'C8', 'Batch': 'B2', 'Tanggal Kedatangan': '2026-12-01', 'Supplier': 'S2', 'Spesifikasi': '0.8*19' },
+          { 'Material Code': 'RDI-01', 'Material Name': 'Bolt', 'Stok Inventory': 50, 'Unit': 'Pcs', 'Lokasi': 'A1', 'Batch': 'B3', 'Tanggal Kedatangan': '2026-12-01', 'Supplier': 'S3', 'Spesifikasi': 'M8' }
+        ];
+        const sum = buildMasterValidationSummary(rows, hdr);
+        renderUploadPreviewAndGaps('master.xlsx', rows, sum);
+        return {
+          ambigCount: sum.ambiguousUnitRows.length,
+          ambigUnits: sum.ambiguousUnitRows.map(x => x.raw),
+          problemsCount: sum.problems.length,
+          html: document.getElementById('upload-validation').innerHTML
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(out.ambigCount, 2, 'Hanya Unit 450 dan 10000m yang dianggap ambigu');
+    assert.deepStrictEqual(Array.from(out.ambigUnits), ['450', '10000m']);
+    assert.strictEqual(out.problemsCount, 0, 'Unit ambigu harus non-pemblokir');
+    assert.ok(out.html.includes('Nilai Unit tampak seperti angka atau dimensi'));
+    assert.ok(out.html.includes('catatan pengecekan — tetap bisa diupload'));
+    assert.ok(out.html.includes('upload-inline-btn'), 'Tombol lanjutkan upload tetap tersedia');
+    assert.ok(out.html.includes('Satuan:'));
+
+    const workerSrc = fs.readFileSync(path.join(__dirname, '..', 'xlsx-worker.js'), 'utf8');
+    assert.ok(workerSrc.includes('ambiguousUnitRows'), 'xlsx-worker.js harus menyertakan deteksi ambiguousUnitRows');
+    void ensureEl;
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);

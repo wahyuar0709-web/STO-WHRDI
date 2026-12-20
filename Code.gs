@@ -115,7 +115,7 @@ const READ_ACTIONS = [
 ];
 
 // Aksi yang wajib role 'admin' selain prefix 'admin*'
-const ADMIN_ONLY_ACTIONS = ['upsertMaster', 'createAccount', 'closePeriod', 'sharedFinish'];
+const ADMIN_ONLY_ACTIONS = ['upsertMaster', 'createAccount', 'closePeriod', 'sharedFinish', 'pushMutations', 'voidMutation'];
 
 // Template header standar yang WAJIB (Kategori bersifat opsional saat validasi)
 const MASTER_HEADERS = [

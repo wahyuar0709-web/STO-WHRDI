@@ -207,7 +207,7 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
   const hasLokCol = header.includes('Lokasi');
   const hasSpekCol = header.includes('Spesifikasi');
   const missingDateRows = [], invalidDateRows = [], missingSupRows = [], missingBatchRows = [], missingLokRows = [], missingSpekRows = [];
-  const problems = [], zeroRows = [], dupRows = [];
+  const problems = [], zeroRows = [], dupRows = [], ambiguousUnitRows = [];
   const seenComposite = new Map();
   const skuSet = new Set(), locSet = new Set();
   let totalStok = 0;
@@ -261,6 +261,10 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
       const c = ['Material Code', 'Material Name', 'Unit'][cIdx];
       if (String(row[c] === undefined || row[c] === null ? '' : row[c]).trim() === '') why.push(`${c} kosong`);
     }
+    const rawUnitStr = String(row['Unit'] ?? '').trim();
+    if (rawUnitStr && (/^\d/.test(rawUnitStr) || (rawUnitStr.length > 8 && /\d/.test(rawUnitStr)))) {
+      ambiguousUnitRows.push({ n, code: codeStr, name: nameStr, lok: lokStr, raw: rawUnitStr });
+    }
     const stok = row['Stok Inventory'];
     const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
     let sn = stokStr === '' ? NaN : Number(stokStr);
@@ -313,6 +317,7 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
       problems,
       zeroRows,
       dupRows,
+      ambiguousUnitRows,
       skuCount: skuSet.size,
       locCount: locSet.size,
       totalStok
