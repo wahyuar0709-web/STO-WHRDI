@@ -55,6 +55,7 @@ function handleDelegatedAction(actEl, evt) {
     // Home
     case 'home-refresh': homeRefreshAll(actEl); return true;
     case 'home-toggle-live-ops': toggleHomeLiveOps(actEl.dataset.sid || ''); return true;
+    case 'home-filter-live-wh': setHomeLiveWhFilter(actEl.dataset.wh || 'ALL'); return true;
     case 'home-resume-active':
       if (actEl.dataset.mode === 'direct') showPage('page-sampling');
       else homeContinueOwnDraft(actEl.dataset.sid, actEl.dataset.sheet);
@@ -118,7 +119,9 @@ function handleDelegatedAction(actEl, evt) {
 
     // History & Audit Report
     case 'retry-history': enterHistoryPage(); return true;
-    case 'continue-history': continueHistorySession(actEl.dataset.sid); return true;
+    case 'history-filter-wh': setHistoryWhFilter(actEl.dataset.wh || 'ALL'); return true;
+    case 'history-toggle-ops': toggleHistoryOps(actEl.dataset.sid || ''); return true;
+    case 'continue-history': continueHistorySession(actEl.dataset.sid, actEl.dataset.sheet); return true;
     case 'export-history-pdf': exportHistorySession(actEl.dataset.sid, 'pdf'); return true;
     case 'export-history-excel': exportHistorySession(actEl.dataset.sid, 'excel'); return true;
     case 'delete-draft-session': deleteDraftSession(actEl.dataset.sid); return true;

@@ -7204,6 +7204,275 @@ async function main() {
     assert.ok(res.emptyHtml.includes('Belum ada operator'), 'State kosong harus tetap tampil jika daftar kosong');
   });
 
+  await test('Reg-49 (STO Sedang Berjalan Semua Gudang): pemisahan grup per gudang, kartu mandiri, filter cepat, escape XSS & urutan stabil', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('home-live-section', 'div');
+    ensureEl('home-live-title', 'div');
+    ensureEl('home-live-list', 'div');
+
+    const res = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'adm', username: 'Admin', role: 'admin' };
+        appState.accounts = [
+          { id: '1', name: 'Gudang Bahan Baku', sheetName: 'WH_BB' },
+          { id: '2', name: 'Gudang Barang Jadi', sheetName: 'WH_BJ' }
+        ];
+        appState.currentAccount = appState.accounts[1]; // WH_BJ selected
+
+        // Intentionally interleaved by timestamp: WH_BB newest, WH_BJ middle, WH_BB oldest
+        const sessions = [
+          { sessionId: 'S-BB-1', sheetName: 'WH_BB', warehouseName: 'Gudang Bahan Baku', status: 'shared', mode: 'shared', operator: 'Titi', updatedAt: '2026-12-20T09:05:00Z', stats: { total: 20, counted: 10, match: 10, over: 0, short: 0, ira: 100 } },
+          { sessionId: 'S-BJ-1', sheetName: 'WH_BJ', warehouseName: 'Gudang Barang Jadi', status: 'shared', mode: 'shared', operator: 'Budi', updatedAt: '2026-12-20T09:03:00Z', stats: { total: 10, counted: 4, match: 4, over: 0, short: 0, ira: 100 } },
+          { sessionId: 'S-BB-2', sheetName: 'WH_BB', warehouseName: 'Gudang Bahan Baku', status: 'draft', mode: 'solo', operator: 'Sari', updatedAt: '2026-12-20T09:01:00Z', stats: { total: 15, counted: 5, match: 5, over: 0, short: 0, ira: 100 } }
+        ];
+        renderHomeLiveList(sessions);
+        const allHtml = document.getElementById('home-live-list').innerHTML;
+        const titleTxt = document.getElementById('home-live-title').textContent;
+
+        // Filter to WH_BB via delegated action
+        const okFilter = handleDelegatedAction({ dataset: { act: 'home-filter-live-wh', wh: 'WH_BB' } });
+        const bbOnlyHtml = document.getElementById('home-live-list').innerHTML;
+
+        // If WH_BB disappears, filter auto-resets to ALL
+        renderHomeLiveList([sessions[1]]);
+        const afterDropHtml = document.getElementById('home-live-list').innerHTML;
+
+        // XSS escape on warehouse name
+        renderHomeLiveList([
+          { sessionId: 'S-X1', sheetName: 'WH_X1', warehouseName: '<img src=x onerror=alert(1)>', status: 'shared', operator: 'A', updatedAt: '2026-12-20T09:00:00Z', stats: { total: 5, counted: 1, match: 1, over: 0, short: 0, ira: 100 } },
+          { sessionId: 'S-X2', sheetName: 'WH_BJ', warehouseName: 'Gudang Barang Jadi', status: 'shared', operator: 'B', updatedAt: '2026-12-20T09:01:00Z', stats: { total: 5, counted: 2, match: 2, over: 0, short: 0, ira: 100 } }
+        ]);
+        const xssHtml = document.getElementById('home-live-list').innerHTML;
+
+        // Operator view across 2 warehouses shows group headers without admin telemetry
+        appState.auth = { token: 'op', username: 'Rina', role: 'operator' };
+        _homeResumeSessionId = '';
+        renderHomeLiveList(sessions);
+        const opMultiHtml = document.getElementById('home-live-list').innerHTML;
+
+        return { titleTxt, allHtml, okFilter, bbOnlyHtml, afterDropHtml, xssHtml, opMultiHtml };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.titleTxt, 'STO Sedang Berjalan (Semua Gudang)');
+    assert.ok(res.allHtml.includes('2 gudang · 3 sesi aktif'), 'Ringkasan cakupan gudang & sesi wajib tampil');
+    assert.ok(res.allHtml.includes('home-live-wh-group') && res.allHtml.includes('home-live-wh-head') && res.allHtml.includes('home-live-item-card'), 'Harus memakai grup gudang terpisah dan kartu mandiri per sesi');
+    assert.ok(!res.allHtml.includes('class="home-live-card"'), 'Tidak boleh lagi membungkus semua gudang ke dalam satu kotak home-live-card');
+    assert.ok(res.allHtml.includes('· Gudang dipilih'), 'Gudang yang sedang dipilih harus diberi penanda halus');
+    assert.ok(res.allHtml.includes('WH_BJ') && res.allHtml.includes('WH_BB'), 'Kode sheet gudang harus tampil di header grup');
+    assert.ok(res.allHtml.includes('2 sesi') && res.allHtml.includes('1 sesi'), 'Jumlah sesi per gudang wajib tampil');
+    assert.ok(res.allHtml.indexOf('Gudang Barang Jadi') < res.allHtml.indexOf('Gudang Bahan Baku'), 'Tab/grup gudang yang sedang dipilih harus muncul lebih dulu');
+    assert.ok(res.allHtml.indexOf('S-BB-1') < res.allHtml.indexOf('S-BB-2') && res.allHtml.indexOf('S-BJ-1') < res.allHtml.indexOf('S-BB-1'), 'Sesi harus terkelompok utuh per gudang tanpa bercampur oleh timestamp');
+
+    assert.strictEqual(res.okFilter, true);
+    assert.ok(res.bbOnlyHtml.includes('S-BB-1') && res.bbOnlyHtml.includes('S-BB-2') && !res.bbOnlyHtml.includes('data-sid="S-BJ-1"'), 'Filter gudang harus menyaring hanya sesi gudang tersebut');
+    assert.ok(res.afterDropHtml.includes('S-BJ-1'), 'Filter gudang harus otomatis kembali ke Semua bila gudang terpilih sudah selesai');
+
+    assert.ok(!res.xssHtml.includes('<img src=x'), 'Nama gudang berbahaya wajib di-escape');
+    assert.ok(res.xssHtml.includes('&lt;img src=x'), 'Nama gudang berbahaya dirender aman sebagai teks');
+
+    assert.ok(res.opMultiHtml.includes('home-live-wh-head') && res.opMultiHtml.includes('Gabung Hitung'), 'Operator lintas gudang tetap melihat header pemisah gudang');
+    assert.ok(!res.opMultiHtml.includes('home-live-wh-tabs') && !res.opMultiHtml.includes('Aktivitas Per Petugas') && !res.opMultiHtml.includes('Batalkan'), 'Beranda operator tetap ringkas tanpa filter/telemetri admin');
+  });
+
+  await test('Reg-50 (Riwayat STO Semua Gudang): ambil & gabungkan seluruh gudang, dedup, tab filter gudang, toleransi gagal parsial & lanjutkan lintas gudang', async () => {
+    const calledGroups = [];
+    const mkRes = (obj) => ({ ok: true, status: 200, json: async () => obj, text: async () => JSON.stringify(obj) });
+    const mockFetch = async (_url, opts) => {
+      const body = JSON.parse(opts.body || '{}');
+      if (body.action === 'listGroupSessions') {
+        calledGroups.push(body.groupId);
+        if (body.groupId === 'WH_BB') {
+          return mkRes({
+            ok: true,
+            sessions: [
+              { sessionId: 'S-BB-1', sheetName: 'WH_BB', status: 'final', operator: 'Titi', updatedAt: '2026-12-19T08:00:00Z', stats: { match: 2, total: 2, ira: 100, needRecount: 0 } },
+              { sessionId: 'S-SHARED-DUP', sheetName: 'WH_BB', status: 'draft', operator: 'Admin', updatedAt: '2026-12-20T07:00:00Z', stats: { match: 1, total: 5, ira: 100, needRecount: 0 } }
+            ]
+          });
+        }
+        if (body.groupId === 'WH_BJ') {
+          return mkRes({
+            ok: true,
+            sessions: [
+              { sessionId: 'S-BJ-1', sheetName: 'WH_BJ', status: 'final', operator: 'Budi', updatedAt: '2026-12-20T09:00:00Z', stats: { match: 4, total: 4, ira: 100, needRecount: 0 } },
+              { sessionId: 'S-SHARED-DUP', sheetName: 'WH_BJ', status: 'draft', operator: 'Admin', updatedAt: '2026-12-20T08:00:00Z', stats: { match: 2, total: 5, ira: 100, needRecount: 0 } }
+            ]
+          });
+        }
+        if (body.groupId === 'WH_FAIL') {
+          return mkRes({ ok: false, error: 'Timeout sementara' });
+        }
+      }
+      return mkRes({ ok: true });
+    };
+
+    const { ctx, ensureEl } = createAppSandbox({ fetch: mockFetch });
+    ensureEl('history-acc-name', 'div');
+    ensureEl('history-search', 'input');
+    ensureEl('history-wh-tabs', 'div');
+    const noteEl = ensureEl('history-load-note', 'div');
+    noteEl.hidden = true;
+    ensureEl('history-list', 'div');
+
+    const res = await vm.runInContext(`
+      (async () => {
+        appState.auth = { token: 'tok', username: 'Admin', role: 'admin' };
+        appState.config.cloudSyncUrl = 'https://script.google.com/macros/s/test/exec';
+        appState.accounts = [
+          { id: '1', name: 'Gudang Bahan Baku', sheetName: 'WH_BB' },
+          { id: '2', name: 'Gudang Barang Jadi', sheetName: 'WH_BJ' }
+        ];
+        appState.currentAccount = appState.accounts[0];
+
+        // 1) All warehouses succeed (even with WH_BB selected, WH_BJ is also loaded)
+        await enterHistoryPage();
+        const label2 = document.getElementById('history-acc-name').textContent;
+        const tabs2 = document.getElementById('history-wh-tabs').innerHTML;
+        const allHtml = document.getElementById('history-list').innerHTML;
+        const idsOrder = historySessions.map(s => s.sessionId);
+
+        // 2) Warehouse filter tab isolates WH_BJ only
+        const okFilter = handleDelegatedAction({ dataset: { act: 'history-filter-wh', wh: 'WH_BJ' } });
+        const bjOnlyHtml = document.getElementById('history-list').innerHTML;
+
+        // 3) Partial failure still renders healthy warehouses and warns cleanly
+        appState.accounts.push({ id: '3', name: 'Gudang Kemasan', sheetName: 'WH_FAIL' });
+        await enterHistoryPage();
+        const partialWarn = document.getElementById('history-load-note').innerHTML;
+        const partialHidden = document.getElementById('history-load-note').hidden;
+        const partialCount = historySessions.length;
+
+        // 4) Even without currentAccount selected, still loads all registered warehouses
+        appState.currentAccount = null;
+        await enterHistoryPage();
+        const noCurCount = historySessions.length;
+
+        return { label2, tabs2, allHtml, idsOrder, okFilter, bjOnlyHtml, partialWarn, partialHidden, partialCount, noCurCount };
+      })()
+    `, ctx);
+
+    assert.ok(calledGroups.includes('WH_BB') && calledGroups.includes('WH_BJ'), 'enterHistoryPage wajib memanggil listGroupSessions untuk semua gudang');
+    assert.strictEqual(res.label2, 'Semua Gudang (2 gudang)');
+    assert.strictEqual(res.idsOrder.join(','), 'S-BJ-1,S-SHARED-DUP,S-BB-1', 'Riwayat harus digabung, didedup (ambil terbaru), dan diurutkan terbaru dahulu');
+    assert.ok(res.tabs2.includes('Semua') && res.tabs2.includes('Gudang Bahan Baku') && res.tabs2.includes('Gudang Barang Jadi'), 'Tab filter gudang harus tampil di luar #history-list');
+    assert.ok(res.allHtml.includes('S-BJ-1') && res.allHtml.includes('S-BB-1') && res.allHtml.includes('data-sheet="WH_BJ"'), 'Riwayat harus menampilkan sesi dari semua gudang dengan data-sheet');
+    assert.strictEqual(res.okFilter, true);
+    assert.ok(res.bjOnlyHtml.includes('S-BJ-1') && !res.bjOnlyHtml.includes('data-sid="S-BB-1"'), 'Tab filter harus menyaring riwayat hanya gudang terpilih');
+    assert.strictEqual(res.partialHidden, false, 'Peringatan gagal parsial harus tampil');
+    assert.ok(res.partialWarn.includes('Gudang Kemasan'), 'Peringatan harus menyebut gudang yang gagal dimuat');
+    assert.strictEqual(res.partialCount, 3, 'Sesi dari gudang yang berhasil tetap harus ditampilkan');
+    assert.strictEqual(res.noCurCount, 3, 'Tetap memuat riwayat semua gudang walau belum ada gudang aktif dipilih');
+  });
+
+  await test('Reg-51 (Hirarki Kartu Riwayat STO & Tim Banyak): judul gudang, bar progres, metrik 3 kolom, lipat +N lainnya & pencarian peserta', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('history-list', 'div');
+    ensureEl('history-search', 'input');
+    ensureEl('history-wh-tabs', 'div');
+
+    const res = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'adm', username: 'admin', role: 'admin' };
+        appState.accounts = [{ id: 's10', name: 'Sheet10', sheetName: 'Sheet10' }];
+        appState.currentAccount = appState.accounts[0];
+        historySessions = [{
+          sessionId: 'SH-11OPS',
+          sheetName: 'Sheet10',
+          warehouseName: 'Sheet10',
+          status: 'shared',
+          operator: 'Satria',
+          participants: ['Satria', 'sto', 'Bubun', 'Kendro', 'admin', 'yuli', 'rida', 'nadila', 'titi', 'Wahyu Susanto', 'Dewa', '<img src=x>'],
+          updatedAt: '2026-12-20T08:14:00Z',
+          stats: { match: 120, over: 400, short: 240, total: 6447, counted: 760, ira: 15.8, needRecount: 640 }
+        }];
+        document.getElementById('history-search').value = '';
+        resetHistoryRenderLimit();
+        renderHistoryList();
+        const collapsedHtml = document.getElementById('history-list').innerHTML;
+
+        // Expand team names via delegated toggle
+        const okExpand = handleDelegatedAction({ dataset: { act: 'history-toggle-ops', sid: 'SH-11OPS' } });
+        const expandedHtml = document.getElementById('history-list').innerHTML;
+
+        // Collapse back and search for a participant hidden inside "+9 lainnya"
+        handleDelegatedAction({ dataset: { act: 'history-toggle-ops', sid: 'SH-11OPS' } });
+        document.getElementById('history-search').value = 'kendro';
+        renderHistoryList();
+        const searchHitHtml = document.getElementById('history-list').innerHTML;
+
+        return { collapsedHtml, okExpand, expandedHtml, searchHitHtml };
+      })()
+    `, ctx);
+
+    assert.ok(res.collapsedHtml.includes('hist-group-cards') && res.collapsedHtml.includes('hist-data-table'), 'Sesi pada tanggal sama harus terpisah sebagai kartu mandiri & tabel bergaris tegas');
+    assert.ok(res.collapsedHtml.includes('hist-card') && res.collapsedHtml.includes('hist-card-metrics'), 'Kartu mobile harus memakai struktur 4-zona hist-card');
+    assert.ok(res.collapsedHtml.includes('hist-card-prog') && res.collapsedHtml.includes('width:12%'), 'Bar progres harus menampilkan 760/6447 = 12%');
+    assert.ok(res.collapsedHtml.includes('760') && res.collapsedHtml.includes('6.447') && res.collapsedHtml.includes('15.8%') && res.collapsedHtml.includes('640'), 'Metrik 3 kolom harus memakai pemisah ribuan yang rapi');
+    assert.ok(res.collapsedHtml.includes('Hitung Bersama') && res.collapsedHtml.includes('Sedang Berjalan'), 'Mode dan status sesi harus jelas');
+    assert.ok(res.collapsedHtml.includes('Tim (12):') && res.collapsedHtml.includes('+9 lainnya'), 'Daftar 12 peserta harus diringkas menjadi 3 nama + tombol +9 lainnya');
+    assert.ok(res.collapsedHtml.includes('hist-card-acts-main is-dual') && res.collapsedHtml.includes('hist-card-acts-util'), 'Tombol utama dan utilitas PDF/Excel harus dipisah rapi');
+    assert.ok(res.collapsedHtml.includes('data-act="home-join-shared"') && res.collapsedHtml.includes('data-act="open-session-detail"'));
+
+    assert.strictEqual(res.okExpand, true);
+    assert.ok(res.expandedHtml.includes('Wahyu Susanto') && res.expandedHtml.includes('Dewa') && res.expandedHtml.includes('Ringkas'), 'Setelah klik +9 lainnya seluruh nama harus tampil dengan tombol Ringkas');
+    assert.ok(!res.expandedHtml.includes('<img src=x'), 'Nama peserta berbahaya harus di-escape');
+    assert.ok(res.expandedHtml.includes('&lt;img src=x'), 'Nama peserta berbahaya tampil aman sebagai teks');
+
+    assert.ok(res.searchHitHtml.includes('SH-11OPS'), 'Pencarian nama peserta yang terlipat (kendro) tetap harus menemukan sesi');
+  });
+
+  await test('Reg-52 (Riwayat Sesi Terakhir Beranda): kartu mandiri, gudang di atas, bar progres, metrik ribuan, ringkas tim (+N lainnya) & HTML valid tanpa nested button', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('home-recent-list', 'div');
+
+    const res = vm.runInContext(`
+      (() => {
+        appState.accounts = [{ id: 's10', name: 'Sheet10', sheetName: 'Sheet10' }];
+        appState.currentAccount = appState.accounts[0];
+        const sample = [{
+          sessionId: 'REC-11',
+          sheetName: 'Sheet10',
+          warehouseName: 'Sheet10',
+          status: 'shared',
+          operator: 'Satria',
+          participants: ['Satria', 'sto', 'Bubun', 'Kendro', 'admin', 'yuli', 'rida', 'nadila', 'titi', 'Wahyu Susanto', 'Dewa'],
+          updatedAt: '2026-12-17T08:14:00Z',
+          stats: { match: 120, over: 400, short: 240, total: 6447, counted: 760, ira: 15.8, needRecount: 640 }
+        }, {
+          sessionId: 'REC-XSS',
+          sheetName: 'Sheet10',
+          warehouseName: 'Sheet10',
+          status: 'final',
+          operator: '<img src=x onerror=alert(1)>',
+          updatedAt: '2026-12-16T08:00:00Z',
+          stats: { match: 10, total: 10, counted: 10, ira: 100, needRecount: 0 }
+        }];
+
+        appState.auth = { token: 'adm', username: 'admin', role: 'admin' };
+        renderHomeRecentList(sample);
+        const adminHtml = document.getElementById('home-recent-list').innerHTML;
+
+        appState.auth = { token: 'op', username: 'Budi', role: 'operator' };
+        renderHomeRecentList(sample);
+        const opHtml = document.getElementById('home-recent-list').innerHTML;
+
+        return { adminHtml, opHtml };
+      })()
+    `, ctx);
+
+    const a = res.adminHtml;
+    assert.ok(a.includes('home-recent-cards') && a.includes('home-recent-card is-live') && a.includes('home-recent-card is-done'), 'Tiap sesi harus menjadi kartu mandiri dengan pembeda status');
+    assert.ok(a.includes('home-recent-wh') && a.includes('Sheet10') && a.includes('Hitung Bersama'), 'Gudang & mode sesi harus memimpin hirarki');
+    assert.ok(a.includes('home-recent-prog') && a.includes('width:12%'), 'Bar progres harus mencerminkan 760/6447 = 12%');
+    assert.ok(a.includes('760') && a.includes('6.447') && a.includes('15.8%') && a.includes('640'), 'Metrik 3 kolom admin harus memakai pemisah ribuan');
+    assert.ok(a.includes('Tim (11):') && a.includes('+8 lainnya'), '11 peserta harus diringkas menjadi 3 nama + +8 lainnya');
+    assert.ok(!a.includes('<button type="button" class="hist-ops-toggle"'), 'Tidak boleh ada nested button di dalam button kartu Beranda');
+    assert.ok(!a.includes('<img src=x') && a.includes('&lt;img src=x'), 'Nama operator berbahaya harus di-escape');
+
+    assert.ok(!res.opHtml.includes('% Sesuai') && !res.opHtml.includes('Perlu Cek') && res.opHtml.includes('760') && res.opHtml.includes('6.447'), 'Beranda operator tetap ringkas tanpa metrik IRA/Perlu Cek');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }

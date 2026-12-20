@@ -1,27 +1,116 @@
 // ====== RIWAYAT STO, AUDIT REPORT, UPLOAD EXCEL & EXPORT PDF/EXCEL ======
 let historySessions = [];
+let _historyLoadSeq = 0;
+let _historyWhFilter = 'ALL';
+const _historyExpandedOps = new Set();
+
+function toggleHistoryOps(sessionId) {
+  const sid = String(sessionId || '').trim();
+  if (!sid) return;
+  if (_historyExpandedOps.has(sid)) _historyExpandedOps.delete(sid);
+  else _historyExpandedOps.add(sid);
+  renderHistoryList();
+}
+
+function histFmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '0';
+  return typeof fmtNumId === 'function' ? fmtNumId(n) : n.toLocaleString('id-ID');
+}
+
+function getHistoryParticipants(s) {
+  const raw = Array.isArray(s && s.participants) && s.participants.length
+    ? s.participants
+    : ((s && s.operator) ? [s.operator] : []);
+  const seen = new Set();
+  const list = [];
+  raw.forEach(p => {
+    const name = String(p || '').trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(name);
+  });
+  return list;
+}
+
+function formatHistoryParticipantsHtml(s, opts) {
+  const o = opts || {};
+  const list = getHistoryParticipants(s);
+  if (!list.length) return `<span class="hist-team-empty">${escapeHtml(o.empty || 'Petugas belum tercatat')}</span>`;
+  const maxShown = o.maxShown || 3;
+  const sid = String((s && s.sessionId) || '');
+  const isExpanded = sid && _historyExpandedOps.has(sid);
+  const hasMore = list.length > maxShown;
+  const shownList = (!hasMore || isExpanded) ? list : list.slice(0, maxShown);
+  const prefix = list.length > 1 ? `<span class="hist-team-lbl">Tim (${list.length}):</span> ` : (o.singlePrefix ? `<span class="hist-team-lbl">${escapeHtml(o.singlePrefix)}:</span> ` : '');
+  const namesHtml = `<span class="hist-team-names" title="${escapeHtml(list.join(', '))}">${escapeHtml(shownList.join(', '))}</span>`;
+  const toggleHtml = hasMore
+    ? ` <button type="button" class="hist-ops-toggle" data-act="history-toggle-ops" data-sid="${escapeHtml(sid)}">${isExpanded ? 'Ringkas' : `+${list.length - maxShown} lainnya`}</button>`
+    : '';
+  return `${prefix}${namesHtml}${toggleHtml}`;
+}
+
+function getHistoryWarehouseTargets() {
+  const bySheet = new Map();
+  const accs = Array.isArray(appState.accounts) ? appState.accounts : [];
+  accs.forEach(a => {
+    const sn = String((a && a.sheetName) || '').trim();
+    if (!sn) return;
+    if (!bySheet.has(sn)) {
+      bySheet.set(sn, { name: String((a && a.name) || sn).trim(), sheetName: sn });
+    }
+  });
+  const cur = appState.currentAccount;
+  if (cur && cur.sheetName) {
+    const sn = String(cur.sheetName).trim();
+    if (sn && !bySheet.has(sn)) {
+      bySheet.set(sn, { name: String(cur.name || sn).trim(), sheetName: sn });
+    }
+  }
+  return [...bySheet.values()];
+}
+
+function setHistoryWhFilter(whKey) {
+  _historyWhFilter = String(whKey || 'ALL').trim() || 'ALL';
+  resetHistoryRenderLimit();
+  renderHistoryList();
+}
 
 function enterHistoryPage() {
+  const reqSeq = ++_historyLoadSeq;
   const acc = appState.currentAccount;
+  const targets = getHistoryWarehouseTargets();
   const syncingWh = typeof isWarehouseBootSyncing === 'function' && isWarehouseBootSyncing();
-  document.getElementById('history-acc-name').textContent = acc
-    ? `${acc.name} (${acc.sheetName})`
-    : (syncingWh ? 'Memuat gudang...' : 'Belum pilih gudang');
+  const accNameEl = document.getElementById('history-acc-name');
+  const noteEl = document.getElementById('history-load-note');
+  const tabsEl = document.getElementById('history-wh-tabs');
+  if (noteEl) { noteEl.innerHTML = ''; noteEl.hidden = true; }
+  if (accNameEl) {
+    accNameEl.textContent = targets.length > 1
+      ? `Semua Gudang (${targets.length} gudang)`
+      : (targets.length === 1
+        ? `${targets[0].name} (${targets[0].sheetName})`
+        : (syncingWh ? 'Memuat gudang...' : 'Belum ada gudang'));
+  }
   const listEl = document.getElementById('history-list');
-  if (!acc) {
+  if (!targets.length) {
+    if (tabsEl) tabsEl.innerHTML = '';
     if (syncingWh) {
       listEl.innerHTML = renderSkeletonCards(3, 'list');
       return;
     }
     listEl.innerHTML = renderEmptyState({
-      title: 'Gudang belum dipilih',
-      desc: 'Pilih gudang terlebih dahulu untuk melihat riwayat sesi STO.',
+      title: 'Belum ada gudang',
+      desc: 'Tambahkan atau sinkronkan gudang terlebih dahulu untuk melihat riwayat sesi STO.',
       btnText: 'Pilih Gudang',
       btnPage: 'page-accounts'
     });
     return;
   }
   if (!appState.config.cloudSyncUrl) {
+    if (tabsEl) tabsEl.innerHTML = '';
     listEl.innerHTML = renderEmptyState({
       icon: SVG.cloud,
       title: 'Sinkronisasi Cloud belum diatur',
@@ -31,36 +120,91 @@ function enterHistoryPage() {
     });
     return;
   }
+  resetHistoryRenderLimit();
   listEl.innerHTML = renderSkeletonCards(3, 'list');
-  callApi('listGroupSessions', { groupId: acc.sheetName, tolerancePercent: appState.config.tolerancePercent, summaryOnly: true })
-    .then(res => {
-      if (!res.ok) {
-        if (res.authExpired) {
-          listEl.innerHTML = renderEmptyState({
-            icon: SVG.warn,
-            title: 'Sesi login berakhir',
-            desc: 'Silakan login kembali untuk memuat riwayat STO dari spreadsheet.',
-            btnText: 'Muat Ulang',
-            btnAct: 'retry-history'
-          });
-          return;
-        }
-        listEl.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat riwayat</h4>
-          <div style="font-size:12.5px;margin-bottom:10px">${escapeHtml(res.error || 'Periksa koneksi internet Anda lalu coba lagi.')}</div>
-          <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="retry-history">Coba Lagi</button></div>`;
+  const tol = appState.config.tolerancePercent;
+
+  return Promise.allSettled(
+    targets.map(t =>
+      callApi('listGroupSessions', { groupId: t.sheetName, tolerancePercent: tol, summaryOnly: true })
+        .then(res => ({ target: t, res }))
+    )
+  ).then(results => {
+    if (reqSeq !== _historyLoadSeq) return;
+    let authExpired = false;
+    let okCount = 0;
+    let firstErr = '';
+    const failedNames = [];
+    const mergedMap = new Map();
+
+    results.forEach((entry, idx) => {
+      const target = targets[idx];
+      if (entry.status !== 'fulfilled') {
+        failedNames.push(target.name || target.sheetName);
+        if (!firstErr) firstErr = 'Periksa koneksi internet Anda lalu coba lagi.';
         return;
       }
-      historySessions = (res.sessions || []).map(s => {
-        const sSheet = s.sheetName || acc.sheetName || '';
-        return {
+      const res = entry.value && entry.value.res ? entry.value.res : {};
+      if (res.authExpired) { authExpired = true; return; }
+      if (!res.ok) {
+        failedNames.push(target.name || target.sheetName);
+        if (!firstErr && res.error) firstErr = res.error;
+        return;
+      }
+      okCount++;
+      (res.sessions || []).forEach(s => {
+        if (!s || !s.sessionId) return;
+        const sSheet = String(s.sheetName || target.sheetName || '').trim();
+        const normalized = {
           ...s,
           sheetName: sSheet,
-          warehouseName: resolveWarehouseLabel(sSheet, s.warehouseName || acc.name),
+          warehouseName: resolveWarehouseLabel(sSheet, s.warehouseName || target.name),
           updatedAt: resolveSessionTs(s)
         };
+        const prev = mergedMap.get(s.sessionId);
+        if (!prev) {
+          mergedMap.set(s.sessionId, normalized);
+        } else {
+          const prevTs = parseSafeDate(prev.updatedAt)?.getTime() || 0;
+          const nextTs = parseSafeDate(normalized.updatedAt)?.getTime() || 0;
+          if (nextTs >= prevTs) mergedMap.set(s.sessionId, normalized);
+        }
       });
-      renderHistoryList();
     });
+
+    if (authExpired && okCount === 0) {
+      if (tabsEl) tabsEl.innerHTML = '';
+      listEl.innerHTML = renderEmptyState({
+        icon: SVG.warn,
+        title: 'Sesi login berakhir',
+        desc: 'Silakan login kembali untuk memuat riwayat STO dari spreadsheet.',
+        btnText: 'Muat Ulang',
+        btnAct: 'retry-history'
+      });
+      return;
+    }
+    if (okCount === 0) {
+      if (tabsEl) tabsEl.innerHTML = '';
+      listEl.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat riwayat</h4>
+        <div style="font-size:12.5px;margin-bottom:10px">${escapeHtml(firstErr || 'Periksa koneksi internet Anda lalu coba lagi.')}</div>
+        <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="retry-history">Coba Lagi</button></div>`;
+      return;
+    }
+    if (noteEl && failedNames.length) {
+      noteEl.hidden = false;
+      noteEl.innerHTML = `${SVG.warn}<span>Sebagian gudang gagal dimuat (${escapeHtml(failedNames.join(', '))}).</span><button type="button" class="btn btn-ghost btn-sm" data-act="retry-history">Coba Lagi</button>`;
+    } else if (noteEl) {
+      noteEl.innerHTML = '';
+      noteEl.hidden = true;
+    }
+
+    historySessions = [...mergedMap.values()].sort((a, b) => {
+      const tb = parseSafeDate(resolveSessionTs(b))?.getTime() || 0;
+      const ta = parseSafeDate(resolveSessionTs(a))?.getTime() || 0;
+      return tb - ta;
+    });
+    renderHistoryList();
+  });
 }
 
 const HIST_PAGE = 40;
@@ -70,21 +214,64 @@ function loadMoreHistory() { historyRenderLimit += HIST_PAGE; renderHistoryList(
 
 function renderHistoryList() {
   const listEl = document.getElementById('history-list');
+  const tabsEl = document.getElementById('history-wh-tabs');
   const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
   const curAcc = appState.currentAccount || null;
+  const curSheet = String((curAcc && curAcc.sheetName) || '').trim();
+
+  // Build warehouse filter counts across all loaded sessions
+  const whCountMap = new Map();
+  historySessions.forEach(s => {
+    const sSheet = String(s.sheetName || (curAcc && curAcc.sheetName) || '').trim();
+    const whLbl = resolveWarehouseLabel(sSheet, s.warehouseName || (curAcc && curAcc.name));
+    const key = sSheet || whLbl || 'Gudang';
+    let entry = whCountMap.get(key);
+    if (!entry) {
+      entry = {
+        key,
+        sheetName: sSheet,
+        label: whLbl || key,
+        isCurrent: !!(curSheet && sSheet && sSheet === curSheet),
+        count: 0
+      };
+      whCountMap.set(key, entry);
+    }
+    entry.count++;
+  });
+  const whList = [...whCountMap.values()].sort((a, b) => {
+    if (a.isCurrent !== b.isCurrent) return a.isCurrent ? -1 : 1;
+    return String(a.label || '').localeCompare(String(b.label || ''), 'id', { sensitivity: 'base' });
+  });
+  if (whList.length <= 1 || (_historyWhFilter !== 'ALL' && !whCountMap.has(_historyWhFilter))) {
+    _historyWhFilter = 'ALL';
+  }
+  if (tabsEl) {
+    if (whList.length > 1) {
+      tabsEl.innerHTML = `<div class="home-live-wh-tabs hist-wh-tabs" role="tablist" aria-label="Filter riwayat berdasarkan gudang">
+        <button type="button" role="tab" aria-selected="${_historyWhFilter === 'ALL' ? 'true' : 'false'}" class="home-live-wh-tab${_historyWhFilter === 'ALL' ? ' is-active' : ''}" data-act="history-filter-wh" data-wh="ALL">Semua <span class="tnum">(${historySessions.length})</span></button>
+        ${whList.map(w => `<button type="button" role="tab" aria-selected="${_historyWhFilter === w.key ? 'true' : 'false'}" class="home-live-wh-tab${_historyWhFilter === w.key ? ' is-active' : ''}" data-act="history-filter-wh" data-wh="${escapeHtml(w.key)}">${escapeHtml(w.label)} <span class="tnum">(${w.count})</span></button>`).join('')}
+      </div>`;
+    } else {
+      tabsEl.innerHTML = '';
+    }
+  }
+
   const filtered = historySessions.filter(s => {
+    const sSheet = String(s.sheetName || (curAcc && curAcc.sheetName) || '').trim();
+    const whLbl = resolveWarehouseLabel(sSheet, s.warehouseName || (curAcc && curAcc.name));
+    const whKey = sSheet || whLbl || 'Gudang';
+    if (_historyWhFilter !== 'ALL' && whKey !== _historyWhFilter) return false;
     if (!q) return true;
     const ts = resolveSessionTs(s);
     const dk = dashDateKey(ts);
-    const sSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
-    const whLbl = resolveWarehouseLabel(sSheet, s.warehouseName || (curAcc && curAcc.name));
-    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${whLbl} ${sSheet} ${s.operator || ''} ${s.status}`.toLowerCase();
+    const opsSearch = getHistoryParticipants(s).join(' ');
+    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${whLbl} ${sSheet} ${s.operator || ''} ${opsSearch} ${s.status}`.toLowerCase();
     return hay.includes(q);
   });
   if (!filtered.length) {
     listEl.innerHTML = renderEmptyState({
-      title: q ? 'Riwayat tidak ditemukan' : 'Belum ada riwayat STO',
-      desc: q ? 'Coba ubah kata kunci pencarian tanggal, operator, atau status.' : 'Sesi STO yang tersimpan akan muncul di sini.'
+      title: (q || _historyWhFilter !== 'ALL') ? 'Riwayat tidak ditemukan' : 'Belum ada riwayat STO',
+      desc: (q || _historyWhFilter !== 'ALL') ? 'Coba ubah filter gudang atau kata kunci pencarian.' : 'Sesi STO yang tersimpan akan muncul di sini.'
     });
     return;
   }
@@ -127,39 +314,69 @@ function renderHistoryList() {
       const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || activeSid === s.sessionId);
       const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
       const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
-      const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
+      const total = Number(st.total) || 0;
+      const done = st.counted !== undefined ? Number(st.counted) : ((Number(st.match) || 0) + (Number(st.over) || 0) + (Number(st.short) || 0));
+      const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
       const isBlindMasked = !!st.blindMasked;
       const ts = resolveSessionTs(s);
       const timeTx = fmtShortTime(ts) || fmtTs(ts);
-      const icCls = isLive ? 'warn' : 'ok';
-      const icSvg = isLive ? SVG.warn : SVG.check;
-      const stColor = isLive ? 'var(--warn)' : 'var(--green)';
-      const stLabel = isShared ? 'Berjalan' : (isDraft ? 'Draft' : 'Selesai');
-      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || 'Operator');
+      const modeTx = isShared ? 'Hitung Bersama' : 'Hitung Sendiri';
+      const stCls = isLive ? 'is-live' : 'is-done';
+      const stLabel = isShared ? 'Sedang Berjalan' : (isDraft ? 'Draft' : 'Selesai');
       const whSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
       const whLbl = resolveWarehouseLabel(whSheet, s.warehouseName || (curAcc && curAcc.name));
-      const whBadge = whLbl ? whOriginBadgeHtml(whLbl, whSheet, { compact: true }) : '';
+      const showSheetSub = whSheet && whSheet !== '-' && whSheet !== whLbl;
+      const whIconSvg = '<svg class="wh-origin-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
+      const whTitleHtml = whLbl
+        ? `<div class="hist-card-wh">${whOriginBadgeHtml(whLbl, whSheet, { compact: true })}${showSheetSub ? `<span class="hist-wh-sheet">${escapeHtml(whSheet)}</span>` : ''}</div>`
+        : `<div class="hist-card-wh"><span class="hist-card-wh-fallback">${whIconSvg}${escapeHtml(modeTx)}</span></div>`;
+      const teamHtml = formatHistoryParticipantsHtml(s, { maxShown: 3, singlePrefix: 'Petugas', empty: 'Operator' });
+      const hasDualPrimary = isOwnDraft || isShared;
+      const hasUtilRow = true;
+      const iraTxt = isBlindMasked ? 'Blind' : `${st.ira}%`;
+      const recountVal = Number(st.needRecount) || 0;
+      const recountTxt = isBlindMasked ? '–' : histFmtNum(recountVal);
       return `
-      <div class="mcard-row">
-        <div class="mcard-3col">
-          <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
-          <div class="mcard-main">
-            <div class="mcard-title">${escapeHtml(opLabel)}</div>
-            ${whBadge ? `<div class="mcard-wh-row">${whBadge}</div>` : ''}
-            <div class="mcard-sub">${escapeHtml(timeTx)} · Terisi <strong>${done}/${st.total}</strong> item${isBlindMasked ? ' · Mode Blind' : ` · Perlu Ulang <strong>${st.needRecount}</strong>`}</div>
+      <div class="mcard-row hist-card ${stCls}">
+        <div class="hist-card-head">
+          <div class="hist-card-id">
+            ${whTitleHtml}
+            <div class="hist-card-sub tnum">${escapeHtml(modeTx)} · ${escapeHtml(timeTx)}</div>
           </div>
-          <div class="mcard-right">
-            <div class="mcard-val" style="color:${stColor}">${isBlindMasked ? 'Blind' : `${st.ira}% IRA`}</div>
-            <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
+          <div class="hist-card-st ${stCls}">
+            <span class="hist-card-st-ic" aria-hidden="true">${isLive ? SVG.warn : SVG.check}</span>
+            <span>${escapeHtml(stLabel)}</span>
           </div>
         </div>
-        <div class="mcard-acts">
-          ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}">Lanjutkan</button>` : ''}
-          ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung</button>` : ''}
-          <button type="button" class="btn btn-secondary btn-sm" data-act="open-session-detail" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}">${isLive ? 'Pantau Live' : 'Lihat'}</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-pdf" data-sid="${escapeHtml(s.sessionId)}">PDF</button>
-          <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-excel" data-sid="${escapeHtml(s.sessionId)}">Excel</button>
-          ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-act="delete-draft-session" data-sid="${escapeHtml(s.sessionId)}">Batalkan Draft</button>` : ''}
+        <div class="hist-card-prog" aria-hidden="true">
+          <div class="hist-card-prog-fill ${pct >= 100 && !isLive ? 'is-done' : (isLive ? 'is-live' : 'is-done')}" style="width:${pct}%"></div>
+        </div>
+        <div class="hist-card-metrics tnum">
+          <div class="hist-card-metric">
+            <span class="hist-card-metric-lbl">Terisi</span>
+            <span class="hist-card-metric-val"><b>${histFmtNum(done)}</b><span class="hist-card-metric-dim">/${histFmtNum(total)}</span></span>
+          </div>
+          <div class="hist-card-metric">
+            <span class="hist-card-metric-lbl">Akurasi IRA</span>
+            <span class="hist-card-metric-val${!isBlindMasked && Number(st.ira) < 90 && done > 0 ? ' is-warn' : ''}">${escapeHtml(iraTxt)}</span>
+          </div>
+          <div class="hist-card-metric">
+            <span class="hist-card-metric-lbl">Perlu Ulang</span>
+            <span class="hist-card-metric-val${!isBlindMasked && recountVal > 0 ? ' is-warn' : ''}">${escapeHtml(recountTxt)}</span>
+          </div>
+        </div>
+        <div class="hist-card-team">${teamHtml}</div>
+        <div class="hist-card-acts">
+          <div class="hist-card-acts-main${hasDualPrimary ? ' is-dual' : ''}">
+            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Lanjutkan</button>` : ''}
+            ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung</button>` : ''}
+            <button type="button" class="btn btn-secondary btn-sm" data-act="open-session-detail" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}">${isLive ? 'Pantau Live' : 'Lihat Detail'}</button>
+          </div>
+          ${hasUtilRow ? `<div class="hist-card-acts-util">
+            <button type="button" class="btn btn-secondary btn-sm hist-util-btn" data-act="export-history-pdf" data-sid="${escapeHtml(s.sessionId)}">PDF</button>
+            <button type="button" class="btn btn-secondary btn-sm hist-util-btn" data-act="export-history-excel" data-sid="${escapeHtml(s.sessionId)}">Excel</button>
+            ${canDelDraft ? `<button type="button" class="btn btn-ghost btn-sm hist-del-btn" data-act="delete-draft-session" data-sid="${escapeHtml(s.sessionId)}">Batalkan Draft</button>` : ''}
+          </div>` : ''}
         </div>
       </div>`;
     }).join('');
@@ -168,7 +385,7 @@ function renderHistoryList() {
         <span class="hist-date-group-title">${escapeHtml(grp.label)}</span>
         <span class="hist-date-group-meta">${escapeHtml(metaParts.join(' · '))}</span>
       </div>
-      <div class="list-card" style="margin-bottom:12px">${cardsHtml}</div>`;
+      <div class="hist-group-cards">${cardsHtml}</div>`;
   }).join('')}</div>`;
 
   const tableRows = groups.map(grp => {
@@ -184,11 +401,13 @@ function renderHistoryList() {
       const isOwnDraft = isDraft && (String(s.operator || '').toLowerCase() === myUserLow || activeSid === s.sessionId);
       const canDelDraft = isDraft && (isAdmin || String(s.operator || '').toLowerCase() === myUserLow);
       const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
-      const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
+      const done = st.counted !== undefined ? Number(st.counted) : ((Number(st.match) || 0) + (Number(st.over) || 0) + (Number(st.short) || 0));
+      const total = Number(st.total) || 0;
       const isBlindMasked = !!st.blindMasked;
       const ts = resolveSessionTs(s);
+      const modeTx = isShared ? 'Hitung Bersama' : 'Hitung Sendiri';
       const statusTx = isShared ? 'Sedang Berjalan' : (isDraft ? 'Belum Selesai' : 'Selesai');
-      const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || '-');
+      const teamCellHtml = formatHistoryParticipantsHtml(s, { maxShown: 2, empty: '-' });
       const whSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
       const whLbl = resolveWarehouseLabel(whSheet, s.warehouseName || (curAcc && curAcc.name));
       const whCellHtml = whLbl
@@ -197,14 +416,17 @@ function renderHistoryList() {
       return `<tr>
         <td class="tnum" style="font-weight:700">${fmtTs(ts)}</td>
         <td>${whCellHtml}</td>
-        <td><span class="status-pill" style="background:${isLive ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isLive ? 'var(--warn)' : 'var(--green)'}">${escapeHtml(statusTx)}</span></td>
-        <td>${escapeHtml(opLabel)}</td>
-        <td class="num">${done}/${st.total}</td>
+        <td>
+          <span class="status-pill" style="background:${isLive ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isLive ? 'var(--warn)' : 'var(--green)'}">${escapeHtml(statusTx)}</span>
+          <div class="hist-tbl-mode">${escapeHtml(modeTx)}</div>
+        </td>
+        <td class="hist-tbl-team">${teamCellHtml}</td>
+        <td class="num">${histFmtNum(done)}/${histFmtNum(total)}</td>
         <td class="num">${isBlindMasked ? 'Blind' : `${st.ira}%`}</td>
-        <td class="num">${isBlindMasked ? '–' : st.needRecount}</td>
+        <td class="num">${isBlindMasked ? '–' : histFmtNum(st.needRecount)}</td>
         <td>
           <div class="table-actions">
-            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}">Lanjutkan</button>` : ''}
+            ${isOwnDraft ? `<button type="button" class="btn btn-primary btn-sm" data-act="continue-history" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Lanjutkan</button>` : ''}
             ${isShared ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung</button>` : ''}
             <button type="button" class="btn btn-secondary btn-sm" data-act="open-session-detail" data-sid="${escapeHtml(s.sessionId)}" data-live="${isLive ? '1' : '0'}" data-sheet="${escapeHtml(s.sheetName || '')}">${isLive ? 'Pantau Live' : 'Lihat'}</button>
             <button type="button" class="btn btn-secondary btn-sm" data-act="export-history-pdf" data-sid="${escapeHtml(s.sessionId)}">PDF</button>
@@ -217,7 +439,7 @@ function renderHistoryList() {
     return hdrRow + bodyRows;
   }).join('');
 
-  const desktopHtml = `<div class="desktop-table-wrap"><div class="data-table-scroll"><table class="data-table">
+  const desktopHtml = `<div class="desktop-table-wrap"><div class="data-table-scroll"><table class="data-table hist-data-table">
     <thead><tr><th>Tanggal &amp; Waktu</th><th>Gudang</th><th>Status</th><th>Operator</th><th class="num">Terisi</th><th class="num">IRA</th><th class="num">Perlu Ulang</th><th style="text-align:right">Aksi</th></tr></thead>
     <tbody>${tableRows}</tbody>
   </table></div></div>`;
@@ -256,7 +478,10 @@ async function deleteDraftSession(sessionId) {
   showToast('Sesi draft dibatalkan', 'success');
 }
 
-function continueHistorySession(sessionId) {
+function continueHistorySession(sessionId, sheetName) {
+  if (sheetName && typeof homeSwitchAccountBySheet === 'function') {
+    homeSwitchAccountBySheet(sheetName);
+  }
   showPage('page-sampling');
   resumeSampling(sessionId);
 }

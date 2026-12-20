@@ -200,11 +200,18 @@ let _homeLivePollTimer = null;
 const _homeLiveExpandedOps = new Set();
 const _homeLiveAnimatedOps = new Set();
 const _homeLivePrevOpCounts = new Map();
+let _homeLiveWhFilter = 'ALL';
 
 function toggleHomeLiveOps(sessionId) {
   if (!sessionId) return;
   if (_homeLiveExpandedOps.has(sessionId)) _homeLiveExpandedOps.delete(sessionId);
   else _homeLiveExpandedOps.add(sessionId);
+  const items = Array.isArray(_homeLiveCache.lastMerged) ? _homeLiveCache.lastMerged : [];
+  if (items.length) renderHomeLiveList(items);
+}
+
+function setHomeLiveWhFilter(whKey) {
+  _homeLiveWhFilter = String(whKey || 'ALL').trim() || 'ALL';
   const items = Array.isArray(_homeLiveCache.lastMerged) ? _homeLiveCache.lastMerged : [];
   if (items.length) renderHomeLiveList(items);
 }
@@ -879,9 +886,47 @@ function renderHomeLiveList(sessions, opts) {
   if (secEl && secEl.style) secEl.style.display = '';
   _homeLiveCache.lastMerged = rawSessions;
   const myLow = String(appState.auth.username || appState.config.username || '').toLowerCase();
+  const currentSheet = String((appState.currentAccount && appState.currentAccount.sheetName) || '').trim();
   const nextKeys = new Set();
 
-  const rowsHtml = visibleSessions.map(s => {
+  // Group sessions cleanly by warehouse so multi-warehouse live STO never mixes or jumps between warehouses
+  const groupMap = new Map();
+  visibleSessions.forEach(s => {
+    const whSheet = String(s.sheetName || '').trim();
+    const whLabel = homeWarehouseDisplayName(whSheet, s.warehouseName);
+    const groupKey = whSheet || whLabel || 'Gudang';
+    let grp = groupMap.get(groupKey);
+    if (!grp) {
+      grp = {
+        key: groupKey,
+        sheetName: whSheet,
+        whLabel,
+        isCurrentWh: !!(currentSheet && whSheet && whSheet === currentSheet),
+        sessions: []
+      };
+      groupMap.set(groupKey, grp);
+    }
+    grp.sessions.push(s);
+  });
+
+  const whGroups = [...groupMap.values()].sort((a, b) => {
+    if (a.isCurrentWh !== b.isCurrentWh) return a.isCurrentWh ? -1 : 1;
+    return String(a.whLabel || '').localeCompare(String(b.whLabel || ''), 'id', { sensitivity: 'base' });
+  });
+  whGroups.forEach(grp => {
+    grp.sessions.sort((a, b) => ((parseSafeDate(resolveSessionTs(b))?.getTime() || 0) - (parseSafeDate(resolveSessionTs(a))?.getTime() || 0)));
+  });
+
+  const hasMultiWh = whGroups.length > 1;
+  if (!isAdmin || !hasMultiWh || (_homeLiveWhFilter !== 'ALL' && !groupMap.has(_homeLiveWhFilter))) {
+    _homeLiveWhFilter = 'ALL';
+  }
+  const activeWhFilter = isAdmin && hasMultiWh ? _homeLiveWhFilter : 'ALL';
+  const displayedGroups = activeWhFilter === 'ALL'
+    ? whGroups
+    : whGroups.filter(g => g.key === activeWhFilter);
+
+  const renderLiveItemCard = (s, whLabel, showWhTitle) => {
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
     const total = st.total || 0;
     const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
@@ -903,23 +948,22 @@ function renderHomeLiveList(sessions, opts) {
     const agoTx = shAgo(ts);
     const whenTx = agoTx && agoTx !== '-' ? `${agoTx}${timeTx ? ' (' + timeTx + ')' : ''}` : fmtTs(ts);
     const activeDevTx = isShared && s.activeNow ? ` · ${s.activeNow} HP aktif` : '';
-    const whLabel = homeWarehouseDisplayName(s.sheetName, s.warehouseName);
     const isOwnDraft = !isShared && (s.isLocalOnThisDevice || (myLow && String(s.operator || '').toLowerCase() === myLow));
 
     // Calm, uncluttered card for field operators (detailed team telemetry stays in Admin / Detail view)
     if (!isAdmin) {
-      const opMetaTx = isShared
-        ? `${modeTx} · ${whoTx}`
-        : `${modeTx}${agoTx && agoTx !== '-' ? ' · ' + agoTx : ''}`;
+      const opMetaTx = showWhTitle
+        ? (isShared ? `${modeTx} · ${whoTx}` : `${modeTx}${agoTx && agoTx !== '-' ? ' · ' + agoTx : ''}`)
+        : `${whoTx}${agoTx && agoTx !== '-' ? ' · ' + agoTx : ''}`;
       const primaryActHtml = isShared
         ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung Hitung</button>`
         : (isOwnDraft
           ? `<button type="button" class="btn btn-primary btn-sm" data-act="home-continue-draft" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Lanjutkan</button>`
           : '');
-      return `<div class="home-live-item is-simple">
+      return `<div class="home-live-item-card is-simple">
         <div class="home-live-top">
-          <div style="min-width:0;flex:1">
-            <div class="home-live-title">${escapeHtml(whLabel)}</div>
+          <div class="home-live-top-tx">
+            <div class="home-live-title">${escapeHtml(showWhTitle ? whLabel : modeTx)}</div>
             <div class="home-live-meta">${escapeHtml(opMetaTx)}</div>
           </div>
           <div class="home-live-pct">
@@ -1034,11 +1078,15 @@ function renderHomeLiveList(sessions, opts) {
       </div>`;
     }
 
-    return `<div class="home-live-item">
+    const cardTitle = showWhTitle ? whLabel : `${modeTx}${activeDevTx}`;
+    const metaPrimary = showWhTitle
+      ? `${modeTx}${activeDevTx} · Oleh: <b>${escapeHtml(whoTx)}</b>`
+      : `Oleh: <b>${escapeHtml(whoTx)}</b>`;
+    return `<div class="home-live-item-card">
       <div class="home-live-top">
-        <div style="min-width:0;flex:1">
-          <div class="home-live-title">${escapeHtml(whLabel)}</div>
-          <div class="home-live-meta">${escapeHtml(modeTx)}${escapeHtml(activeDevTx)} · Oleh: <b>${escapeHtml(whoTx)}</b></div>
+        <div class="home-live-top-tx">
+          <div class="home-live-title">${escapeHtml(cardTitle)}</div>
+          <div class="home-live-meta">${metaPrimary}</div>
           <div class="home-live-meta">Update: ${escapeHtml(whenTx)}</div>
         </div>
         <div class="home-live-pct">
@@ -1055,14 +1103,55 @@ function renderHomeLiveList(sessions, opts) {
           <button type="button" class="btn btn-primary btn-sm" data-act="open-session-detail" data-live="1" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Pantau Live</button>
           ${isShared ? `<button type="button" class="btn btn-secondary btn-sm" data-act="home-join-shared" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Gabung Hitung</button>` : ''}
           ${isOwnDraft ? `<button type="button" class="btn btn-secondary btn-sm" data-act="home-continue-draft" data-sid="${escapeHtml(s.sessionId)}" data-sheet="${escapeHtml(s.sheetName || '')}">Lanjutkan</button>` : ''}
-          ${(appState.auth.role === 'admin' || isOwnDraft || (isShared && myLow && String(s.operator || '').toLowerCase() === myLow)) ? `<button type="button" class="btn btn-ghost btn-sm" style="color:var(--err)" data-act="home-cancel-live" data-sid="${escapeHtml(s.sessionId)}" data-mode="${isShared ? 'shared' : 'draft'}" data-sheet="${escapeHtml(s.sheetName || '')}" data-name="${escapeHtml(whLabel)}">Batalkan</button>` : ''}
+          ${(appState.auth.role === 'admin' || isOwnDraft || (isShared && myLow && String(s.operator || '').toLowerCase() === myLow)) ? `<button type="button" class="btn btn-ghost btn-sm home-live-cancel-btn" data-act="home-cancel-live" data-sid="${escapeHtml(s.sessionId)}" data-mode="${isShared ? 'shared' : 'draft'}" data-sheet="${escapeHtml(s.sheetName || '')}" data-name="${escapeHtml(whLabel)}">Batalkan</button>` : ''}
         </div>
       </div>
     </div>`;
+  };
+
+  let overviewHtml = '';
+  if (isAdmin && (hasMultiWh || visibleSessions.length > 1)) {
+    const scopeSummary = hasMultiWh
+      ? `${whGroups.length} gudang · ${visibleSessions.length} sesi aktif`
+      : `${visibleSessions.length} sesi aktif`;
+    const filterTabsHtml = hasMultiWh
+      ? `<div class="home-live-wh-tabs" role="tablist" aria-label="Filter gudang STO sedang berjalan">
+          <button type="button" role="tab" aria-selected="${activeWhFilter === 'ALL' ? 'true' : 'false'}" class="home-live-wh-tab${activeWhFilter === 'ALL' ? ' is-active' : ''}" data-act="home-filter-live-wh" data-wh="ALL">Semua <span class="tnum">(${visibleSessions.length})</span></button>
+          ${whGroups.map(g => `<button type="button" role="tab" aria-selected="${activeWhFilter === g.key ? 'true' : 'false'}" class="home-live-wh-tab${activeWhFilter === g.key ? ' is-active' : ''}" data-act="home-filter-live-wh" data-wh="${escapeHtml(g.key)}">${escapeHtml(g.whLabel)} <span class="tnum">(${g.sessions.length})</span></button>`).join('')}
+        </div>`
+      : '';
+    overviewHtml = `<div class="home-live-overview">
+      <div class="home-live-overview-tx tnum">${scopeSummary}</div>
+      ${filterTabsHtml}
+    </div>`;
+  }
+
+  const whIconSvg = '<svg class="home-live-wh-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
+  const showGroupHeaders = isAdmin || hasMultiWh;
+
+  const groupsHtml = displayedGroups.map(grp => {
+    const cardsHtml = grp.sessions.map(s => renderLiveItemCard(s, grp.whLabel, !showGroupHeaders)).join('');
+    if (!showGroupHeaders) {
+      return `<div class="home-live-wh-cards">${cardsHtml}</div>`;
+    }
+    const showSheetCode = grp.sheetName && grp.sheetName !== '-' && grp.sheetName !== grp.whLabel;
+    return `<section class="home-live-wh-group${grp.isCurrentWh ? ' is-current' : ''}" aria-label="${escapeHtml(grp.whLabel)}">
+      <div class="home-live-wh-head">
+        <div class="home-live-wh-id">
+          ${whIconSvg}
+          <span class="home-live-wh-name">${escapeHtml(grp.whLabel)}</span>
+          ${showSheetCode ? `<span class="home-live-wh-code">${escapeHtml(grp.sheetName)}</span>` : ''}
+          ${grp.isCurrentWh ? '<span class="home-live-wh-cur">· Gudang dipilih</span>' : ''}
+        </div>
+        <span class="home-live-wh-count tnum">${grp.sessions.length} sesi</span>
+      </div>
+      <div class="home-live-wh-cards">${cardsHtml}</div>
+    </section>`;
   }).join('');
+
   [..._homeLiveAnimatedOps].forEach(k => { if (!nextKeys.has(k)) _homeLiveAnimatedOps.delete(k); });
   [..._homeLivePrevOpCounts.keys()].forEach(k => { if (!nextKeys.has(k)) _homeLivePrevOpCounts.delete(k); });
-  const nextHtml = `<div class="home-live-card">${rowsHtml}</div>`;
+  const nextHtml = `${overviewHtml}<div class="home-live-wh-groups">${groupsHtml}</div>`;
   if (_homeLiveLastHtml.get(box) === nextHtml) return;
   _homeLiveLastHtml.set(box, nextHtml);
   box.innerHTML = nextHtml;
@@ -1131,6 +1220,34 @@ async function homeRefreshAll(btn) {
   }
 }
 
+function homeFmtNum(v) {
+  const n = Number(v);
+  if (!isFinite(n)) return '0';
+  return typeof fmtNumId === 'function' ? fmtNumId(n) : n.toLocaleString('id-ID');
+}
+
+function homeFormatRecentTeamHtml(s) {
+  const raw = Array.isArray(s && s.participants) && s.participants.length
+    ? s.participants
+    : ((s && s.operator) ? [s.operator] : []);
+  const seen = new Set();
+  const list = [];
+  raw.forEach(p => {
+    const name = String(p || '').trim();
+    if (!name) return;
+    const key = name.toLowerCase();
+    if (seen.has(key)) return;
+    seen.add(key);
+    list.push(name);
+  });
+  if (!list.length) return '<span class="home-recent-team-lbl">Petugas:</span> Petugas';
+  if (list.length === 1) return `<span class="home-recent-team-lbl">Petugas:</span> ${escapeHtml(list[0])}`;
+  const maxShown = 3;
+  const shown = list.length > maxShown ? list.slice(0, maxShown) : list;
+  const extra = list.length > maxShown ? list.length - maxShown : 0;
+  return `<span class="home-recent-team-lbl">Tim (${list.length}):</span> <span title="${escapeHtml(list.join(', '))}">${escapeHtml(shown.join(', '))}</span>${extra ? ` <span class="home-recent-more">+${extra} lainnya</span>` : ''}`;
+}
+
 function renderHomeRecentList(sessions, opts) {
   const box = document.getElementById('home-recent-list');
   if (!box) return;
@@ -1170,49 +1287,68 @@ function renderHomeRecentList(sessions, opts) {
 
   const isAdmin = appState.auth.role === 'admin';
   const top = sessions.slice(0, isAdmin ? 3 : 2);
+  const whIconSvg = '<svg class="wh-origin-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
   const rowsHtml = top.map(s => {
-    const isDraft = s.status === 'draft' || s.status === 'shared';
+    const isShared = s.status === 'shared';
+    const isDraft = s.status === 'draft' || isShared;
     const st = s.stats || { match: 0, over: 0, short: 0, total: 0, ira: 0, needRecount: 0 };
-    const done = st.counted !== undefined ? st.counted : ((st.match || 0) + (st.over || 0) + (st.short || 0));
+    const total = Number(st.total) || 0;
+    const done = st.counted !== undefined ? Number(st.counted) : ((Number(st.match) || 0) + (Number(st.over) || 0) + (Number(st.short) || 0));
+    const pct = total > 0 ? Math.min(100, Math.round((done / total) * 100)) : 0;
     const isBlindMasked = !!st.blindMasked;
     const ts = resolveSessionTs(s);
     const dk = dashDateKey(ts);
     const dateTx = dk ? dashDateGroupLabel(dk) : '';
     const timeTx = fmtShortTime(ts);
     const whenTx = [dateTx, timeTx].filter(Boolean).join(' ') || fmtTs(ts);
-    const icCls = isDraft ? 'warn' : 'ok';
-    const icSvg = isDraft ? SVG.warn : SVG.check;
-    const stColor = isDraft ? 'var(--warn)' : 'var(--green)';
-    const stLabel = s.status === 'shared' ? 'Berjalan' : (isDraft ? (s.isLocalOnly ? 'Belum Terkirim' : 'Belum Selesai') : 'Selesai');
-    const opLabel = Array.isArray(s.participants) && s.participants.length > 1
-      ? s.participants.join(', ')
-      : (s.operator || 'Petugas');
+    const modeTx = isShared ? 'Hitung Bersama' : 'Hitung Sendiri';
+    const stCls = isDraft ? 'is-live' : 'is-done';
+    const stLabel = isShared ? 'Berjalan' : (isDraft ? (s.isLocalOnly ? 'Belum Terkirim' : 'Belum Selesai') : 'Selesai');
     const whSheet = s.sheetName || acc.sheetName || '';
     const whLbl = homeWarehouseDisplayName(whSheet, s.warehouseName || acc.name);
+    const showSheetSub = whSheet && whSheet !== '-' && whSheet !== whLbl;
     const whBadge = whLbl && typeof whOriginBadgeHtml === 'function' ? whOriginBadgeHtml(whLbl, whSheet, { compact: true }) : '';
-    const subTx = isAdmin
-      ? `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang${!isBlindMasked && st.needRecount ? ` · ${st.needRecount} perlu cek` : ''}`
-      : `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang`;
-    const valTx = isAdmin
-      ? (isBlindMasked ? 'Blind' : `${st.ira}% Sesuai`)
-      : `${done}/${st.total}`;
-    return `
-      <button type="button" class="mcard-row home-recent-row" data-act="home-open-recent" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(whSheet)}">
-        <div class="mcard-3col">
-          <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
-          <div class="mcard-main">
-            <div class="mcard-title">${escapeHtml(opLabel)}</div>
-            ${whBadge ? `<div class="mcard-wh-row">${whBadge}</div>` : ''}
-            <div class="mcard-sub">${subTx}</div>
+    const whTitleHtml = whBadge
+      ? `<div class="home-recent-wh">${whBadge}${showSheetSub ? `<span class="hist-wh-sheet">${escapeHtml(whSheet)}</span>` : ''}</div>`
+      : `<div class="home-recent-wh"><span class="home-recent-wh-fallback">${whIconSvg}${escapeHtml(whLbl || modeTx)}</span></div>`;
+    const teamHtml = homeFormatRecentTeamHtml(s);
+    const recountVal = Number(st.needRecount) || 0;
+    const metricsHtml = isAdmin
+      ? `<div class="home-recent-metrics tnum">
+          <div class="home-recent-metric">
+            <span class="home-recent-metric-lbl">Terisi</span>
+            <span class="home-recent-metric-val"><b>${homeFmtNum(done)}</b><span class="home-recent-metric-dim">/${homeFmtNum(total)}</span></span>
           </div>
-          <div class="mcard-right">
-            <div class="mcard-val" style="color:${stColor}">${valTx}</div>
-            <div class="mcard-st" style="color:${stColor}">${escapeHtml(stLabel)}</div>
+          <div class="home-recent-metric">
+            <span class="home-recent-metric-lbl">Akurasi</span>
+            <span class="home-recent-metric-val${!isBlindMasked && Number(st.ira) < 90 && done > 0 ? ' is-warn' : ''}">${isBlindMasked ? 'Blind' : `${st.ira}%`}</span>
+          </div>
+          <div class="home-recent-metric">
+            <span class="home-recent-metric-lbl">Perlu Cek</span>
+            <span class="home-recent-metric-val${!isBlindMasked && recountVal > 0 ? ' is-warn' : ''}">${isBlindMasked ? '–' : homeFmtNum(recountVal)}</span>
+          </div>
+        </div>`
+      : `<div class="home-recent-op-line tnum">Terisi <b>${homeFmtNum(done)}</b> dari <b>${homeFmtNum(total)}</b> barang</div>`;
+    return `
+      <button type="button" class="home-recent-card ${stCls}" data-act="home-open-recent" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(whSheet)}">
+        <div class="home-recent-head">
+          <div class="home-recent-id">
+            ${whTitleHtml}
+            <div class="home-recent-sub tnum">${escapeHtml(modeTx)} · ${escapeHtml(whenTx)}</div>
+          </div>
+          <div class="home-recent-st ${stCls}">
+            <span class="home-recent-st-ic" aria-hidden="true">${isDraft ? SVG.warn : SVG.check}</span>
+            <span>${escapeHtml(stLabel)}</span>
           </div>
         </div>
+        <div class="home-recent-prog" aria-hidden="true">
+          <div class="home-recent-prog-fill ${pct >= 100 && !isDraft ? 'is-done' : (isDraft ? 'is-live' : 'is-done')}" style="width:${pct}%"></div>
+        </div>
+        ${metricsHtml}
+        <div class="home-recent-team">${teamHtml}</div>
       </button>`;
   }).join('');
-  box.innerHTML = `<div class="list-card">${rowsHtml}</div>`;
+  box.innerHTML = `<div class="home-recent-cards">${rowsHtml}</div>`;
 }
 
 let _heroRingAnimSeq = 0;
