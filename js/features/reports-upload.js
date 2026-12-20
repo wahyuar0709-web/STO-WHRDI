@@ -50,7 +50,15 @@ function enterHistoryPage() {
           <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="retry-history">Coba Lagi</button></div>`;
         return;
       }
-      historySessions = (res.sessions || []).map(s => ({ ...s, updatedAt: resolveSessionTs(s) }));
+      historySessions = (res.sessions || []).map(s => {
+        const sSheet = s.sheetName || acc.sheetName || '';
+        return {
+          ...s,
+          sheetName: sSheet,
+          warehouseName: resolveWarehouseLabel(sSheet, s.warehouseName || acc.name),
+          updatedAt: resolveSessionTs(s)
+        };
+      });
       renderHistoryList();
     });
 }
@@ -63,11 +71,14 @@ function loadMoreHistory() { historyRenderLimit += HIST_PAGE; renderHistoryList(
 function renderHistoryList() {
   const listEl = document.getElementById('history-list');
   const q = (document.getElementById('history-search')?.value || '').trim().toLowerCase();
+  const curAcc = appState.currentAccount || null;
   const filtered = historySessions.filter(s => {
     if (!q) return true;
     const ts = resolveSessionTs(s);
     const dk = dashDateKey(ts);
-    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${s.operator || ''} ${s.status}`.toLowerCase();
+    const sSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
+    const whLbl = resolveWarehouseLabel(sSheet, s.warehouseName || (curAcc && curAcc.name));
+    const hay = `${fmtTs(ts)} ${dashDateGroupLabel(dk)} ${dashFmtDateOnly(dk)} ${whLbl} ${sSheet} ${s.operator || ''} ${s.status}`.toLowerCase();
     return hay.includes(q);
   });
   if (!filtered.length) {
@@ -125,12 +136,16 @@ function renderHistoryList() {
       const stColor = isLive ? 'var(--warn)' : 'var(--green)';
       const stLabel = isShared ? 'Berjalan' : (isDraft ? 'Draft' : 'Selesai');
       const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || 'Operator');
+      const whSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
+      const whLbl = resolveWarehouseLabel(whSheet, s.warehouseName || (curAcc && curAcc.name));
+      const whBadge = whLbl ? whOriginBadgeHtml(whLbl, whSheet, { compact: true }) : '';
       return `
       <div class="mcard-row">
         <div class="mcard-3col">
           <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
           <div class="mcard-main">
             <div class="mcard-title">${escapeHtml(opLabel)}</div>
+            ${whBadge ? `<div class="mcard-wh-row">${whBadge}</div>` : ''}
             <div class="mcard-sub">${escapeHtml(timeTx)} · Terisi <strong>${done}/${st.total}</strong> item${isBlindMasked ? ' · Mode Blind' : ` · Perlu Ulang <strong>${st.needRecount}</strong>`}</div>
           </div>
           <div class="mcard-right">
@@ -161,7 +176,7 @@ function renderHistoryList() {
     if (grp.exactLabel && grp.label !== grp.exactLabel) metaParts.push(grp.exactLabel);
     metaParts.push(`${grp.sessions.length} sesi`);
     if (grp.draftCount) metaParts.push(`${grp.draftCount} draft`);
-    const hdrRow = `<tr class="hist-group-row"><td colspan="7"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${escapeHtml(grp.label)}</span><span class="hist-group-meta-right">${escapeHtml(metaParts.join(' · '))}</span></div></td></tr>`;
+    const hdrRow = `<tr class="hist-group-row"><td colspan="8"><div style="display:flex;justify-content:space-between;align-items:center;gap:8px"><span>${escapeHtml(grp.label)}</span><span class="hist-group-meta-right">${escapeHtml(metaParts.join(' · '))}</span></div></td></tr>`;
     const bodyRows = grp.sessions.map(s => {
       const isShared = s.status === 'shared';
       const isDraft = s.status === 'draft';
@@ -174,8 +189,14 @@ function renderHistoryList() {
       const ts = resolveSessionTs(s);
       const statusTx = isShared ? 'Sedang Berjalan' : (isDraft ? 'Belum Selesai' : 'Selesai');
       const opLabel = Array.isArray(s.participants) && s.participants.length > 1 ? s.participants.join(', ') : (s.operator || '-');
+      const whSheet = s.sheetName || (curAcc && curAcc.sheetName) || '';
+      const whLbl = resolveWarehouseLabel(whSheet, s.warehouseName || (curAcc && curAcc.name));
+      const whCellHtml = whLbl
+        ? `<div class="hist-wh-cell">${whOriginBadgeHtml(whLbl, whSheet, { compact: true })}${(whSheet && whSheet !== '-' && whSheet !== whLbl) ? `<span class="hist-wh-sheet">${escapeHtml(whSheet)}</span>` : ''}</div>`
+        : '<span style="color:var(--tx3)">–</span>';
       return `<tr>
         <td class="tnum" style="font-weight:700">${fmtTs(ts)}</td>
+        <td>${whCellHtml}</td>
         <td><span class="status-pill" style="background:${isLive ? 'var(--warn-lt)' : 'var(--green-lt)'};color:${isLive ? 'var(--warn)' : 'var(--green)'}">${escapeHtml(statusTx)}</span></td>
         <td>${escapeHtml(opLabel)}</td>
         <td class="num">${done}/${st.total}</td>
@@ -197,7 +218,7 @@ function renderHistoryList() {
   }).join('');
 
   const desktopHtml = `<div class="desktop-table-wrap"><div class="data-table-scroll"><table class="data-table">
-    <thead><tr><th>Tanggal &amp; Waktu</th><th>Status</th><th>Operator</th><th class="num">Terisi</th><th class="num">IRA</th><th class="num">Perlu Ulang</th><th style="text-align:right">Aksi</th></tr></thead>
+    <thead><tr><th>Tanggal &amp; Waktu</th><th>Gudang</th><th>Status</th><th>Operator</th><th class="num">Terisi</th><th class="num">IRA</th><th class="num">Perlu Ulang</th><th style="text-align:right">Aksi</th></tr></thead>
     <tbody>${tableRows}</tbody>
   </table></div></div>`;
 
@@ -369,7 +390,7 @@ async function openSessionDetail(sessionId, opts) {
   const docCfg = (res.docConfig && typeof res.docConfig === 'object') ? res.docConfig : {};
   const resolvedSheet = res.sheetName || sheetHint || '';
   const resolvedAcc = (resolvedSheet && dashAccountByKey(resolvedSheet)) || acc;
-  const resolvedWh = (resolvedAcc && (resolvedAcc.name || resolvedAcc.sheetName)) || meta.warehouseName || resolvedSheet || '-';
+  const resolvedWh = resolveWarehouseLabel(resolvedSheet, (resolvedAcc && resolvedAcc.name) || meta.warehouseName || '') || '-';
   const resolvedStatus = res.status || meta.status || 'final';
   const isShared = resolvedStatus === 'shared' || !!meta.isShared || docCfg.samplingType === 'shared';
   const isLive = resolvedStatus === 'draft' || resolvedStatus === 'shared' || (!!o.live && resolvedStatus !== 'final');
@@ -462,6 +483,8 @@ function buildStoAuditData(rows, meta) {
   const fallbackOp = String(meta.operator || appState.auth.username || appState.config.username || '').trim();
   const fallbackTs = resolveSessionTs(meta) || meta.updatedAt || meta.date || '';
   const refAgeDate = fallbackTs || meta.cutOffAt || new Date().toISOString();
+  const metaSheet = String(meta.sheetName || (appState.currentAccount ? appState.currentAccount.sheetName : '') || '').trim();
+  const metaWhLabel = resolveWarehouseLabel(metaSheet, meta.warehouseName || (appState.currentAccount ? appState.currentAccount.name : ''));
 
   let totalSistem = 0;
   let totalFisik = 0;
@@ -607,9 +630,13 @@ function buildStoAuditData(rows, meta) {
         : `Tersebar di ${multiLocCount} lokasi (Total kode+batch: Fisik ${fmtNumId(g.fisik)} / Sistem ${fmtNumId(g.sistem)})`)
       : '';
 
+    const rowSheet = String(r.sheetName || metaSheet || '').trim();
+    const rowWhLabel = resolveWarehouseLabel(rowSheet, r.warehouseName || metaWhLabel);
+
     const hay = [
       r['Material Code'], r['Material Name'], r['Spesifikasi'], r['Kategori'], r['Batch'], r.tagNo,
-      lkLabel, r.lokasiAsal, r.batchAsal, r.reasonCode, opNames.join(' '), cleanNote, metaSt.label
+      lkLabel, r.lokasiAsal, r.batchAsal, r.reasonCode, opNames.join(' '), cleanNote, metaSt.label,
+      rowWhLabel, rowSheet
     ].filter(Boolean).join(' ').toLowerCase();
 
     const tglDatangRaw = r['Tanggal Kedatangan'] || '';
@@ -625,6 +652,9 @@ function buildStoAuditData(rows, meta) {
     return {
       no: idx + 1,
       skuKey: gkey(r, batchlessCodes),
+      warehouseName: rowWhLabel,
+      warehouseLabel: rowWhLabel,
+      sheetName: rowSheet,
       kode: String(r['Material Code'] ?? ''),
       nama: String(r['Material Name'] ?? ''),
       spesifikasi: String(r['Spesifikasi'] ?? ''),
@@ -709,9 +739,15 @@ function buildStoAuditData(rows, meta) {
     const batchBreakdown = activeRows
       .filter(x => String(x['Batch'] || '').trim() !== '' || activeRows.length > 1)
       .map(x => `${String(x['Batch'] || 'Tanpa Batch').trim()}${x['Lokasi'] ? ' @' + String(x['Lokasi']).trim() : ''}: ${fmtNumId(Number(x.stokFisik) || 0)}`);
+    const sumWhSet = [...new Set(uRows.map(x => resolveWarehouseLabel(x.sheetName || metaSheet, x.warehouseName || metaWhLabel)).filter(Boolean))];
+    const sumSheet = uRows.find(x => x && x.sheetName)?.sheetName || metaSheet;
+    const sumWhLabel = sumWhSet.join(', ') || metaWhLabel;
     return {
       no: uIdx + 1,
       key: u.g ? u.g.key : gkey(u.r, batchlessCodes),
+      warehouseName: sumWhLabel,
+      warehouseLabel: sumWhLabel,
+      sheetName: sumSheet,
       kode: String(u.r['Material Code'] || ''),
       nama: String(u.r['Material Name'] || ''),
       spesifikasi: String(u.r['Spesifikasi'] || ''),
@@ -745,7 +781,7 @@ function buildStoAuditData(rows, meta) {
       reasonCode: String(u.r.reasonCode || ''),
       hay: [
         u.r['Material Code'], u.r['Material Name'], u.r['Spesifikasi'], u.r['Kategori'],
-        batchLabel, locLabel, tags.join(' '), opNames.join(' '), stMeta.label
+        batchLabel, locLabel, tags.join(' '), opNames.join(' '), stMeta.label, sumWhLabel, sumSheet
       ].filter(Boolean).join(' ').toLowerCase()
     };
   });
@@ -831,8 +867,9 @@ function buildStoAuditData(rows, meta) {
     counts,
     pace,
     meta: {
-      warehouseName: meta.warehouseName || (appState.currentAccount ? appState.currentAccount.name : '-'),
-      sheetName: meta.sheetName || (appState.currentAccount ? appState.currentAccount.sheetName : '-'),
+      warehouseName: metaWhLabel || meta.warehouseName || (appState.currentAccount ? appState.currentAccount.name : '-'),
+      warehouseLabel: metaWhLabel || '',
+      sheetName: metaSheet || (appState.currentAccount ? appState.currentAccount.sheetName : '-'),
       operator: fallbackOp || '-',
       participants: Array.isArray(meta.participants) && meta.participants.length ? meta.participants : operatorSummary.map(o => o.name),
       isShared: !!meta.isShared || operatorSummary.length > 1 || items.some(x => x.ops.length > 1),
@@ -1023,7 +1060,11 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     const fisTx = it.hasValue ? `${fmtNumId(it.fisik)}${unitTx}` : 'Belum diisi';
     const sisTx = it.blindMasked ? 'Tertutup (Blind)' : `${fmtNumId(it.sistem)}${unitTx}`;
     const opTx = it.opNames && it.opNames.length ? it.opNames.join(', ') : (it.sessionOperator || '');
+    const whBadge = (it.warehouseName || it.warehouseLabel || it.sheetName)
+      ? whOriginBadgeHtml(it.warehouseLabel || it.warehouseName, it.sheetName, { compact: true })
+      : '';
     const metaParts = [
+      whBadge,
       `<span class="smp-tag-loc-pill">${esc(it.lokasi || '(Tanpa Lokasi)')}</span>`,
       it.lokasiAsal && it.lokasiAsal !== it.lokasi ? `<span>(asal ${esc(it.lokasiAsal)})</span>` : '',
       it.batch ? `<span>Batch: <b>${esc(it.batch)}</b></span>` : '',
@@ -1218,7 +1259,10 @@ function paintStoAuditReport(containerId) {
     if (it.isBatchlessMasterCovered) tags.push('Master tanpa batch (digabung ke rincian batch)');
     else if (it.notFoundAtLoc) tags.push('Tidak ditemukan di rak ini');
     if (it.multiLocSummary) tags.push(esc(it.multiLocSummary));
-    return `<div style="font-weight:700">${esc(it.lokasi)}</div>${tags.length ? `<div class="sto-rpt-sub">${tags.join(' · ')}</div>` : ''}`;
+    const whBadge = (it.warehouseLabel || it.sheetName)
+      ? `<div style="margin-top:3px">${whOriginBadgeHtml(it.warehouseLabel || meta.warehouseLabel, it.sheetName || meta.sheetName, { compact: true })}</div>`
+      : '';
+    return `<div style="font-weight:700">${esc(it.lokasi)}</div>${whBadge}${tags.length ? `<div class="sto-rpt-sub">${tags.join(' · ')}</div>` : ''}`;
   };
 
   const getChildRowsForSku = (skuKey) => {
@@ -1320,9 +1364,13 @@ function paintStoAuditReport(containerId) {
     const countLabel = totalDetailLines > kids.length
       ? `${kids.length} baris · ${totalDetailLines} rincian item`
       : `${kids.length} baris`;
+    const drawerWhBadge = (s.warehouseLabel || meta.warehouseLabel || meta.sheetName)
+      ? whOriginBadgeHtml(s.warehouseLabel || meta.warehouseLabel, s.sheetName || meta.sheetName, { compact: true, prefix: 'Gudang: ' })
+      : '';
     return `<div class="sto-sku-drawer">
       <div class="sto-sku-drawer-head">
         <span>Rincian Batch &amp; Lokasi untuk <b>${esc(s.kode || s.nama)}</b> (${countLabel})</span>
+        ${drawerWhBadge}
       </div>
       <table class="sto-sku-child-table">
         <thead>
@@ -1378,11 +1426,14 @@ function paintStoAuditReport(containerId) {
         return `<div class="sto-sum-mchild-rec"><span>${esc(lbl)}</span><strong>${fmtNumId(rec.qty)}${unitTx}</strong></div>`;
       }).join('')}</div>` : '';
       const ordBadge = binTot > 1 ? `<span class="sto-child-part-badge">Item #${binPos}/${binTot}</span>` : '';
+      const childWhBadge = (it.warehouseLabel || meta.warehouseLabel || meta.sheetName)
+        ? whOriginBadgeHtml(it.warehouseLabel || meta.warehouseLabel, it.sheetName || meta.sheetName, { compact: true })
+        : '';
       return `<div class="sto-sum-mchild">
         <div style="display:flex;justify-content:space-between;gap:8px;align-items:flex-start">
           <div style="min-width:0;flex:1">
             <div style="font-weight:700;color:var(--tx)">${ordBadge}${esc(it.lokasi)}${it.batch ? ' · Batch ' + esc(it.batch) : ' · Tanpa Batch'}</div>
-            ${it.tagNo ? `<div style="margin-top:3px"><span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span></div>` : ''}
+            ${(childWhBadge || it.tagNo) ? `<div class="mcard-wh-row">${childWhBadge}${it.tagNo ? `<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>` : ''}</div>` : ''}
             ${flags.length ? `<div class="sto-rpt-sub">${esc(flags.join(' · '))}</div>` : ''}
             <div class="sto-rpt-sub">${esc(opsTx)}${timeTx ? ' · ' + esc(timeTx) : ''} · ${blindMask ? 'Sistem <strong>Tertutup</strong>' : `Sistem <strong>${fmtNumId(it.sistem)}</strong>`} → ${recs ? 'Total Fisik' : 'Fisik'} <strong>${it.hasValue ? fmtNumId(it.fisik) : '–'}</strong></div>
             ${recsMobHtml}
@@ -1426,6 +1477,7 @@ function paintStoAuditReport(containerId) {
       </td>
       <td>
         <div style="font-weight:700">${esc(batchSummary)}</div>
+        ${(s.warehouseLabel || meta.warehouseLabel || meta.sheetName) ? `<div class="mcard-wh-row">${whOriginBadgeHtml(s.warehouseLabel || meta.warehouseLabel, s.sheetName || meta.sheetName, { compact: true })}</div>` : ''}
         <div class="sto-rpt-sub">${s.rowCount} rincian lokasi/batch · Ketuk untuk ${isExpanded ? 'tutup' : 'buka'}</div>
       </td>
       <td class="num">${blindMask ? '<span style="color:var(--tx3)">Tertutup</span>' : `${fmtNumId(s.sistem)}${unitTx}`}</td>
@@ -1454,6 +1506,7 @@ function paintStoAuditReport(containerId) {
           <div style="min-width:0;flex:1">
             <div class="sto-rpt-code">${esc(s.kode || '-')}</div>
             <div class="sto-rpt-name">${esc(s.nama || '-')}</div>
+            ${(s.warehouseLabel || meta.warehouseLabel || meta.sheetName) ? `<div class="mcard-wh-row">${whOriginBadgeHtml(s.warehouseLabel || meta.warehouseLabel, s.sheetName || meta.sheetName, { compact: true })}</div>` : ''}
             <div class="sto-rpt-sub">${esc(s.batchLabel)} · ${esc(s.locLabel)} (${s.rowCount} baris)</div>
             <div class="sto-rpt-sub">${blindMask ? 'Sistem <strong>Tertutup</strong>' : `Sistem <strong>${fmtNumId(s.sistem)}${unitTx}</strong>`} → Fisik <strong>${s.hasValue ? `${fmtNumId(s.fisik)}${unitTx}` : '–'}</strong></div>
           </div>
@@ -1523,6 +1576,8 @@ function paintStoAuditReport(containerId) {
           </div>
           <div class="sto-rpt-title">${esc(meta.warehouseName)}${meta.sheetName && meta.sheetName !== meta.warehouseName ? ` (${esc(meta.sheetName)})` : ''}</div>
           <div class="sto-rpt-meta">
+            <span><b>Gudang:</b> ${esc(meta.warehouseLabel || meta.warehouseName || '-')}${(meta.sheetName && meta.sheetName !== '-' && meta.sheetName !== (meta.warehouseLabel || meta.warehouseName)) ? ` (${esc(meta.sheetName)})` : ''}</span>
+            <span class="sto-rpt-meta-sep" aria-hidden="true">·</span>
             <span><b>Dimana:</b> ${locationSummary.length} lokasi rak</span>
             <span class="sto-rpt-meta-sep" aria-hidden="true">·</span>
             <span><b>Siapa:</b> ${esc(whoSummary)}</span>

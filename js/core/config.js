@@ -783,6 +783,31 @@ function isAmbiguousUnit(unit) {
   if (!u) return false;
   return /^\d/.test(u) || (u.length > 8 && /\d/.test(u));
 }
+function resolveWarehouseLabel(sheetName, fallbackName) {
+  const sn = String(sheetName || '').trim();
+  const fb = String(fallbackName || '').trim();
+  const accs = (typeof appState !== 'undefined' && appState && Array.isArray(appState.accounts)) ? appState.accounts : [];
+  if (sn && sn !== '-') {
+    const hit = accs.find(a => a && String(a.sheetName || '').trim() === sn);
+    if (hit && hit.name) return String(hit.name).trim();
+  }
+  if (fb && fb !== '-') return fb;
+  if (sn && sn !== '-') return sn;
+  const cur = (typeof appState !== 'undefined' && appState && appState.currentAccount) ? appState.currentAccount : null;
+  if (cur && (cur.name || cur.sheetName)) return String(cur.name || cur.sheetName).trim();
+  return '';
+}
+function whOriginBadgeHtml(label, sheetName, opts) {
+  const o = opts || {};
+  const sn = String(sheetName || '').trim();
+  const lbl = resolveWarehouseLabel(sn, label);
+  if (!lbl) return '';
+  const cls = ['wh-origin-badge', o.compact ? 'is-compact' : '', o.hero ? 'is-hero' : '', o.inline ? 'is-inline' : ''].filter(Boolean).join(' ');
+  const titleTxt = (sn && sn !== '-' && sn !== lbl) ? `Gudang asal: ${lbl} (Sheet: ${sn})` : `Gudang asal: ${lbl}`;
+  const ic = '<svg class="wh-origin-ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21V9l9-6 9 6v12"/><path d="M9 21v-6h6v6"/></svg>';
+  const prefix = o.prefix ? `<span class="wh-origin-pfx">${escapeHtml(o.prefix)}</span>` : '';
+  return `<span class="${cls}" title="${escapeHtml(titleTxt)}">${ic}${prefix}<span class="wh-origin-txt">${escapeHtml(lbl)}</span></span>`;
+}
 function formatVariancePlain(selisih, unit, statusKey) {
   if (selisih === null || selisih === undefined || selisih === '' || !isFinite(Number(selisih))) return '–';
   const n = Number(selisih);

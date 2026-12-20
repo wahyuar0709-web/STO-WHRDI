@@ -1211,10 +1211,12 @@ function dashFastToggleItem(itemKey) {
   if (!it) return false;
 
   const isOpen = _dash.expandedItems.has(itemKey);
+  const dashAccNow = dashAccountByKey(_dash.warehouseKey);
   const opts = {
     activeScopeMode: (_dash.f && _dash.f.scopeMode) || 'latest',
     isBlind: dashIsBlindContext(_dash.warehouseKey),
-    warehouseKey: _dash.warehouseKey
+    warehouseKey: _dash.warehouseKey,
+    warehouseName: (dashAccNow && dashAccNow.name) || _dash.warehouseKey || ''
   };
   const lvl2Html = isOpen ? renderLevel2Html(it, opts) : '';
 
@@ -1717,6 +1719,10 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
   const sessUpd = c.sessionUpdatedAt || it.sessionUpdatedAt || '';
   const sessId = c.sessionId || it.sessionId || '';
   const isUnsynced = !!(c.hasLocalUnsynced || it.hasLocalUnsynced);
+  const rowSheet = String(c.sheetName || it.sheetName || r.sheetName || '').trim();
+  const rowWhName = typeof resolveWarehouseLabel === 'function'
+    ? resolveWarehouseLabel(rowSheet, c.warehouseName || it.warehouseLabel || it.warehouseName || r.warehouseName || '')
+    : String(c.warehouseName || it.warehouseLabel || it.warehouseName || r.warehouseName || rowSheet || '').trim();
 
   const isBatchlessMasterCovered = !!(it.isBatchlessMasterCovered);
   const hasOwnCount = rawRow
@@ -1762,6 +1768,8 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
           method: 'Sesi Bersama',
           sessionId: sessId,
           sessionStatus: sessStatus,
+          warehouseName: rowWhName,
+          sheetName: rowSheet,
           isUnsynced
         }));
       }
@@ -1779,6 +1787,8 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
           method: cr.method || 'Walk Mode',
           sessionId: sessId,
           sessionStatus: sessStatus,
+          warehouseName: rowWhName,
+          sheetName: rowSheet,
           isUnsynced
         }));
       }
@@ -1801,6 +1811,8 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
         recountedAt: rowRecountedAt,
         sessionId: sessId,
         sessionStatus: sessStatus,
+        warehouseName: rowWhName,
+        sheetName: rowSheet,
         isUnsynced
       }];
     }
@@ -1817,6 +1829,8 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
       isWalkInferred: true,
       sessionId: sessId,
       sessionStatus: sessStatus,
+      warehouseName: rowWhName,
+      sheetName: rowSheet,
       isUnsynced
     }];
   }
@@ -1830,6 +1844,8 @@ function dashNormalizeRowCoverage(rawRow, auditItem, ctx) {
     batch,
     lokasi,
     lokasiKey,
+    warehouseName: rowWhName,
+    sheetName: rowSheet,
     tagNo: tagStr,
     operators: [...new Set(countRecords.map(x => x.op).filter(Boolean))],
     countedAt: (rawRow ? r.countedAt : it.countedAt) || (countRecords.map(x => x.ts).filter(Boolean).sort().pop()) || '',
@@ -1909,6 +1925,8 @@ function dashBuildOperationalModel(flatRows, opts) {
         batchesSet: new Set(),
         operatorsSet: new Set(),
         tagsSet: new Set(),
+        warehousesSet: new Set(),
+        sheetName: cov.sheetName || row.sheetName || '',
         lastCountedAt: '',
         lastSessionId: row.sessionId || '',
         lastSessionStatus: row.sessionStatus || 'final',
@@ -1935,6 +1953,11 @@ function dashBuildOperationalModel(flatRows, opts) {
       if (itemNode.totalSistem === null) itemNode.totalSistem = 0;
       itemNode.totalSistem += (Number(row.sistem) || 0);
     }
+    if (cov.warehouseName) {
+      itemNode.warehousesSet.add(cov.warehouseName);
+      itemNode.hayParts.add(cov.warehouseName);
+    }
+    if (cov.sheetName && !itemNode.sheetName) itemNode.sheetName = cov.sheetName;
     if (cov.batch) {
       itemNode.batchesSet.add(cov.batch);
       itemNode.hayParts.add(cov.batch);
@@ -1984,10 +2007,14 @@ function dashBuildOperationalModel(flatRows, opts) {
         batches: [],
         detailEntries: [],
         countRecords: [],
+        warehousesSet: new Set(),
+        sheetName: cov.sheetName || row.sheetName || '',
         primarySessionId: row.sessionId || ''
       };
       itemNode.locMap.set(locKey, locNode);
     }
+    if (cov.warehouseName) locNode.warehousesSet.add(cov.warehouseName);
+    if (cov.sheetName && !locNode.sheetName) locNode.sheetName = cov.sheetName;
 
     if (cov.isBatchlessMasterCovered) {
       locNode.locBatchlessCoveredRows++;
@@ -2190,8 +2217,14 @@ function dashBuildOperationalModel(flatRows, opts) {
     it.operators = [...it.operatorsSet];
     it.tags = [...it.tagsSet];
     it.batches = [...it.batchesSet];
+    it.warehouses = it.warehousesSet ? [...it.warehousesSet] : [];
+    it.warehouseLabel = it.warehouses.join(', ');
     it.batchCount = it.batches.length;
     it.hay = [...it.hayParts].filter(Boolean).join(' ').toLowerCase();
+    locs.forEach(l => {
+      l.warehouses = l.warehousesSet ? [...l.warehousesSet] : [];
+      l.warehouseLabel = l.warehouses.join(', ');
+    });
 
     if (blindContext || it.blindMasked) {
       it.totalSistem = null;
@@ -2450,14 +2483,21 @@ function renderLevel3Html(loc, opts) {
     ? `Rincian ${esc(loc.lokasi)} (${recs.length} hitungan${uncountedDets.length ? `, ${uncountedDets.length} belum` : ''})`
     : `Rincian ${esc(loc.lokasi)} (${uncountedDets.length} belum dihitung)`;
 
+  const locWhLabel = loc.warehouseLabel || (opts && opts.warehouseName) || '';
+  const locWhSheet = loc.sheetName || (opts && opts.warehouseKey) || '';
+  const locWhBadge = (locWhLabel && typeof whOriginBadgeHtml === 'function')
+    ? whOriginBadgeHtml(locWhLabel, locWhSheet, { compact: true })
+    : '';
   const recRowsHtml = recs.map((rec, idx) => {
     const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
     const titleParts = [
       rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
       rec.batch ? `Batch ${esc(rec.batch)}` : ''
     ].filter(Boolean);
+    const recWh = rec.warehouseName || locWhLabel;
     const metaParts = [
       rec.op ? esc(rec.op) : '-',
+      recWh ? `Gudang: ${esc(recWh)}` : '',
       timeStr ? esc(timeStr) : '',
       rec.method ? esc(rec.method) : '',
       activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
@@ -2499,7 +2539,7 @@ function renderLevel3Html(loc, opts) {
   return `
     <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan di ${esc(loc.lokasi)}">
       <div class="dash-lvl3-head">
-        <span>${headLabel}</span>
+        <span>${headLabel}${locWhBadge ? ` ${locWhBadge}` : ''}</span>
         ${totalLines > 1 ? `<span class="tnum">Total: <b>${dashFormatQtyHtml(loc.displayQty, unit, esc)}</b></span>` : ''}
       </div>
       ${recRowsHtml}
@@ -2511,13 +2551,18 @@ function renderLevel2Html(it, opts) {
   const esc = escapeHtml;
   const isBlind = !!(opts && opts.isBlind);
   const warehouseKey = (opts && opts.warehouseKey) || _dash.warehouseKey;
+  const itemWhLabel = it.warehouseLabel || (opts && opts.warehouseName) || '';
+  const itemWhBadge = (itemWhLabel && typeof whOriginBadgeHtml === 'function')
+    ? whOriginBadgeHtml(itemWhLabel, it.sheetName || warehouseKey, { compact: true, prefix: 'Gudang: ' })
+    : '';
   const locs = it.locations || [];
-  const locOpts = { ...opts, unit: it.unit || '' };
+  const locOpts = { ...opts, warehouseName: itemWhLabel, warehouseKey: it.sheetName || warehouseKey, unit: it.unit || '' };
   return `
     <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
       <div class="dash-lvl2-head">
         <div class="dash-lvl2-head-info">
           <b>Distribusi Lokasi (${locs.length} rak)</b>
+          ${itemWhBadge ? ` ${itemWhBadge}` : ''}
           <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : dashFormatQtyHtml(it.displayQty, it.unit, esc)}</b></span>
           ${it.spesifikasi ? `<div class="dash-lvl2-spek">${esc(it.kode)} · ${esc(it.nama)} — <b>${esc(it.spesifikasi)}</b></div>` : ''}
         </div>
@@ -3743,7 +3788,7 @@ function renderDashboard(renderOpts) {
   }
 
   const dashTagSpotlightHtml = buildTagSpotlightHtml(baseRowFiltered, f.query, { showSessionBtn: true });
-  const lvlOpts = { activeScopeMode, isBlind, warehouseKey: _dash.warehouseKey };
+  const lvlOpts = { activeScopeMode, isBlind, warehouseKey: _dash.warehouseKey, warehouseName: accName };
 
   const totalCount = opFilteredItems.length;
   const shownItems = opFilteredItems.slice(0, _dash.limit);
@@ -3854,6 +3899,7 @@ function renderDashboard(renderOpts) {
               <td class="dash-col-loc">
                 <div class="tnum dash-lvl1-bins ${binCls}">${it.countedBins} / ${it.totalBins} rak</div>
                 <div class="sto-rpt-sub dash-loc-preview">${locPreview || '-'}</div>
+                ${(it.warehouseLabel || accName) && typeof whOriginBadgeHtml === 'function' ? `<div class="mcard-wh-row">${whOriginBadgeHtml(it.warehouseLabel || accName, it.sheetName || _dash.warehouseKey, { compact: true })}</div>` : ''}
               </td>
               ${qtyCellsHtml}
               <td class="dash-col-status">
@@ -3919,6 +3965,7 @@ function renderDashboard(renderOpts) {
             <div class="dash-mcard-clbl">Lokasi / Rak</div>
             <div class="dash-mcard-cval tnum">${it.countedBins} / ${it.totalBins} rak</div>
             <div class="dash-mcard-csub">${locPreview || '-'}</div>
+            ${(it.warehouseLabel || accName) && typeof whOriginBadgeHtml === 'function' ? `<div class="mcard-wh-row">${whOriginBadgeHtml(it.warehouseLabel || accName, it.sheetName || _dash.warehouseKey, { compact: true })}</div>` : ''}
           </div>
           <div class="dash-mcard-cell">
             <div class="dash-mcard-clbl">Operator</div>

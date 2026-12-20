@@ -3006,7 +3006,11 @@ function renderWalkLog() {
   const pendLabel = activeLok ? `Belum di ${escapeHtml(rakLabel(activeLok))}` : 'Belum ditemukan';
   const doneLabel = activeLok ? `Dicatat di ${escapeHtml(rakLabel(activeLok))}` : 'Sudah dicatat';
 
-  let html = `<div class="wk-stats" role="tablist" aria-label="Filter log hitung">
+  const curAcc = (typeof appState !== 'undefined' && appState && appState.currentAccount) ? appState.currentAccount : null;
+  const wkWhBadge = (curAcc && typeof whOriginBadgeHtml === 'function')
+    ? whOriginBadgeHtml(curAcc.name || curAcc.sheetName, curAcc.sheetName, { compact: true, prefix: 'Gudang: ' })
+    : '';
+  let html = `${wkWhBadge ? `<div class="wk-log-origin">${wkWhBadge}</div>` : ''}<div class="wk-stats" role="tablist" aria-label="Filter log hitung">
     <button type="button" class="${!walkShowPending ? 'on' : ''}" data-act="walk-set-pending" data-show="0" role="tab" aria-selected="${!walkShowPending ? 'true' : 'false'}">${doneLabel} <b id="wk-cnt-done">${counted.length}</b></button>
     <button type="button" class="${walkShowPending ? 'on' : ''}" data-act="walk-toggle-pending" role="tab" aria-selected="${walkShowPending ? 'true' : 'false'}">${pendLabel} <b id="wk-cnt-pend">${pending.length}</b></button>
   </div>`;

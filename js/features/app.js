@@ -457,6 +457,10 @@ function homeOpenRecentSession(sessionId, status, sheetName) {
 }
 
 function homeWarehouseDisplayName(sheetName, fallbackName) {
+  if (typeof resolveWarehouseLabel === 'function') {
+    const lbl = resolveWarehouseLabel(sheetName, fallbackName);
+    if (lbl) return lbl;
+  }
   if (fallbackName) return fallbackName;
   const acc = (appState.accounts || []).find(a => a && a.sheetName === sheetName);
   return (acc && (acc.name || acc.sheetName)) || sheetName || 'Gudang';
@@ -1183,6 +1187,9 @@ function renderHomeRecentList(sessions, opts) {
     const opLabel = Array.isArray(s.participants) && s.participants.length > 1
       ? s.participants.join(', ')
       : (s.operator || 'Petugas');
+    const whSheet = s.sheetName || acc.sheetName || '';
+    const whLbl = homeWarehouseDisplayName(whSheet, s.warehouseName || acc.name);
+    const whBadge = whLbl && typeof whOriginBadgeHtml === 'function' ? whOriginBadgeHtml(whLbl, whSheet, { compact: true }) : '';
     const subTx = isAdmin
       ? `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang${!isBlindMasked && st.needRecount ? ` · ${st.needRecount} perlu cek` : ''}`
       : `${escapeHtml(whenTx)} · <strong>${done}/${st.total}</strong> barang`;
@@ -1190,11 +1197,12 @@ function renderHomeRecentList(sessions, opts) {
       ? (isBlindMasked ? 'Blind' : `${st.ira}% Sesuai`)
       : `${done}/${st.total}`;
     return `
-      <button type="button" class="mcard-row home-recent-row" data-act="home-open-recent" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(s.sheetName || acc.sheetName || '')}">
+      <button type="button" class="mcard-row home-recent-row" data-act="home-open-recent" data-sid="${escapeHtml(s.sessionId)}" data-st="${escapeHtml(s.status || 'final')}" data-sheet="${escapeHtml(whSheet)}">
         <div class="mcard-3col">
           <div class="mcard-ic ${icCls}" aria-hidden="true">${icSvg}</div>
           <div class="mcard-main">
             <div class="mcard-title">${escapeHtml(opLabel)}</div>
+            ${whBadge ? `<div class="mcard-wh-row">${whBadge}</div>` : ''}
             <div class="mcard-sub">${subTx}</div>
           </div>
           <div class="mcard-right">

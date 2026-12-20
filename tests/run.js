@@ -7072,6 +7072,104 @@ async function main() {
     assert.ok(saveDup.error.includes('4001') && saveDup.error.includes('04001'));
   });
 
+  await test('Reg-47: Label gudang asal tampil jelas di Riwayat STO, Beranda, Rincian Sesi, Tag Spotlight & Dasbor L1-L3', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('history-list', 'div');
+    ensureEl('history-search', 'input');
+    ensureEl('sd-body', 'div');
+    ensureEl('home-recent-list', 'div');
+    ensureEl('dashboard-root', 'div');
+
+    const res = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'tok', username: 'admin', role: 'admin' };
+        appState.accounts = [
+          { id: 'w1', name: 'Gudang Bahan Baku', sheetName: 'WH_BB' },
+          { id: 'w2', name: 'Gudang Barang Jadi', sheetName: 'WH_BJ' }
+        ];
+        appState.currentAccount = appState.accounts[0];
+
+        // Helper resolution & XSS escape
+        const resolvedBB = resolveWarehouseLabel('WH_BB', '');
+        const xssBadge = whOriginBadgeHtml('Gudang <img src=x onerror=alert(1)>', 'WH_XSS');
+
+        // 1) History STO table & mobile cards + search by warehouse
+        historySessions = [
+          { sessionId: 'S-BB', sheetName: 'WH_BB', warehouseName: 'Gudang Bahan Baku', status: 'final', operator: 'Titi', updatedAt: '2026-12-19T08:00:00Z', stats: { match: 2, total: 2, ira: 100, needRecount: 0 } },
+          { sessionId: 'S-BJ', sheetName: 'WH_BJ', warehouseName: 'Gudang Barang Jadi', status: 'final', operator: 'Budi', updatedAt: '2026-12-19T09:00:00Z', stats: { match: 1, total: 2, ira: 50, needRecount: 1 } }
+        ];
+        document.getElementById('history-search').value = '';
+        resetHistoryRenderLimit();
+        renderHistoryList();
+        const histAllHtml = document.getElementById('history-list').innerHTML;
+
+        document.getElementById('history-search').value = 'barang jadi';
+        renderHistoryList();
+        const histFilteredHtml = document.getElementById('history-list').innerHTML;
+        document.getElementById('history-search').value = '';
+
+        // 2) Home recent list
+        renderHomeRecentList(historySessions);
+        const homeHtml = document.getElementById('home-recent-list').innerHTML;
+
+        // 3) Session detail / StoAuditReport (hero, SKU summary, drawer, child row, Tag Spotlight)
+        const rptRows = [
+          { 'Material Code': 'MAT-01', 'Material Name': 'Cat Putih', 'Lokasi': 'FM1', 'Batch': 'B1', 'Unit': 'kg', stokSistem: 100, stokFisik: 95, tagNo: '04692', countedBy: 'Titi', countedAt: '2026-12-19T08:15:00Z' }
+        ];
+        const rptMeta = { warehouseName: 'Gudang Bahan Baku', sheetName: 'WH_BB', status: 'final', operator: 'Titi', updatedAt: '2026-12-19T08:20:00Z' };
+        renderStoAuditReport('sd-body', rptRows, rptMeta, { mode: 'history' });
+        const reg = _stoReportRegistry.get('sd-body');
+        const firstSkuKey = reg.audit.itemSummaries[0].key;
+        reg.state.expandedSkus.add(firstSkuKey);
+        reg.state.query = '04692';
+        paintStoAuditReport('sd-body');
+        const rptHtml = document.getElementById('sd-body').innerHTML;
+
+        // 4) Dashboard L1 -> L2 -> L3
+        _dash.warehouseKey = 'WH_BB';
+        _dash.sessions = [{ sessionId: 'D-BB', sheetName: 'WH_BB', status: 'final', operator: 'Titi', dateKey: '2026-12-19', updatedAt: '2026-12-19T08:20:00Z', docConfig: { blindCount: false } }];
+        _dash.cache.set('D-BB', {
+          sessionId: 'D-BB', sheetName: 'WH_BB', status: 'final', operator: 'Titi', dateKey: '2026-12-19', updatedAt: '2026-12-19T08:20:00Z', docConfig: { blindCount: false },
+          rows: rptRows
+        });
+        dashInvalidateMemo();
+        renderDashboard();
+        const it = _dash.lastFilteredOpItems[0];
+        const loc = it.locations[0];
+        _dash.expandedItems.add(it.itemKey);
+        _dash.expandedLocs.add(loc.compositeKey);
+        renderDashboard();
+        const dashHtml = document.getElementById('dashboard-root').innerHTML;
+
+        return { resolvedBB, xssBadge, histAllHtml, histFilteredHtml, homeHtml, rptHtml, dashHtml };
+      })()
+    `, ctx);
+
+    assert.strictEqual(res.resolvedBB, 'Gudang Bahan Baku');
+    assert.ok(!res.xssBadge.includes('<img'), 'whOriginBadgeHtml wajib meng-escape karakter HTML');
+    assert.ok(res.xssBadge.includes('&lt;img'), 'whOriginBadgeHtml wajib menampilkan teks HTML ter-escape');
+
+    // History STO
+    assert.ok(res.histAllHtml.includes('<th>Gudang</th>'), 'Tabel Riwayat STO harus memiliki kolom Gudang');
+    assert.ok(res.histAllHtml.includes('colspan="8"'), 'Baris header tanggal harus span 8 kolom');
+    assert.ok(res.histAllHtml.includes('wh-origin-badge') && res.histAllHtml.includes('Gudang Bahan Baku') && res.histAllHtml.includes('Gudang Barang Jadi'));
+    assert.ok(res.histAllHtml.includes('WH_BB') && res.histAllHtml.includes('WH_BJ'));
+    assert.ok(res.histFilteredHtml.includes('Gudang Barang Jadi') && !res.histFilteredHtml.includes('Gudang Bahan Baku'), 'Pencarian Riwayat STO harus bisa memfilter berdasarkan nama gudang');
+
+    // Home recent list
+    assert.ok(res.homeHtml.includes('wh-origin-badge') && res.homeHtml.includes('Gudang Bahan Baku'));
+
+    // Session Detail / Audit Report
+    assert.ok(res.rptHtml.includes('<b>Gudang:</b> Gudang Bahan Baku (WH_BB)'), 'Header Rincian Sesi harus mencantumkan Gudang');
+    assert.ok(res.rptHtml.includes('sto-tag-spotlight') && res.rptHtml.includes('wh-origin-badge'), 'Tag Spotlight harus menampilkan badge gudang asal');
+    assert.ok(res.rptHtml.includes('Gudang: </span><span class="wh-origin-txt">Gudang Bahan Baku</span>'), 'Drawer Rincian Batch & Lokasi harus menampilkan Gudang asal');
+
+    // Dashboard L1-L3
+    assert.ok(res.dashHtml.includes('dash-lvl1-table') && res.dashHtml.includes('wh-origin-badge'));
+    assert.ok(res.dashHtml.includes('dash-lvl2-head-info') && res.dashHtml.includes('Gudang Bahan Baku'));
+    assert.ok(res.dashHtml.includes('dash-lvl3-head') && res.dashHtml.includes('Gudang: Gudang Bahan Baku'), 'Level 3 rincian hitungan harus mencantumkan gudang asal tiap item');
+  });
+
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
   process.exit(failed > 0 ? 1 : 0);
 }
