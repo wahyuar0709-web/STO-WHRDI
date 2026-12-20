@@ -778,10 +778,16 @@ function isBlindLiveSession(status, docConfig) {
   if (dc && dc.blindCount !== undefined && dc.blindCount !== null) return !!dc.blindCount;
   return !!(typeof appState !== 'undefined' && appState.config && appState.config.blindCount);
 }
+function isAmbiguousUnit(unit) {
+  const u = String(unit === undefined || unit === null ? '' : unit).trim();
+  if (!u) return false;
+  return /^\d/.test(u) || (u.length > 8 && /\d/.test(u));
+}
 function formatVariancePlain(selisih, unit, statusKey) {
   if (selisih === null || selisih === undefined || selisih === '' || !isFinite(Number(selisih))) return '–';
   const n = Number(selisih);
-  const u = unit ? ' ' + String(unit).trim() : '';
+  const rawU = unit ? String(unit).trim() : '';
+  const u = (rawU && !isAmbiguousUnit(rawU)) ? ' ' + rawU : '';
   if (Math.abs(n) < 1e-9 || statusKey === 'match') return 'Sesuai';
   const fmt = typeof fmtNumId === 'function' ? fmtNumId(Math.abs(n)) : Number(Math.abs(n)).toLocaleString('id-ID');
   return (n > 0 ? 'Lebih ' : 'Kurang ') + fmt + u;

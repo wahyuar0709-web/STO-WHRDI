@@ -1838,10 +1838,19 @@ function loadMoreUploadGap(gapId, pageSize = 50) {
 function parseExcelSyncFallback(arrayBuffer) {
   const XLSX = window.XLSX;
   if (!XLSX || !XLSX.utils) throw new Error('Library Excel belum siap. Muat ulang halaman.');
-  const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
-  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-  const aoa = XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
-  const hIdx = typeof detectHeaderRowIndex === 'function' ? detectHeaderRowIndex(aoa) : 0;
+  const workbook = XLSX.read(arrayBuffer, { type: 'array', cellDates: true, raw: true });
+  const names = Array.isArray(workbook && workbook.SheetNames) ? workbook.SheetNames : [];
+  let aoa = [];
+  let hIdx = 0;
+  for (let si = 0; si < names.length; si++) {
+    const sh = workbook.Sheets[names[si]];
+    if (!sh) continue;
+    const candAoa = XLSX.utils.sheet_to_json(sh, { header: 1, defval: '' });
+    const candIdx = typeof detectHeaderRowIndex === 'function' ? detectHeaderRowIndex(candAoa) : 0;
+    const hasRows = candAoa.slice(candIdx + 1).some(r => Array.isArray(r) && r.some(c => c !== undefined && c !== null && String(c).trim() !== ''));
+    if (si === 0) { aoa = candAoa; hIdx = candIdx; }
+    if (hasRows) { aoa = candAoa; hIdx = candIdx; break; }
+  }
   const rawHdr = Array.isArray(aoa[hIdx]) ? aoa[hIdx] : [];
   const seenHdr = new Map();
   const header = rawHdr.map((h, ci) => {

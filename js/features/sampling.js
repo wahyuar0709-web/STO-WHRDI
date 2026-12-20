@@ -2970,6 +2970,9 @@ function walkToggleAudit(gk) {
   else renderWalkLog();
 }
 
+const _wkLogLastHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {} };
+const _shBarLastHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {} };
+
 function renderWalkLog() {
   const box = $id('wk-log');
   if (!box) return;
@@ -3124,7 +3127,44 @@ function renderWalkLog() {
     }).join('');
     if (counted.length > 80) html += `<div class="wk-hint" style="text-align:center;color:var(--tx3)">Menampilkan 80 terbaru dari ${counted.length}</div>`;
   }
+  if (_wkLogLastHtml.get(box) === html) return;
+  _wkLogLastHtml.set(box, html);
+  const canAnchor = typeof window !== 'undefined' && typeof document !== 'undefined' && typeof window.scrollTo === 'function';
+  const getScrollY = () => canAnchor ? (window.scrollY !== undefined ? window.scrollY : ((document.documentElement && document.documentElement.scrollTop) || 0)) : 0;
+  const winY = getScrollY();
+  let anchorId = '';
+  let anchorTop = 0;
+  if (canAnchor && winY > 0 && typeof box.querySelectorAll === 'function') {
+    const sums = box.querySelectorAll('[id^="wk-gsum-"]');
+    const vh = window.innerHeight || 900;
+    for (let i = 0; i < sums.length; i++) {
+      const card = sums[i].closest ? (sums[i].closest('.wk-log-card') || sums[i]) : sums[i];
+      if (!card || typeof card.getBoundingClientRect !== 'function') continue;
+      const r = card.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > 0 && r.top < vh) {
+        anchorId = sums[i].id || '';
+        anchorTop = r.top;
+        break;
+      }
+    }
+  }
   box.innerHTML = html;
+  if (canAnchor && winY > 0) {
+    if (anchorId) {
+      const nextSum = document.getElementById(anchorId);
+      const nextCard = nextSum && nextSum.closest ? (nextSum.closest('.wk-log-card') || nextSum) : nextSum;
+      if (nextCard && typeof nextCard.getBoundingClientRect === 'function') {
+        const r = nextCard.getBoundingClientRect();
+        if (r.height > 0) {
+          const delta = Math.round(r.top - anchorTop);
+          if (delta !== 0) window.scrollTo(0, Math.max(0, winY + delta));
+          else if (Math.abs(getScrollY() - winY) > 2) window.scrollTo(0, winY);
+          return;
+        }
+      }
+    }
+    if (Math.abs(getScrollY() - winY) > 2) window.scrollTo(0, winY);
+  }
 }
 
 function groupDomId(key) {
@@ -4831,7 +4871,10 @@ function shRenderBar() {
       <span class="sh-ready-meta">${doneCount} dari ${totalParts} petugas selesai</span>
       <button type="button" class="btn btn-secondary btn-sm sh-ready-btn${SH.myDone ? ' is-done' : ''}" data-act="toggle-shared-ready"${SH.readyBusy ? ' disabled' : ''}>${SH.readyBusy ? 'Menyimpan...' : (SH.myDone ? 'Sudah Selesai ✓ (Batalkan)' : 'Tandai Bagian Saya Selesai')}</button>
     </div>` : '';
-  el.innerHTML = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}${readyRow}`;
+  const nextBarHtml = `<div class="sh-top"><b>👥 Sesi Bersama</b><span>${Math.max(1, act.length)} HP aktif</span></div><div class="sh-st">${st}</div>${chips ? `<div class="sh-chips">${chips}</div>` : ''}${readyRow}`;
+  if (_shBarLastHtml.get(el) === nextBarHtml) return;
+  _shBarLastHtml.set(el, nextBarHtml);
+  el.innerHTML = nextBarHtml;
 }
 
 function shBannerPendingNote(sid) {

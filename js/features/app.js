@@ -817,6 +817,8 @@ function homeMergeLiveSessions(localList, cloudList) {
   return [...map.values()].sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
 }
 
+const _homeLiveLastHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {} };
+
 function renderHomeLiveList(sessions, opts) {
   const box = document.getElementById('home-live-list');
   const titleEl = document.getElementById('home-live-title');
@@ -1056,7 +1058,10 @@ function renderHomeLiveList(sessions, opts) {
   }).join('');
   [..._homeLiveAnimatedOps].forEach(k => { if (!nextKeys.has(k)) _homeLiveAnimatedOps.delete(k); });
   [..._homeLivePrevOpCounts.keys()].forEach(k => { if (!nextKeys.has(k)) _homeLivePrevOpCounts.delete(k); });
-  box.innerHTML = `<div class="home-live-card">${rowsHtml}</div>`;
+  const nextHtml = `<div class="home-live-card">${rowsHtml}</div>`;
+  if (_homeLiveLastHtml.get(box) === nextHtml) return;
+  _homeLiveLastHtml.set(box, nextHtml);
+  box.innerHTML = nextHtml;
 }
 
 async function homeLoadLiveSessions(force) {
@@ -1070,10 +1075,10 @@ async function homeLoadLiveSessions(force) {
     return;
   }
 
-  if (localActive.length) {
+  if (_homeLiveCache.items.length) {
+    renderHomeLiveList(homeMergeLiveSessions(localActive, _homeLiveCache.items));
+  } else if (localActive.length) {
     renderHomeLiveList(localActive);
-  } else if (_homeLiveCache.items.length) {
-    renderHomeLiveList(_homeLiveCache.items);
   } else if (appState.config.cloudSyncUrl && navigator.onLine !== false && appState.auth.token) {
     renderHomeLiveList([], { loading: true });
   } else {
@@ -2072,7 +2077,7 @@ async function saveGeneralSettings() {
   const company = (document.getElementById('config-company').value || '').trim() || DEFAULT_COMPANY;
   const tolEl = document.getElementById('config-tolerance');
   const errEl = document.getElementById('tolerance-err');
-  const rawTol = tolEl.value.trim();
+  const rawTol = String(tolEl && tolEl.value !== undefined && tolEl.value !== null ? tolEl.value : '').trim();
   const tolerance = Number(rawTol);
   if (rawTol === '' || !isFinite(tolerance) || tolerance < 0 || tolerance > 100) {
     errEl.innerHTML = `<div class="settings-status error" style="margin-top:6px">${SVG.error}<span>Toleransi harus angka antara 0 dan 100.</span></div>`;
@@ -2136,7 +2141,7 @@ async function saveGeneralSettings() {
 function loadAdminUsers() {
   const listEl = document.getElementById('admin-users-list');
   listEl.innerHTML = renderSkeletonCards(3, 'list');
-  callApi('adminListUsers', {}, { timeout: 20000 }).then(res => {
+  const pUsers = callApi('adminListUsers', {}, { timeout: 20000 }).then(res => {
     if (res.authExpired) return;
     if (!res.ok) {
       listEl.innerHTML = `<div class="error-box"><h4>${SVG.warn} Gagal memuat daftar operator</h4>
@@ -2147,7 +2152,8 @@ function loadAdminUsers() {
     }
     renderAdminUsers(res.users || []);
   });
-  loadAdminAuditLog();
+  const pAudit = loadAdminAuditLog();
+  return Promise.all([pUsers, pAudit]);
 }
 
 async function loadAdminAuditLog() {
@@ -2632,11 +2638,13 @@ function applyServerConfig(cfg) {
 async function syncServerConfig() {
   if (!appState.config.cloudSyncUrl || navigator.onLine === false || !appState.auth.token) return;
   try {
+    const prevSig = `${appState.config.tolerancePercent}|${appState.config.blindCount ? 1 : 0}|${appState.config.enforceRequireTag ? 1 : 0}|${appState.config.company || ''}`;
     const res = await callApi('getConfig', {}, { timeout: 15000 });
     if (res && res.ok && res.config) {
       applyServerConfig(res.config);
       loadConfig();
-      if (appState.rows && appState.rows.length) renderSamplingList();
+      const nextSig = `${appState.config.tolerancePercent}|${appState.config.blindCount ? 1 : 0}|${appState.config.enforceRequireTag ? 1 : 0}|${appState.config.company || ''}`;
+      if (nextSig !== prevSig && appState.rows && appState.rows.length) renderSamplingList();
     }
   } catch (e) {
     reportLocalError('sync_server_config', e);

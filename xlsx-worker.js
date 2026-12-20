@@ -124,10 +124,42 @@ function aoaToHeaderAndObjects(aoa) {
   return { headerRowIndex: hIdx, header: colNames, rows };
 }
 
+function parseLocaleNumberWorker(raw) {
+  if (typeof raw === 'number') return raw;
+  const s = String(raw === undefined || raw === null ? '' : raw).trim().replace(/\s+/g, '');
+  if (!s) return NaN;
+  const lastComma = s.lastIndexOf(',');
+  const lastDot = s.lastIndexOf('.');
+  if (lastComma !== -1 && lastDot !== -1) {
+    if (lastComma > lastDot) return Number(s.replace(/\./g, '').replace(',', '.'));
+    return Number(s.replace(/,/g, ''));
+  }
+  if (lastComma !== -1) {
+    if (/^-?\d{1,3}(,\d{3})+$/.test(s)) return Number(s.replace(/,/g, ''));
+    return Number(s.replace(',', '.'));
+  }
+  if (/^-?\d{1,3}(\.\d{3}){2,}$/.test(s)) return Number(s.replace(/\./g, ''));
+  return Number(s);
+}
+
+function pickBestWorkbookAoaWorker(workbook) {
+  const names = Array.isArray(workbook && workbook.SheetNames) ? workbook.SheetNames : [];
+  if (!names.length) return [];
+  let firstAoa = null;
+  for (let i = 0; i < names.length; i++) {
+    const sh = workbook.Sheets[names[i]];
+    if (!sh) continue;
+    const aoa = self.XLSX.utils.sheet_to_json(sh, { header: 1, defval: '' });
+    if (firstAoa === null) firstAoa = aoa;
+    const probe = aoaToHeaderAndObjects(aoa);
+    if (probe.rows.length > 0) return aoa;
+  }
+  return firstAoa || [];
+}
+
 function parseAndValidateExcelBuffer(arrayBuffer) {
-  const workbook = self.XLSX.read(arrayBuffer, { type: 'array', cellDates: true });
-  const firstSheet = workbook.Sheets[workbook.SheetNames[0]];
-  const aoa = self.XLSX.utils.sheet_to_json(firstSheet, { header: 1, defval: '' });
+  const workbook = self.XLSX.read(arrayBuffer, { type: 'array', cellDates: true, raw: true });
+  const aoa = pickBestWorkbookAoaWorker(workbook);
   const extracted = aoaToHeaderAndObjects(aoa);
   const header = extracted.header;
   const rawRows = extracted.rows;
@@ -233,10 +265,8 @@ function parseAndValidateExcelBuffer(arrayBuffer) {
     const stokStr = (stok === undefined || stok === null) ? '' : String(stok).trim();
     let sn = stokStr === '' ? NaN : Number(stokStr);
     if (isNaN(sn) && stokStr !== '') {
-      const cleanedComma = stokStr.includes(',') && !stokStr.includes('.')
-        ? Number(stokStr.replace(',', '.'))
-        : Number(stokStr.replace(/\./g, '').replace(',', '.'));
-      if (!isNaN(cleanedComma)) sn = cleanedComma;
+      const parsedLoc = parseLocaleNumberWorker(stokStr);
+      if (isFinite(parsedLoc)) sn = parsedLoc;
     }
     if (stokStr === '' || isNaN(sn)) why.push('Stok Inventory bukan angka');
     else if (sn < 0) why.push('Stok Inventory negatif');

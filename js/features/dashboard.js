@@ -48,6 +48,7 @@ const _dash = {
   mutLoading: false,
   mobileFilterOpen: false,
   opsExpanded: false,
+  opsDetailOpen: false,
   lastLiveSyncAt: ''
 };
 let _dashReqSeq = 0;
@@ -61,6 +62,40 @@ let _dashLivePollTimer = null;
 const _dashOpSeenKeys = new Set();
 const _dashOpPrevVals = new Map();
 const _dashZoneHtml = typeof WeakMap === 'function' ? new WeakMap() : { get: () => undefined, set: () => {}, delete: () => {} };
+let _dashLastSummarySig = '';
+
+function dashHashStr(str) {
+  let h = 2166136261;
+  const s = String(str || '');
+  for (let i = 0; i < s.length; i++) {
+    h ^= s.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return (h >>> 0).toString(36);
+}
+
+function dashSessionsSummarySig(list) {
+  if (!Array.isArray(list) || !list.length) return '';
+  return list.map(s => {
+    const st = s.stats || {};
+    const ops = Array.isArray(s.operatorStats)
+      ? s.operatorStats.map(o => `${o.name}:${o.txCount || 0}:${o.rakCount || 0}:${o.itemCount || 0}:${o.activeNow ? 1 : 0}:${o.avgPerItemLabel || ''}`).join(',')
+      : '';
+    return `${s.sessionId}|${s.status}|${s.updatedAt}|${s.activeNow || 0}|${st.total || 0}:${st.counted || 0}:${st.match || 0}:${st.over || 0}:${st.short || 0}|${ops}`;
+  }).join('||');
+}
+
+function dashSessionRowsSig(status, docCfg, updatedAt, rows) {
+  const arr = Array.isArray(rows) ? rows : [];
+  let parts = `${status || ''}|${updatedAt || ''}|${docCfg && docCfg.blindCount ? 1 : 0}|${arr.length}`;
+  for (let i = 0; i < arr.length; i++) {
+    const r = arr[i] || {};
+    const ops = Array.isArray(r.operators) ? r.operators : null;
+    const lastOp = ops && ops.length ? ops[ops.length - 1] : null;
+    parts += `|${r.stokFisik === undefined || r.stokFisik === null ? '' : r.stokFisik},${r.stokSistem === undefined || r.stokSistem === null ? '' : r.stokSistem},${r.countedAt || ''},${r.countedBy || ''},${r.tagNo || ''},${r.needRecount ? 1 : 0},${ops ? ops.length : 0},${lastOp ? (lastOp.qty + ':' + (lastOp.ts || '')) : ''}`;
+  }
+  return dashHashStr(parts);
+}
 
 function dashIsActivePage() {
   return !!(typeof document !== 'undefined' && document.getElementById('page-dashboard')?.classList.contains('active'));
@@ -148,6 +183,9 @@ async function dashPollLiveUpdate() {
       });
     });
     merged.sort((a, b) => ((parseSafeDate(b.updatedAt)?.getTime() || 0) - (parseSafeDate(a.updatedAt)?.getTime() || 0)));
+    const nextSummarySig = dashSessionsSummarySig(merged);
+    const summaryChanged = nextSummarySig !== _dashLastSummarySig;
+    _dashLastSummarySig = nextSummarySig;
     _dash.sessions = merged;
 
     const scopeMode = (_dash.f && _dash.f.scopeMode) || 'latest';
@@ -165,6 +203,7 @@ async function dashPollLiveUpdate() {
       return !!(s.updatedAt && c.updatedAt !== s.updatedAt);
     }).slice(0, 2);
 
+    let cacheChanged = false;
     for (let i = 0; i < toFetch.length; i++) {
       const s = toFetch[i];
       const lRes = await callApi('loadSession', { sessionId: s.sessionId }, { timeout: 30000 });
@@ -174,6 +213,12 @@ async function dashPollLiveUpdate() {
         const rowsArr = Array.isArray(lRes.rows) ? lRes.rows : [];
         const upd = resolveSessionTs({ updatedAt: lRes.updatedAt, docConfig: docCfg, rows: rowsArr }) || s.updatedAt || '';
         const blindM = typeof isBlindLiveSession === 'function' ? isBlindLiveSession(lRes.status || s.status, docCfg) : false;
+        const nextSig = dashSessionRowsSig(lRes.status || s.status, docCfg, upd, rowsArr);
+        const prevEntry = _dash.cache.get(s.sessionId);
+        const prevSig = prevEntry
+          ? (prevEntry._sig || dashSessionRowsSig(prevEntry.status, prevEntry.docConfig, prevEntry.updatedAt, prevEntry.rows))
+          : '';
+        if (!prevEntry || prevSig !== nextSig || prevEntry.blindMask !== blindM) cacheChanged = true;
         _dash.cache.set(s.sessionId, {
           sessionId: s.sessionId,
           sheetName: s.sheetName || sheetName,
@@ -184,10 +229,12 @@ async function dashPollLiveUpdate() {
           rows: rowsArr,
           docConfig: docCfg,
           blindMask: blindM,
-          fromLocal: false
+          fromLocal: false,
+          _sig: nextSig
         });
       }
     }
+    if (!summaryChanged && !cacheChanged) return;
     _dash.lastLiveSyncAt = new Date().toISOString();
     dashInvalidateMemo();
     if (dashIsActivePage()) renderDashboard({ fromAsync: true });
@@ -295,12 +342,79 @@ function dashShouldHoldZone(el, isAsync) {
   return false;
 }
 
+function dashPreserveScrollOnAsyncUpdate(el, mutateFn) {
+  if (typeof window === 'undefined' || typeof document === 'undefined' || !el) {
+    mutateFn();
+    return;
+  }
+  const getScrollY = () => (window.scrollY !== undefined ? window.scrollY : ((document.documentElement && document.documentElement.scrollTop) || 0));
+  const winY = getScrollY();
+  if (winY <= 0) {
+    mutateFn();
+    return;
+  }
+  const zoneName = el.dataset && el.dataset.dashZone ? el.dataset.dashZone : '';
+  const elRect = typeof el.getBoundingClientRect === 'function' ? el.getBoundingClientRect() : null;
+  const isAboveViewport = !!(elRect && elRect.top < 0 && elRect.bottom <= 40);
+  const prevHeight = isAboveViewport ? (el.offsetHeight || 0) : 0;
+
+  let anchorKey = '';
+  let anchorTop = 0;
+  if (zoneName === 'results' && typeof el.querySelectorAll === 'function') {
+    const items = el.querySelectorAll('[data-dash-item]');
+    const vh = window.innerHeight || 900;
+    for (let i = 0; i < items.length; i++) {
+      const node = items[i];
+      if (!node || typeof node.getBoundingClientRect !== 'function') continue;
+      const r = node.getBoundingClientRect();
+      if (r.height > 0 && r.bottom > 0 && r.top < vh) {
+        anchorKey = (node.dataset && node.dataset.dashItem) || '';
+        anchorTop = r.top;
+        break;
+      }
+    }
+  }
+
+  mutateFn();
+
+  if (typeof window.scrollTo !== 'function') return;
+  if (anchorKey && typeof el.querySelectorAll === 'function') {
+    const items = el.querySelectorAll('[data-dash-item]');
+    for (let i = 0; i < items.length; i++) {
+      const node = items[i];
+      if (node && node.dataset && node.dataset.dashItem === anchorKey && typeof node.getBoundingClientRect === 'function') {
+        const r = node.getBoundingClientRect();
+        if (r.height > 0) {
+          const delta = Math.round(r.top - anchorTop);
+          if (delta !== 0) window.scrollTo(0, Math.max(0, winY + delta));
+          else if (Math.abs(getScrollY() - winY) > 2) window.scrollTo(0, winY);
+          return;
+        }
+      }
+    }
+  }
+  if (isAboveViewport) {
+    const heightDelta = (el.offsetHeight || 0) - prevHeight;
+    if (heightDelta !== 0) {
+      window.scrollTo(0, Math.max(0, winY + heightDelta));
+      return;
+    }
+  }
+  if (Math.abs(getScrollY() - winY) > 2) {
+    window.scrollTo(0, winY);
+  }
+}
+
 function dashSetZoneHtml(el, html, isAsync, checkHold) {
   if (!el) return;
   if (checkHold && dashShouldHoldZone(el, isAsync)) return;
   if (_dashZoneHtml.get(el) === html) return;
   _dashZoneHtml.set(el, html);
-  el.innerHTML = html;
+  if (isAsync) {
+    dashPreserveScrollOnAsyncUpdate(el, () => { el.innerHTML = html; });
+  } else {
+    el.innerHTML = html;
+  }
 }
 
 function dashInvalidateMemo() {
@@ -593,6 +707,8 @@ async function dashSelectWarehouse(sheetName) {
   _dash.expandedItems = new Set();
   _dash.expandedLocs = new Set();
   _dash.opsExpanded = false;
+  _dash.opsDetailOpen = false;
+  _dashLastSummarySig = '';
   _dash.limit = 100;
   _dash.mutProjection = null;
   _dash.mutations = [];
@@ -1339,6 +1455,9 @@ function dashHandleClick(el, kind) {
     dashUpdateFilter({ operator: curLow === opName.toLowerCase() ? '' : opName }, true);
   } else if (kind === 'toggleOpsExpand') {
     _dash.opsExpanded = !_dash.opsExpanded;
+    renderDashboard();
+  } else if (kind === 'toggleOpsDetail') {
+    _dash.opsDetailOpen = !_dash.opsDetailOpen;
     renderDashboard();
   }
 }
@@ -2292,57 +2411,114 @@ function dashCovStatusMeta(statusKey) {
   }
 }
 
+function dashFormatQtyHtml(val, unit, escFn) {
+  if (val === null || val === undefined || val === '') return '–';
+  const esc = escFn || escapeHtml;
+  const numTx = fmtNumId(val);
+  const rawU = unit ? String(unit).trim() : '';
+  const showInlineUnit = !!(rawU && !(typeof isAmbiguousUnit === 'function' ? isAmbiguousUnit(rawU) : /^\d/.test(rawU)));
+  return showInlineUnit ? `${numTx} <span class="dash-qty-unit">${esc(rawU)}</span>` : numTx;
+}
+
+function dashMetaSpansHtml(parts) {
+  return parts.filter(Boolean).map(p => `<span class="dash-meta-tok">${p}</span>`).join('');
+}
+
 function renderLevel3Html(loc, opts) {
   const esc = escapeHtml;
   const activeScopeMode = (opts && opts.activeScopeMode) || 'latest';
   const isBlind = !!(opts && opts.isBlind);
-  const recs = loc.countRecords || [];
-  if (!recs.length) {
+  const unit = (opts && opts.unit) || '';
+  const rawRecs = Array.isArray(loc.countRecords) ? loc.countRecords : [];
+  const detList = Array.isArray(loc.detailEntries) ? loc.detailEntries : [];
+  const uncountedDets = detList.filter(d => d && !d.hasCount);
+
+  if (!rawRecs.length && !uncountedDets.length) {
     return `<div class="dash-lvl3-empty">Belum ada catatan hitungan fisik untuk lokasi ini.</div>`;
   }
-  return `
-    <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan fisik ${esc(loc.lokasi)}">
-      <div class="dash-lvl3-head">
-        <span>Rincian Hitungan Fisik (${recs.length} catatan)</span>
-        <span class="tnum">Total lokasi: <b>${fmtNumId(loc.displayQty)}</b></span>
+
+  // Chronological order (#1 = first counted) so tag order matches field counting sequence
+  const recs = rawRecs.slice().sort((a, b) => {
+    const ta = a && a.ts ? String(a.ts) : '';
+    const tb = b && b.ts ? String(b.ts) : '';
+    if (ta && tb && ta !== tb) return ta.localeCompare(tb);
+    return String((a && a.tagNo) || '').localeCompare(String((b && b.tagNo) || ''), undefined, { numeric: true });
+  });
+  const totalLines = recs.length + uncountedDets.length;
+  const showIdx = totalLines > 1;
+  const headLabel = recs.length > 0
+    ? `Rincian ${esc(loc.lokasi)} (${recs.length} hitungan${uncountedDets.length ? `, ${uncountedDets.length} belum` : ''})`
+    : `Rincian ${esc(loc.lokasi)} (${uncountedDets.length} belum dihitung)`;
+
+  const recRowsHtml = recs.map((rec, idx) => {
+    const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
+    const titleParts = [
+      rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
+      rec.batch ? `Batch ${esc(rec.batch)}` : ''
+    ].filter(Boolean);
+    const metaParts = [
+      rec.op ? esc(rec.op) : '-',
+      timeStr ? esc(timeStr) : '',
+      rec.method ? esc(rec.method) : '',
+      activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
+    ].filter(Boolean);
+    return `<div class="dash-lvl3-rec">
+      <div class="dash-lvl3-rec-main">
+        <div class="dash-lvl3-op">
+          ${showIdx ? `<span class="dash-lvl3-num tnum">#${idx + 1}</span>` : ''}
+          <b>${titleParts.length ? dashMetaSpansHtml(titleParts) : esc(rec.op || '-')}</b>
+          ${rec.isUnsynced ? `<span class="dash-rec-flag is-warn">Belum sinkron</span>` : ''}
+          ${!isBlind && rec.recounted ? `<span class="dash-rec-flag is-ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
+        </div>
+        ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${dashMetaSpansHtml(titleParts.length ? metaParts : metaParts.slice(1))}</div>` : ''}
+        ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
       </div>
-      ${recs.map(rec => {
-        const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
-        const metaParts = [
-          rec.batch ? `Batch ${esc(rec.batch)}` : '',
-          rec.method ? esc(rec.method) : '',
-          rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
-          timeStr ? esc(timeStr) : '',
-          activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
-        ].filter(Boolean);
-        return `<div class="dash-lvl3-rec">
-          <div class="dash-lvl3-rec-main">
-            <div class="dash-lvl3-op">
-              <b>${esc(rec.op || '-')}</b>
-              ${rec.isUnsynced ? `<span class="dash-rec-flag is-warn">Belum sinkron</span>` : ''}
-              ${!isBlind && rec.recounted ? `<span class="dash-rec-flag is-ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
-            </div>
-            ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${metaParts.join(' · ')}</div>` : ''}
-            ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
-          </div>
-          <div class="dash-lvl3-qty tnum">${fmtNumId(rec.qty)}</div>
-        </div>`;
-      }).join('')}
+      <div class="dash-lvl3-qty tnum">${dashFormatQtyHtml(rec.qty, unit, esc)}</div>
+    </div>`;
+  }).join('');
+
+  const uncountedRowsHtml = uncountedDets.map((det, idx) => {
+    const titleParts = [
+      det.tagNo ? `Tag ${esc(det.tagNo)}` : '',
+      det.batch ? `Batch ${esc(det.batch)}` : 'Tanpa Batch'
+    ].filter(Boolean);
+    const sysPart = (!isBlind && det.sistem !== null && det.sistem !== undefined) ? `Sistem ${fmtNumId(det.sistem)}` : '';
+    return `<div class="dash-lvl3-rec is-pending">
+      <div class="dash-lvl3-rec-main">
+        <div class="dash-lvl3-op">
+          ${showIdx ? `<span class="dash-lvl3-num tnum">#${recs.length + idx + 1}</span>` : ''}
+          <b>${dashMetaSpansHtml(titleParts)}</b>
+          <span class="dash-rec-flag">Belum dihitung</span>
+        </div>
+        ${sysPart ? `<div class="dash-lvl3-meta tnum">${dashMetaSpansHtml([sysPart])}</div>` : ''}
+      </div>
+      <div class="dash-lvl3-qty is-idle tnum">–</div>
+    </div>`;
+  }).join('');
+
+  return `
+    <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan di ${esc(loc.lokasi)}">
+      <div class="dash-lvl3-head">
+        <span>${headLabel}</span>
+        ${totalLines > 1 ? `<span class="tnum">Total: <b>${dashFormatQtyHtml(loc.displayQty, unit, esc)}</b></span>` : ''}
+      </div>
+      ${recRowsHtml}
+      ${uncountedRowsHtml}
     </div>`;
 }
 
 function renderLevel2Html(it, opts) {
   const esc = escapeHtml;
-  const activeScopeMode = (opts && opts.activeScopeMode) || 'latest';
   const isBlind = !!(opts && opts.isBlind);
   const warehouseKey = (opts && opts.warehouseKey) || _dash.warehouseKey;
   const locs = it.locations || [];
+  const locOpts = { ...opts, unit: it.unit || '' };
   return `
     <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
       <div class="dash-lvl2-head">
         <div class="dash-lvl2-head-info">
           <b>Distribusi Lokasi (${locs.length} rak)</b>
-          <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`}</b></span>
+          <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : dashFormatQtyHtml(it.displayQty, it.unit, esc)}</b></span>
           ${it.spesifikasi ? `<div class="dash-lvl2-spek">${esc(it.kode)} · ${esc(it.nama)} — <b>${esc(it.spesifikasi)}</b></div>` : ''}
         </div>
         <div class="dash-lvl2-acts">
@@ -2355,37 +2531,33 @@ function renderLevel2Html(it, opts) {
           const locOpen = _dash.expandedLocs.has(loc.compositeKey);
           const stMeta = dashCovStatusMeta(loc.locStatus);
           const recCount = loc.countRecords ? loc.countRecords.length : 0;
-          const qtyTx = loc.displayQty === null ? '–' : `${fmtNumId(loc.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
+          const detList = Array.isArray(loc.detailEntries) ? loc.detailEntries : [];
+          const pendingDetCount = detList.filter(d => d && !d.hasCount).length;
+          const qtyTx = dashFormatQtyHtml(loc.displayQty, it.unit, esc);
           const flags = [];
-          if (loc.batchlessCovered) flags.push('Master tanpa batch (digabung ke total barang)');
-          if (loc.rakAdded && !loc.hasBatchlessMaster) flags.push('Temuan lokasi baru');
+          if (loc.batchlessCovered) flags.push('Tanpa batch master');
+          if (loc.rakAdded && !loc.hasBatchlessMaster) flags.push('Lokasi baru');
           if (loc.movedFrom && loc.movedFrom !== loc.lokasi) flags.push(`Asal ${esc(loc.movedFrom)}`);
           if (loc.hasUnsynced) flags.push('Belum sinkron');
-          const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.batchlessCovered ? 'Dihitung di batch/rak lain' : (loc.locCountedRows > 0 ? '-' : 'Belum ada operator'));
+          const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.batchlessCovered ? 'Dihitung di rak lain' : (loc.locCountedRows > 0 ? '-' : 'Belum dihitung'));
           const timeTx = loc.lastCountedAt ? (fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
-          const detList = Array.isArray(loc.detailEntries) ? loc.detailEntries : [];
-          const showSplitItems = detList.length > 1;
-          const batchLines = (!showSplitItems && (loc.batches.length > 1 || (loc.batches.length === 1 && loc.batches[0].batch)))
-            ? loc.batches.map(b => `${b.batch ? `Batch ${esc(b.batch)}` : 'Tanpa Batch'}: ${b.hasCount ? fmtNumId(b.qty) : 'Belum'}`).join(' · ')
-            : '';
-          const unitSuffix = it.unit ? ' ' + esc(it.unit) : '';
-          const splitItemsHtml = showSplitItems ? `<div class="dash-lvl2-items tnum">${detList.map((det, dIdx) => {
-            const detParts = [
-              `#${dIdx + 1}`,
-              det.batch ? `Batch ${esc(det.batch)}` : 'Tanpa Batch',
-              det.tagNo ? `Tag ${esc(det.tagNo)}` : '',
-              det.op ? esc(det.op) : '',
-              (!isBlind && loc.locTotalRows > 1 && det.sistem !== null && det.sistem !== undefined) ? `Sistem ${fmtNumId(det.sistem)}` : ''
-            ].filter(Boolean).join(' · ');
-            const detQty = det.hasCount ? `${fmtNumId(det.qty)}${unitSuffix}` : 'Belum';
-            return `<div class="dash-lvl2-item-line"><span class="dash-lvl2-item-meta">${detParts}</span><span class="dash-lvl2-item-qty${det.hasCount ? '' : ' is-idle'}">${detQty}</span></div>`;
-          }).join('')}</div>` : '';
-          const metaLine = [
+          const tagSummary = loc.tags.length === 1
+            ? `Tag ${esc(loc.tags[0])}`
+            : (loc.tags.length > 1 ? `${loc.tags.length} tag` : '');
+          const batchSummary = loc.batches.length === 1 && loc.batches[0].batch
+            ? `Batch ${esc(loc.batches[0].batch)}`
+            : (loc.batches.length > 1 ? `${loc.batches.length} batch` : '');
+          const countSummary = recCount > 1
+            ? `${recCount} hitungan`
+            : (pendingDetCount > 0 && recCount > 0 ? `${recCount} selesai · ${pendingDetCount} belum` : '');
+          const metaParts = [
             esc(opTx),
             timeTx ? esc(timeTx) : '',
-            loc.tags.length ? `Tag ${esc(loc.tags.join(', '))}` : '',
+            countSummary,
+            tagSummary,
+            batchSummary,
             ...flags.map(x => `<span class="dash-flag-inline">${x}</span>`)
-          ].filter(Boolean).join(' · ');
+          ].filter(Boolean);
 
           return `<div class="dash-lvl2-loc ${locOpen ? 'is-open' : ''}" data-dash-loc="${esc(loc.compositeKey)}">
             <button type="button" class="dash-lvl2-row-btn" data-act="dash-click" data-kind="toggleLoc" data-val="${esc(loc.compositeKey)}" aria-expanded="${locOpen ? 'true' : 'false'}">
@@ -2394,15 +2566,12 @@ function renderLevel2Html(it, opts) {
                 <div class="dash-lvl2-loc-top">
                   <span class="dash-lvl2-loc-name">${esc(loc.lokasi)}</span>
                   <span class="dash-loc-st is-${stMeta.cls}">${esc(stMeta.short)}</span>
-                  <span class="dash-lvl2-recs tnum">· ${recCount} catatan</span>
                 </div>
-                ${splitItemsHtml}
-                ${batchLines ? `<div class="dash-lvl2-batch tnum">${batchLines}</div>` : ''}
-                <div class="dash-lvl2-meta tnum">${metaLine}</div>
+                <div class="dash-lvl2-meta tnum">${dashMetaSpansHtml(metaParts)}</div>
               </div>
               <div class="dash-lvl2-loc-qty tnum ${loc.locStatus === 'NOT_COUNTED' ? 'is-idle' : (loc.locStatus === 'COUNTED_ZERO' ? 'is-zero' : '')}">${qtyTx}</div>
             </button>
-            ${locOpen ? renderLevel3Html(loc, opts) : ''}
+            ${locOpen ? renderLevel3Html(loc, locOpts) : ''}
           </div>`;
         }).join('')}
       </div>
@@ -2777,9 +2946,10 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
   const maxTx = Math.max(1, ...list.map(x => Number(x.txCount) || Number(x.itemCount) || 0));
   const limit = 6;
   const isExpanded = !!_dash.opsExpanded;
+  const isAllDetailOpen = !!_dash.opsDetailOpen;
   const visible = (!isExpanded && list.length > limit) ? list.slice(0, limit) : list;
   const syncTime = _dash.lastLiveSyncAt ? fmtShortTime(_dash.lastLiveSyncAt) : '';
-  const opRenderSig = scopePrefix + '|' + selectedOpLow + '|' + (isExpanded ? '1' : '0') + '|' + (isLive ? '1' : '0') + '|' + syncTime;
+  const opRenderSig = scopePrefix + '|' + selectedOpLow + '|' + (isExpanded ? '1' : '0') + '|' + (isAllDetailOpen ? '1' : '0') + '|' + (isLive ? '1' : '0') + '|' + syncTime;
 
   const nextSeen = new Set();
   const cardsHtml = visible.map((op, idx) => {
@@ -2800,10 +2970,12 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
 
     const isMe = !!(myLow && dashNorm(op.name) === myLow);
     const isSelected = !!(selectedOpLow && dashNorm(op.name) === selectedOpLow);
+    const isDetailOpen = isAllDetailOpen || isSelected;
     const sharePct = m.totalTx > 0 ? Math.round((txVal / m.totalTx) * 100) : 0;
     const barPct = txVal > 0 ? Math.max(8, Math.min(100, Math.round((txVal / maxTx) * 100))) : 0;
     const hasPace = !!(op.avgPerItemLabel && op.avgPerItemLabel !== '–');
     const paceDisp = hasPace ? `~${op.avgPerItemLabel}` : '–';
+    const roleLabel = op.activeNow ? 'Online aktif' : (isLive ? 'Tercatat di sesi' : 'Petugas STO');
     const footLeft = op.rakPreview ? `${itemVal} item · ${op.rakPreview}` : `${itemVal} item unik`;
     const footRight = op.activeMs > 0
       ? `Durasi ${op.activeLabel}`
@@ -2811,6 +2983,7 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
 
     const cardCls = [
       'dash-op-card',
+      isDetailOpen ? 'is-detail-open' : 'is-compact',
       isSelected ? 'is-selected' : '',
       isMe ? 'is-me' : '',
       op.activeNow ? 'is-active-now' : '',
@@ -2818,46 +2991,58 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
       isBumped ? 'is-bumped' : ''
     ].filter(Boolean).join(' ');
 
+    const detailHtml = isDetailOpen ? `
+        <div class="dash-op-detail">
+          <div class="dash-op-detail-meta tnum">
+            <span>${esc(roleLabel)}</span>
+            <span aria-hidden="true">·</span>
+            <span>Porsi <b>${sharePct}%</b></span>
+            ${isSelected ? '<span aria-hidden="true">·</span><span class="dash-op-filter-note">Filter aktif</span>' : ''}
+          </div>
+          <div class="dash-op-metrics tnum">
+            <div class="dash-op-metric">
+              <b>${fmtNumId(txVal)}</b>
+              <span>Transaksi</span>
+            </div>
+            <div class="dash-op-metric">
+              <b>${fmtNumId(rakVal)}</b>
+              <span>Rak Dihitung</span>
+            </div>
+            <div class="dash-op-metric is-pace${hasPace ? ' has-val' : ''}">
+              <b>${esc(paceDisp)}</b>
+              <span>Rata² / Item</span>
+            </div>
+          </div>
+          <div class="dash-op-foot tnum">
+            <span class="dash-op-foot-l">${esc(footLeft)}</span>
+            <span class="dash-op-foot-r">${esc(footRight)}</span>
+          </div>
+        </div>` : '';
+
     return `
       <button type="button" class="${cardCls}" style="--op-delay:${Math.min(idx, 7) * 55}ms"
         data-act="dash-click" data-kind="toggleOperatorCard" data-val="${esc(op.name)}"
         aria-pressed="${isSelected ? 'true' : 'false'}"
-        title="Filter item berdasarkan petugas ${esc(op.name)}">
-        <div class="dash-op-head">
-          <div class="dash-op-ident">
-            <span class="dash-op-avatar${isMe ? ' is-me' : ''}" aria-hidden="true">${esc(op.initials)}</span>
-            <div class="dash-op-title-wrap">
-              <div class="dash-op-name-row">
-                ${op.activeNow ? '<span class="dash-op-live-dot" title="Sedang aktif" aria-hidden="true"></span>' : ''}
-                <span class="dash-op-name">${esc(op.name)}</span>
-                ${isMe ? '<span class="dash-op-tag is-me">Anda</span>' : ''}
-              </div>
-              <div class="dash-op-role">${op.activeNow ? 'Online aktif' : (isLive ? 'Tercatat di sesi' : 'Petugas STO')}</div>
-            </div>
+        aria-expanded="${isDetailOpen ? 'true' : 'false'}"
+        title="${isDetailOpen ? 'Tutup detail dan reset filter' : 'Ketuk kartu untuk filter &amp; detail petugas'} ${esc(op.name)}">
+        <div class="dash-op-summary">
+          <div class="dash-op-name-row">
+            ${op.activeNow ? '<span class="dash-op-live-dot" title="Sedang aktif" aria-hidden="true"></span>' : ''}
+            <span class="dash-op-name">${esc(op.name)}</span>
+            ${isMe ? '<span class="dash-op-tag-text">Anda</span>' : ''}
           </div>
-          <span class="dash-op-share tnum">${sharePct}%</span>
-        </div>
-        <div class="dash-op-metrics tnum">
-          <div class="dash-op-metric">
-            <b class="dash-op-num-val" data-from="${txFrom}" data-to="${txVal}">${fmtNumId(txVal)}</b>
-            <span>Transaksi</span>
-          </div>
-          <div class="dash-op-metric">
-            <b class="dash-op-num-val" data-from="${rakFrom}" data-to="${rakVal}">${fmtNumId(rakVal)}</b>
-            <span>Rak Dihitung</span>
-          </div>
-          <div class="dash-op-metric is-pace${hasPace ? ' has-val' : ''}">
-            <b>${esc(paceDisp)}</b>
-            <span>Rata² / Item</span>
+          <div class="dash-op-inline-stats tnum">
+            <span><b class="dash-op-num-val" data-from="${txFrom}" data-to="${txVal}">${fmtNumId(txVal)}</b> tx</span>
+            <span class="dash-op-sep" aria-hidden="true">·</span>
+            <span><b class="dash-op-num-val" data-from="${rakFrom}" data-to="${rakVal}">${fmtNumId(rakVal)}</b> rak</span>
+            ${hasPace ? `<span class="dash-op-sep" aria-hidden="true">·</span><span class="dash-op-pace-inline">${esc(paceDisp)}</span>` : ''}
+            <span class="dash-op-chev" aria-hidden="true">▾</span>
           </div>
         </div>
         <div class="dash-op-bar" aria-hidden="true">
           <div class="dash-op-bar-fill${(isLive && txVal > 0) ? ' is-live' : ''}${isMe ? ' is-me' : ''}" style="width:${barPct}%"></div>
         </div>
-        <div class="dash-op-foot tnum">
-          <span class="dash-op-foot-l">${esc(footLeft)}</span>
-          <span class="dash-op-foot-r">${esc(footRight)}</span>
-        </div>
+        ${detailHtml}
       </button>`;
   }).join('');
 
@@ -2871,17 +3056,18 @@ function dashBuildOperatorCardsHtml(opStatModel, opts) {
     : '';
 
   return `
-    <section class="dash-ops-panel" role="region" aria-label="Aktivitas petugas real-time">
+    <section class="dash-ops-panel${isAllDetailOpen ? ' is-all-detail' : ''}" role="region" aria-label="Aktivitas petugas real-time">
       <div class="dash-ops-panel-head">
         <div class="dash-ops-panel-title-wrap">
           <div class="dash-ops-panel-title">
             ${isLive ? '<span class="dash-op-live-dot" aria-hidden="true"></span>' : ''}
             <span>${isLive ? 'Aktivitas Petugas Real-Time' : 'Ringkasan Aktivitas Petugas'}</span>
           </div>
-          <div class="dash-ops-panel-sub tnum"><b>${list.length}</b> petugas · <b>${fmtNumId(m.totalTx)}</b> transaksi · <b>${fmtNumId(m.totalRaks)}</b> rak${syncTime ? ` · Update ${esc(syncTime)}` : ''} · Ketuk kartu untuk filter</div>
+          <div class="dash-ops-panel-sub tnum"><b>${list.length}</b> petugas · <b>${fmtNumId(m.totalTx)}</b> tx · <b>${fmtNumId(m.totalRaks)}</b> rak${syncTime ? ` · ${esc(syncTime)}` : ''}</div>
         </div>
         <div class="dash-ops-panel-acts">
-          ${isLive ? `<span class="dash-ops-live-badge"><span class="dash-op-live-dot" aria-hidden="true"></span>Real-time · 15 dtk</span>` : ''}
+          ${isLive ? '<span class="dash-ops-live-label">Live · 15 dtk</span>' : ''}
+          <button type="button" class="dash-row-btn dash-ops-detail-btn${isAllDetailOpen ? ' is-open' : ''}" data-act="dash-click" data-kind="toggleOpsDetail" aria-expanded="${isAllDetailOpen ? 'true' : 'false'}">${isAllDetailOpen ? 'Ringkas' : 'Detail'}</button>
           ${selectedOpLow ? `<button type="button" class="dash-row-btn" data-act="dash-click" data-kind="clearFilterKey" data-val="operator">Semua Petugas</button>` : ''}
         </div>
       </div>
@@ -3586,8 +3772,11 @@ function renderDashboard(renderOpts) {
     else if (it.batches[0]) parts.push(`<span>Batch ${esc(it.batches[0])}</span>`);
     if (it.tags && it.tags.length) parts.push(`<span class="tnum">${it.tags.length} tag</span>`);
     if (it.isNewItem) parts.push(`<span class="is-info">Item baru</span>`);
-    if (it.rakAddedCount) parts.push(`<span class="is-warn tnum">${it.rakAddedCount} temuan rak</span>`);
-    return parts.length ? `<div class="dash-meta-inline">${parts.join(' · ')}</div>` : '';
+    else if (it.rakAddedCount) parts.push(`<span class="is-warn tnum">${it.rakAddedCount} lokasi baru</span>`);
+    if (it.unit && typeof isAmbiguousUnit === 'function' && isAmbiguousUnit(it.unit)) {
+      parts.push(`<span class="is-warn">Satuan: ${esc(it.unit)}</span>`);
+    }
+    return parts.length ? `<div class="dash-meta-inline">${dashMetaSpansHtml(parts)}</div>` : '';
   };
 
   const showSysCols = !isBlind;
@@ -3611,7 +3800,7 @@ function renderDashboard(renderOpts) {
         ${shownItems.map((it, idx) => {
           const isOpen = _dash.expandedItems.has(it.itemKey);
           const stMeta = dashCovStatusMeta(it.itemStatus);
-          const qtyDisp = it.displayQty === null ? '–' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
+          const qtyDisp = dashFormatQtyHtml(it.displayQty, it.unit, esc);
           const qtyNumDisp = it.displayQty === null ? '–' : fmtNumId(it.displayQty);
           const locPreview = it.locations.slice(0, 3).map(l => esc(l.lokasi)).join(', ') + (it.locations.length > 3 ? ` (+${it.locations.length - 3})` : '');
           const metaPillsHtml = buildItemMetaPills(it);
@@ -3684,7 +3873,7 @@ function renderDashboard(renderOpts) {
   const mobileOpHtml = shownItems.length ? shownItems.map(it => {
     const isOpen = _dash.expandedItems.has(it.itemKey);
     const stMeta = dashCovStatusMeta(it.itemStatus);
-    const qtyDisp = it.displayQty === null ? '–' : `${fmtNumId(it.displayQty)}${it.unit ? ' ' + esc(it.unit) : ''}`;
+    const qtyDisp = dashFormatQtyHtml(it.displayQty, it.unit, esc);
     const locPreview = it.locations.slice(0, 3).map(l => esc(l.lokasi)).join(', ') + (it.locations.length > 3 ? ` (+${it.locations.length - 3})` : '');
     const opSub = it.operators.length ? it.operators.slice(0, 2).join(', ') + (it.operators.length > 2 ? ` +${it.operators.length - 2}` : '') : (it.countedBins > 0 ? '-' : 'Belum dihitung');
     const timeDisp = it.lastCountedAt ? (fmtShortTime(it.lastCountedAt) || fmtTs(it.lastCountedAt)) : '';

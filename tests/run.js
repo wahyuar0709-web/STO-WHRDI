@@ -4454,7 +4454,9 @@ async function main() {
         const auditItems = buildStoAuditData(appState.rows, { warehouseName: 'Gudang Sep', sheetName: 'Gudang_Sep', status: 'final', operator: 'budi' }).items;
         const model = dashBuildOperationalModel(auditItems.map((it, idx) => ({ ...it, _rawRow: appState.rows[idx], sessionId: 'S-SEP-1', sessionStatus: 'final' })), { blindContext: false });
         const item = model.items[0];
+        _dash.expandedLocs.add(item.locations[0].compositeKey);
         const lvl2Html = renderLevel2Html(item, { blind: false, useSelisih: false, useCountPct: false });
+        _dash.expandedLocs.delete(item.locations[0].compositeKey);
 
         renderStoAuditReport('sd-body', appState.rows, { warehouseName: 'Gudang Sep', sheetName: 'Gudang_Sep', status: 'final' }, {});
         const skuKey = buildStoAuditData(appState.rows, { status: 'final' }).itemSummaries[0].key;
@@ -4482,7 +4484,8 @@ async function main() {
     assert.strictEqual(soloRes.ira.ira, 100, 'IRA gabungan untuk Kode+Batch+Lokasi yang sama tetap 100%');
     assert.strictEqual(soloRes.detailCount, 2, 'Dashboard Level 2 menyimpan 2 rincian item terpisah');
     assert.deepStrictEqual(Array.from(soloRes.detailQtys), [40, 60]);
-    assert.ok(soloRes.lvl2Html.includes('dash-lvl2-items') && soloRes.lvl2Html.includes('40 Pcs') && soloRes.lvl2Html.includes('60 Pcs'), 'Dashboard Level 2 wajib menampilkan rincian QTY per item');
+    assert.ok(!soloRes.lvl2Html.includes('dash-lvl2-items'), 'Tidak boleh ada daftar ganda #1..#N di Level 2 di atas Level 3');
+    assert.ok(soloRes.lvl2Html.includes('dash-lvl3-list') && soloRes.lvl2Html.includes('40 <span class="dash-qty-unit">Pcs</span>') && soloRes.lvl2Html.includes('60 <span class="dash-qty-unit">Pcs</span>'), 'Rincian tunggal Level 3 wajib menampilkan setiap QTY terpisah saat rak dibuka');
     assert.ok(soloRes.rptHtml.includes('Item #1/2') && soloRes.rptHtml.includes('Item #2/2') && soloRes.rptHtml.includes('40 Pcs') && soloRes.rptHtml.includes('60 Pcs'), 'Drawer Laporan STO wajib menampilkan tiap baris item terpisah');
 
     // 3. Shared Mode Jalan: same operator adds 2 pallets (40 + 60) at identical Code+Batch+Lokasi
@@ -5193,18 +5196,23 @@ async function main() {
         appState.auth.role = 'admin';
         renderDashboard();
 
-        // Click Dewa card -> sets operator filter & keeps all cards visible with Dewa selected
+        // Click Dewa card -> sets operator filter, expands Dewa detail, keeps other cards compact
         dashHandleClick({ dataset: { val: 'Dewa' } }, 'toggleOperatorCard');
         const opFilterAfterClick = _dash.f.operator;
         const filteredRowsCount = _dash.lastFilteredOpItems.length;
         const htmlSelected = document.getElementById('dashboard-root').innerHTML;
 
-        // Clear filter back & toggle expand -> Kendro appears
+        // Clear filter back -> toggle all details via header Detail button
         dashHandleClick({ dataset: { val: 'Dewa' } }, 'toggleOperatorCard');
+        dashHandleClick({ dataset: {} }, 'toggleOpsDetail');
+        const htmlAllDetail = document.getElementById('dashboard-root').innerHTML;
+        dashHandleClick({ dataset: {} }, 'toggleOpsDetail');
+
+        // Toggle expand -> Kendro appears
         dashHandleClick({ dataset: {} }, 'toggleOpsExpand');
         const htmlExpanded = document.getElementById('dashboard-root').innerHTML;
 
-        return { prevM, walkExcluded, html1, htmlOpBlind, opFilterAfterClick, filteredRowsCount, htmlSelected, htmlExpanded };
+        return { prevM, walkExcluded, html1, htmlOpBlind, opFilterAfterClick, filteredRowsCount, htmlSelected, htmlAllDetail, htmlExpanded };
       })()
     `, ctx);
 
@@ -5213,15 +5221,18 @@ async function main() {
     assert.strictEqual(unitRes.walkExcluded.list[0].txCount, 1, 'Row walk auto-zeroed (isWalkInferred) tidak boleh dihitung sebagai transaksi operator');
     assert.strictEqual(unitRes.walkExcluded.list[0].rakCount, 1);
 
-    const opsPanel1 = unitRes.html1.slice(unitRes.html1.indexOf('class="dash-ops-panel"'), unitRes.html1.indexOf('</section>'));
-    const opsPanelExpanded = unitRes.htmlExpanded.slice(unitRes.htmlExpanded.indexOf('class="dash-ops-panel"'), unitRes.htmlExpanded.indexOf('</section>'));
+    const opsPanel1 = unitRes.html1.slice(unitRes.html1.indexOf('class="dash-ops-panel'), unitRes.html1.indexOf('</section>'));
+    const opsPanelAllDetail = unitRes.htmlAllDetail.slice(unitRes.htmlAllDetail.indexOf('class="dash-ops-panel'), unitRes.htmlAllDetail.indexOf('</section>'));
+    const opsPanelExpanded = unitRes.htmlExpanded.slice(unitRes.htmlExpanded.indexOf('class="dash-ops-panel'), unitRes.htmlExpanded.indexOf('</section>'));
     assert.ok(opsPanel1.includes('dash-ops-panel'));
     assert.ok(opsPanel1.includes('Aktivitas Petugas Real-Time'));
-    assert.ok(opsPanel1.includes('dash-op-card is-me is-active-now is-entering'));
+    assert.ok(opsPanel1.includes('dash-op-card is-compact is-me is-active-now is-entering'));
     assert.ok(opsPanel1.includes('dash-op-bar-fill is-live is-me'));
-    assert.ok(opsPanel1.includes('<span>Transaksi</span>'));
-    assert.ok(opsPanel1.includes('<span>Rak Dihitung</span>'));
-    assert.ok(opsPanel1.includes('<span>Rata² / Item</span>'));
+    assert.ok(!opsPanel1.includes('dash-op-detail'), 'Tampilan default harus ringkas tanpa detail sebelum diklik');
+    assert.ok(!opsPanel1.includes('<span>Transaksi</span>'), 'Label detail Transaksi hanya tampil setelah diklik');
+    assert.ok(!opsPanel1.includes('<span>Rak Dihitung</span>'), 'Label detail Rak Dihitung hanya tampil setelah diklik');
+    assert.ok(!opsPanel1.includes('<span>Rata² / Item</span>'), 'Label detail Rata² / Item hanya tampil setelah diklik');
+    assert.ok(opsPanel1.includes('toggleOpsDetail'), 'Tombol Detail harus tersedia untuk membuka seluruh detail');
     assert.ok(opsPanel1.includes('(+2 lainnya)'), 'Lebih dari 6 petugas wajib dilipat dengan tombol Lihat semua');
     assert.ok(!opsPanel1.includes('Kendro'), 'Petugas ke-7 belum tampil sebelum expand');
     assert.ok(!opsPanel1.includes('999'), 'Nilai sistem tidak boleh bocor ke kartu saat Mode Blind Count');
@@ -5230,8 +5241,13 @@ async function main() {
 
     assert.strictEqual(unitRes.opFilterAfterClick, 'Dewa');
     assert.strictEqual(unitRes.filteredRowsCount, 1);
-    assert.ok(unitRes.htmlSelected.includes('dash-op-card is-selected is-active-now'), 'Kartu petugas terpilih wajib ditandai is-selected');
+    assert.ok(unitRes.htmlSelected.includes('dash-op-card is-detail-open is-selected is-active-now'), 'Kartu petugas terpilih wajib membuka detail dan ditandai is-selected');
+    assert.ok(unitRes.htmlSelected.includes('<span>Transaksi</span>') && unitRes.htmlSelected.includes('<span>Rak Dihitung</span>') && unitRes.htmlSelected.includes('<span>Rata² / Item</span>'), 'Detail metrik lengkap harus muncul saat kartu diklik');
+    assert.ok(unitRes.htmlSelected.includes('Filter aktif'), 'Indikator filter aktif muncul pada detail kartu terpilih');
     assert.ok(unitRes.htmlSelected.includes('>Satria<'), 'Kartu petugas lain tetap terlihat agar operator bisa pindah filter');
+
+    assert.ok(opsPanelAllDetail.includes('is-all-detail') && opsPanelAllDetail.includes('>Ringkas<'), 'Tombol header Detail membuka semua detail dan berganti label Ringkas');
+    assert.ok(opsPanelAllDetail.includes('dash-op-detail') && opsPanelAllDetail.includes('Porsi '));
 
     assert.ok(opsPanelExpanded.includes('Kendro'));
     assert.ok(opsPanelExpanded.includes('Tampilkan lebih ringkas'));
@@ -5241,6 +5257,7 @@ async function main() {
     vm.runInContext(`
       _dash.cache.clear();
       _dash.opsExpanded = false;
+      _dash.opsDetailOpen = false;
       _dashOpSeenKeys.clear();
       _dashOpPrevVals.clear();
       dashInvalidateMemo();
@@ -6590,6 +6607,262 @@ async function main() {
     assert.ok(mWrap.includes('dash-lvl3-rec'), 'Catatan Level 3 tetap ter-render saat dibuka');
     assert.ok(!res.blindHtml.includes('Sistem &amp; Selisih'), 'Mode Blind Count operator tidak boleh menampilkan Sistem & Selisih');
     assert.ok(!res.blindHtml.includes('stokSistem'), 'Data mentah sistem tidak bocor ke HTML mobile');
+  });
+
+  await test('Reg-42 (Smooth Live Poll & Scroll Anchor Preservation): skip no-op re-renders & keep item scroll pinned', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('dashboard-root', 'div');
+    const dashPage = ensureEl('page-dashboard', 'div');
+    dashPage.classList.add('active');
+    ensureEl('home-live-list', 'div');
+    ensureEl('wk-log', 'div');
+
+    let renderCalls = 0;
+    const origFetchRows = {
+      sessionId: 'SH-SMOOTH-1',
+      status: 'shared',
+      updatedAt: '2026-06-01T10:00:00.000Z',
+      docConfig: { blindCount: false },
+      rows: [
+        { 'Material Code': 'S-1', 'Material Name': 'Item 1', Lokasi: 'R1', stokSistem: 10, stokFisik: 10, operators: [{ op: 'Sari', qty: 10, ts: '2026-06-01T10:00:00.000Z' }] },
+        { 'Material Code': 'S-2', 'Material Name': 'Item 2', Lokasi: 'R2', stokSistem: 5, stokFisik: 5, operators: [{ op: 'Sari', qty: 5, ts: '2026-06-01T10:00:05.000Z' }] }
+      ]
+    };
+
+    ctx.callApi = async (action) => {
+      if (action === 'listGroupSessions') {
+        return {
+          ok: true,
+          sessions: [{
+            sessionId: 'SH-SMOOTH-1',
+            sheetName: 'WH_SMOOTH',
+            status: 'shared',
+            operator: 'Sari',
+            updatedAt: '2026-06-01T10:00:00.000Z',
+            activeNow: 1,
+            stats: { total: 2, counted: 2, match: 2, over: 0, short: 0, ira: 100 },
+            operatorStats: [{ name: 'Sari', txCount: 2, rakCount: 2, itemCount: 2, activeNow: true, avgPerItemLabel: '5 dtk' }]
+          }]
+        };
+      }
+      if (action === 'loadSession') return { ok: true, ...origFetchRows };
+      return { ok: true };
+    };
+
+    vm.runInContext(`
+      appState.auth = { token: 't', username: 'Admin', role: 'admin' };
+      appState.config = { cloudSyncUrl: 'https://script.google.com/macros/s/test/exec', tolerancePercent: 0 };
+      appState.accounts = [{ id: 'acc-sm', name: 'WH Smooth', sheetName: 'WH_SMOOTH' }];
+      _dash.warehouseKey = 'WH_SMOOTH';
+      _dash.sessions = [];
+      _dash.cache.clear();
+      _dashLastSummarySig = '';
+      const _origRenderDash = renderDashboard;
+      renderDashboard = (opts) => {
+        globalThis.__smoothRenderCalls = (globalThis.__smoothRenderCalls || 0) + 1;
+        return _origRenderDash(opts);
+      };
+    `, ctx);
+
+    await ctx.dashPollLiveUpdate();
+    const afterFirstPoll = vm.runInContext(`globalThis.__smoothRenderCalls || 0`, ctx);
+    await ctx.dashPollLiveUpdate(); // Identical summary & rows -> must NOT re-render
+    const afterNoOpPoll = vm.runInContext(`globalThis.__smoothRenderCalls || 0`, ctx);
+    assert.strictEqual(afterFirstPoll, 1, 'Poll pertama harus me-render data baru sekali');
+    assert.strictEqual(afterNoOpPoll, 1, 'Poll identik tanpa perubahan data tidak boleh memicu render ulang DOM');
+
+    // Scroll anchor preservation check on async zone update
+    const scrollRes = vm.runInContext(`
+      (() => {
+        let scrollYVal = 420;
+        let scrolledTo = null;
+        window.scrollY = scrollYVal;
+        window.innerHeight = 800;
+        window.scrollTo = (x, y) => { scrollYVal = y; window.scrollY = y; scrolledTo = y; };
+        let phase = 'before';
+        const makeItem = (key, topBefore, topAfter) => ({
+          dataset: { dashItem: key },
+          getBoundingClientRect: () => ({
+            top: phase === 'before' ? topBefore : topAfter,
+            bottom: (phase === 'before' ? topBefore : topAfter) + 90,
+            height: 90
+          })
+        });
+        const itemsBefore = [makeItem('I-1', -200, -160), makeItem('I-2', -80, -40), makeItem('I-3', 100, 140)];
+        const itemsAfter = [makeItem('I-1', -200, -160), makeItem('I-2', -80, -40), makeItem('I-3', 100, 140)];
+        const el = {
+          dataset: { dashZone: 'results' },
+          offsetHeight: 900,
+          getBoundingClientRect: () => ({ top: 20, bottom: 920, height: 900 }),
+          querySelectorAll: () => (phase === 'before' ? itemsBefore : itemsAfter),
+          innerHTML: ''
+        };
+        dashPreserveScrollOnAsyncUpdate(el, () => { phase = 'after'; el.innerHTML = '<div>updated</div>'; });
+        return { scrollYVal, scrolledTo };
+      })()
+    `, ctx);
+    assert.strictEqual(scrollRes.scrollYVal, 460, 'Posisi scroll harus dikompensasi +40px mengikuti pergeseran Item 3 agar tampilan tidak loncat');
+
+    // Verify Beranda live list skips redundant innerHTML write
+    const homeWriteCount = vm.runInContext(`
+      (() => {
+        const box = document.getElementById('home-live-list');
+        let writes = 0;
+        let val = '';
+        Object.defineProperty(box, 'innerHTML', {
+          get() { return val; },
+          set(v) { writes++; val = v; }
+        });
+        const sample = [{ sessionId: 'H1', sheetName: 'WH', status: 'shared', operator: 'Sari', updatedAt: '2026-06-01T10:00:00.000Z', stats: { total: 10, counted: 5, match: 5, over: 0, short: 0, ira: 100 } }];
+        renderHomeLiveList(sample);
+        renderHomeLiveList(sample);
+        return writes;
+      })()
+    `, ctx);
+    assert.strictEqual(homeWriteCount, 1, 'renderHomeLiveList tidak boleh menulis ulang innerHTML jika HTML identik');
+
+    // Verify static guards exist in source files
+    const sampSrc = fs.readFileSync(path.join(ROOT, 'js', 'features', 'sampling.js'), 'utf8');
+    const appSrc = fs.readFileSync(path.join(ROOT, 'js', 'features', 'app.js'), 'utf8');
+    assert.ok(sampSrc.includes('_wkLogLastHtml.get(box) === html'), 'renderWalkLog harus melewati rewrite identik');
+    assert.ok(sampSrc.includes('_shBarLastHtml.get(el) === nextBarHtml'), 'shRenderBar harus melewati rewrite identik');
+    assert.ok(appSrc.includes('if (nextSig !== prevSig && appState.rows && appState.rows.length) renderSamplingList()'), 'syncServerConfig tidak boleh me-render ulang list jika config tidak berubah');
+    void renderCalls;
+  });
+
+  await test('Reg-43 (Field Readability & Ambiguous Unit Separation): avoid "10.000 450" & deduplicate L1-L2-L3 details', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('dashboard-root', 'div');
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Admin', role: 'admin' };
+        appState.accounts = [{ id: 'a1', name: 'STO-WHRDI', sheetName: 'WHRDI' }];
+        _dash.warehouseKey = 'WHRDI';
+        _dash.sessions = [{
+          sessionId: 'SH-R43', sheetName: 'WHRDI', status: 'shared', operator: 'Satria',
+          dateKey: '2026-12-19', updatedAt: '2026-12-19T02:43:00.000Z',
+          docConfig: { blindCount: false }
+        }];
+        _dash.cache.set('SH-R43', {
+          sessionId: 'SH-R43', sheetName: 'WHRDI', status: 'shared', operator: 'Satria',
+          dateKey: '2026-12-19', updatedAt: '2026-12-19T02:43:00.000Z',
+          docConfig: { blindCount: false },
+          rows: [
+            {
+              'Material Code': '10141712',
+              'Material Name': 'Taizhou Guo Xuan Machinery Co , Ltd',
+              'Spesifikasi': '5*300',
+              'Batch': '261102',
+              'Lokasi': 'F17',
+              'Unit': '450',
+              stokSistem: 0,
+              stokFisik: 10000,
+              tagNo: '2926',
+              isNewItem: true,
+              rakAdded: true,
+              countedBy: 'Satria',
+              countedAt: '2026-12-19T02:43:00.000Z',
+              operators: [{ op: 'Satria', qty: 10000, ts: '2026-12-19T02:43:00.000Z', batch: '261102', tagNo: '2926', method: 'Sesi Bersama', note: 'Item baru' }]
+            },
+            {
+              'Material Code': 'NORMAL-01',
+              'Material Name': 'Baut M8',
+              'Lokasi': 'A1',
+              'Unit': 'Pcs',
+              stokSistem: 5,
+              stokFisik: 12,
+              countedBy: 'Satria',
+              countedAt: '2026-12-19T02:44:00.000Z',
+              operators: [{ op: 'Satria', qty: 12, ts: '2026-12-19T02:44:00.000Z' }]
+            }
+          ]
+        });
+        dashInvalidateMemo();
+        renderDashboard();
+        const items = _dash.lastFilteredOpItems || [];
+        const odd = items.find(x => x.kode === '10141712');
+        const norm = items.find(x => x.kode === 'NORMAL-01');
+        _dash.expandedItems.add(odd.itemKey);
+        _dash.expandedLocs.add(odd.locations[0].compositeKey);
+        _dash.expandedItems.add(norm.itemKey);
+        renderDashboard();
+        return {
+          html: document.getElementById('dashboard-root').innerHTML,
+          varOdd: formatVariancePlain(10000, '450', 'diff'),
+          varOddLen: formatVariancePlain(10000, '10000m', 'diff'),
+          varNorm: formatVariancePlain(7, 'Pcs', 'diff')
+        };
+      })()
+    `, ctx);
+
+    assert.strictEqual(out.varOdd, 'Lebih 10.000');
+    assert.strictEqual(out.varOddLen, 'Lebih 10.000');
+    assert.strictEqual(out.varNorm, 'Lebih 7 Pcs');
+    const mWrap = out.html.slice(out.html.indexOf('class="mobile-cards-wrap"'), out.html.indexOf('class="desktop-table-wrap"'));
+    assert.ok(!mWrap.includes('10.000 450'), 'Angka qty tidak boleh menempel langsung dengan unit numerik 450');
+    assert.ok(!mWrap.includes('Lebih 10.000 450'), 'Selisih tidak boleh menempel langsung dengan unit numerik 450');
+    assert.ok(mWrap.includes('Satuan: 450'), 'Nilai unit yang ambigu tetap ditampilkan terpisah dengan label Satuan:');
+    assert.ok(mWrap.includes('12 <span class="dash-qty-unit">Pcs</span>'), 'Unit normal tetap ditampilkan rapi berdampingan dengan gaya sekunder');
+    assert.ok(!mWrap.includes('Total lokasi:'), 'Saat hanya 1 catatan hitungan, Level 3 tidak perlu mengulang Total lokasi');
+    assert.ok(!mWrap.includes('Batch 261102: 10.000'), 'Saat hanya 1 batch bernilai sama dengan total rak, jangan ulang angka batch');
+    assert.ok(mWrap.includes('Lokasi baru') && !mWrap.includes('Temuan lokasi baru'), 'Label lokasi baru ringkas agar tidak pecah baris');
+    assert.ok(mWrap.includes('dash-meta-tok'), 'Token metadata harus memakai kelas wrap-proof tanpa titik yatim');
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+    assert.ok(cssSrc.includes('.dash-lvl1-mcard .dash-lvl2-sub,') && cssSrc.includes('.dash-lvl1-mcard .dash-lvl2-spek{display:none}'), 'Duplikasi header Level 2 disembunyikan di mobile');
+  });
+
+  await test('Reg-44 (No Duplicate Double-List on Multi-Count Rack): compact L2 summary + single chronological L3 list', async () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('dashboard-root', 'div');
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 't', username: 'Admin', role: 'admin' };
+        appState.accounts = [{ id: 'a1', name: 'STO-WHRDI', sheetName: 'WHRDI' }];
+        _dash.warehouseKey = 'WHRDI';
+        _dash.sessions = [{
+          sessionId: 'SH-R44', sheetName: 'WHRDI', status: 'shared', operator: 'Satria',
+          dateKey: '2026-12-19', updatedAt: '2026-12-19T07:22:00.000Z',
+          docConfig: { blindCount: false }
+        }];
+        _dash.cache.set('SH-R44', {
+          sessionId: 'SH-R44', sheetName: 'WHRDI', status: 'shared', operator: 'Satria',
+          dateKey: '2026-12-19', updatedAt: '2026-12-19T07:22:00.000Z',
+          docConfig: { blindCount: false },
+          rows: [
+            { 'Material Code': 'RDI-03-01-000-0012', 'Material Name': 'Basic white 25', 'Spesifikasi': '1,5*21*120', 'Batch': '261029', 'Lokasi': 'A30', 'Unit': '', stokSistem: 0, stokFisik: 21600, tagNo: 'C146', isNewItem: true, rakAdded: true, operators: [{ op: 'Satria', qty: 21600, ts: '2026-12-19T06:48:00.000Z', batch: '261029', tagNo: 'C146', method: 'Sesi Bersama' }] },
+            { 'Material Code': 'RDI-03-01-000-0012', 'Material Name': 'Basic white 25', 'Spesifikasi': '1,5*21*120', 'Batch': '261029', 'Lokasi': 'C8', 'Unit': '', stokSistem: 0, stokFisik: 1536, tagNo: '4752', isNewItem: true, rakAdded: true, operators: [{ op: 'Satria', qty: 1536, ts: '2026-12-19T06:59:00.000Z', batch: '261029', tagNo: '4752', method: 'Sesi Bersama' }] },
+            { 'Material Code': 'RDI-03-01-000-0012', 'Material Name': 'Basic white 25', 'Spesifikasi': '1,5*21*120', 'Batch': '261029', 'Lokasi': 'C8', 'Unit': '', stokSistem: 0, stokFisik: 21600, tagNo: '4765', isNewItem: true, rakAdded: true, operators: [{ op: 'Satria', qty: 21600, ts: '2026-12-19T07:15:00.000Z', batch: '261029', tagNo: '4765', method: 'Sesi Bersama' }] },
+            { 'Material Code': 'RDI-03-01-000-0012', 'Material Name': 'Basic white 25', 'Spesifikasi': '1,5*21*120', 'Batch': '261029', 'Lokasi': 'C8', 'Unit': '', stokSistem: 0, stokFisik: 21600, tagNo: '4766', isNewItem: true, rakAdded: true, operators: [{ op: 'Satria', qty: 21600, ts: '2026-12-19T07:16:00.000Z', batch: '261029', tagNo: '4766', method: 'Sesi Bersama' }] },
+            { 'Material Code': 'RDI-03-01-000-0012', 'Material Name': 'Basic white 25', 'Spesifikasi': '1,5*21*120', 'Batch': '261029', 'Lokasi': 'C8', 'Unit': '', stokSistem: 0, stokFisik: 21600, tagNo: '4771', isNewItem: true, rakAdded: true, operators: [{ op: 'Satria', qty: 21600, ts: '2026-12-19T07:22:00.000Z', batch: '261029', tagNo: '4771', method: 'Sesi Bersama' }] }
+          ]
+        });
+        dashInvalidateMemo();
+        renderDashboard();
+        const it = _dash.lastFilteredOpItems[0];
+        const c8 = it.locations.find(l => l.lokasi === 'C8');
+        _dash.expandedItems.add(it.itemKey);
+        renderDashboard();
+        const collapsedHtml = document.getElementById('dashboard-root').innerHTML;
+        _dash.expandedLocs.add(c8.compositeKey);
+        renderDashboard();
+        const openHtml = document.getElementById('dashboard-root').innerHTML;
+        return { collapsedHtml, openHtml };
+      })()
+    `, ctx);
+
+    const mCollapsed = out.collapsedHtml.slice(out.collapsedHtml.indexOf('class="mobile-cards-wrap"'), out.collapsedHtml.indexOf('class="desktop-table-wrap"'));
+    const mOpen = out.openHtml.slice(out.openHtml.indexOf('class="mobile-cards-wrap"'), out.openHtml.indexOf('class="desktop-table-wrap"'));
+
+    // Level 2 collapsed: compact summary only, no #1..#4 dump & no long comma-separated tag list
+    assert.ok(mCollapsed.includes('4 hitungan') && mCollapsed.includes('4 tag'), 'Ringkasan C8 harus menampilkan 4 hitungan & 4 tag secara ringkas');
+    assert.ok(!mCollapsed.includes('Tag 4752, 4765'), 'Tidak boleh menumpuk daftar tag panjang dipisah koma di ringkasan Level 2');
+    assert.ok(!mCollapsed.includes('dash-lvl2-items'), 'Level 2 tidak boleh menumpuk daftar #1..#4 duplikat');
+
+    // Level 3 opened: each tag appears ONCE (no double-list), ordered chronologically (#1 = 4752, #4 = 4771)
+    assert.strictEqual((mOpen.match(/Tag 4752/g) || []).length, 1, 'Tag 4752 harus muncul tepat 1 kali (tidak dobel)');
+    assert.strictEqual((mOpen.match(/Tag 4771/g) || []).length, 1, 'Tag 4771 harus muncul tepat 1 kali (tidak dobel)');
+    assert.ok(mOpen.indexOf('Tag 4752') < mOpen.indexOf('Tag 4765') && mOpen.indexOf('Tag 4765') < mOpen.indexOf('Tag 4766') && mOpen.indexOf('Tag 4766') < mOpen.indexOf('Tag 4771'), 'Urutan rincian di C8 harus kronologis #1 (4752) sampai #4 (4771)');
+    assert.ok(mOpen.includes('Rincian C8 (4 hitungan)') && mOpen.includes('Total: <b>66.336</b>'));
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
