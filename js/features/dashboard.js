@@ -1450,6 +1450,29 @@ function dashHandleClick(el, kind) {
         live: st === 'draft' || st === 'shared'
       });
     }
+  } else if (kind === 'copyTags') {
+    const rawTags = String(el.dataset.val || '').trim();
+    if (!rawTags) return;
+    const onDone = () => { if (typeof showToast === 'function') showToast('Daftar tag disalin', 'ok'); };
+    const onFail = () => { if (typeof showToast === 'function') showToast('Gagal menyalin tag', 'warn'); };
+    if (typeof navigator !== 'undefined' && navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      navigator.clipboard.writeText(rawTags).then(onDone).catch(onFail);
+    } else if (typeof document !== 'undefined') {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = rawTags;
+        ta.setAttribute('readonly', '');
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        onDone();
+      } catch (e) {
+        onFail();
+      }
+    }
   } else if (kind === 'toggleOperatorCard') {
     const opName = String(el.dataset.val || '').trim();
     if (!opName) return;
@@ -2237,6 +2260,44 @@ function dashBuildOperationalModel(flatRows, opts) {
     items.push(it);
   });
 
+  // Cross-item chronological position per physical location (zero extra input from operator)
+  const locSeqMap = new Map();
+  items.forEach(it => {
+    (it.locations || []).forEach(l => {
+      if (!l || !Array.isArray(l.countRecords) || !l.countRecords.length) return;
+      const whKey = String(l.sheetName || it.sheetName || '').trim().toLowerCase();
+      const locKey = `${whKey}\u0001${String(l.lokasiKey || dashNorm(l.lokasi) || '').trim()}`;
+      let arr = locSeqMap.get(locKey);
+      if (!arr) { arr = []; locSeqMap.set(locKey, arr); }
+      l.countRecords.forEach(rec => {
+        arr.push({ rec, kode: String(it.kode || ''), batch: String(rec.batch || '') });
+      });
+    });
+  });
+  locSeqMap.forEach(arr => {
+    const total = arr.length;
+    if (total <= 1) {
+      arr.forEach(entry => { entry.rec.locPos = 0; entry.rec.locTotal = 1; });
+      return;
+    }
+    arr.sort((a, b) => {
+      const ta = a.rec && a.rec.ts ? String(a.rec.ts) : '';
+      const tb = b.rec && b.rec.ts ? String(b.rec.ts) : '';
+      if (ta && tb && ta !== tb) return ta.localeCompare(tb);
+      if (ta && !tb) return -1;
+      if (!ta && tb) return 1;
+      const tg = String((a.rec && a.rec.tagNo) || '').localeCompare(String((b.rec && b.rec.tagNo) || ''), undefined, { numeric: true });
+      if (tg !== 0) return tg;
+      const kd = a.kode.localeCompare(b.kode, undefined, { numeric: true });
+      if (kd !== 0) return kd;
+      return a.batch.localeCompare(b.batch, undefined, { numeric: true });
+    });
+    arr.forEach((entry, i) => {
+      entry.rec.locPos = i + 1;
+      entry.rec.locTotal = total;
+    });
+  });
+
   // Operational sort: counted items first (with qty desc, then zero/partial), or alphabetical/code fallback
   const statusRank = { COUNTED_WITH_QTY: 0, PARTIALLY_COUNTED: 1, COUNTED_ZERO: 2, NOT_COUNTED: 3 };
   items.sort((a, b) => {
@@ -2453,6 +2514,18 @@ function dashFormatQtyHtml(val, unit, escFn) {
   return showInlineUnit ? `${numTx} <span class="dash-qty-unit">${esc(rawU)}</span>` : numTx;
 }
 
+function dashFormatShortDateTime(ts) {
+  if (!ts) return '';
+  const d = typeof parseSafeDate === 'function' ? parseSafeDate(ts) : new Date(ts);
+  if (!d || isNaN(d.getTime())) return (typeof fmtShortTime === 'function' ? fmtShortTime(ts) : '') || '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'Mei', 'Jun', 'Jul', 'Agu', 'Sep', 'Okt', 'Nov', 'Des'];
+  const day = d.getDate();
+  const mon = months[d.getMonth()] || '';
+  const hh = String(d.getHours()).padStart(2, '0');
+  const mm = String(d.getMinutes()).padStart(2, '0');
+  return `${day} ${mon} ${hh}.${mm}`;
+}
+
 function dashMetaSpansHtml(parts) {
   return parts.filter(Boolean).map(p => `<span class="dash-meta-tok">${p}</span>`).join('');
 }
@@ -2479,71 +2552,106 @@ function renderLevel3Html(loc, opts) {
   });
   const totalLines = recs.length + uncountedDets.length;
   const showIdx = totalLines > 1;
+  const colSpan = showIdx ? 4 : 3;
   const headLabel = recs.length > 0
     ? `Rincian ${esc(loc.lokasi)} (${recs.length} hitungan${uncountedDets.length ? `, ${uncountedDets.length} belum` : ''})`
     : `Rincian ${esc(loc.lokasi)} (${uncountedDets.length} belum dihitung)`;
 
   const locWhLabel = loc.warehouseLabel || (opts && opts.warehouseName) || '';
   const locWhSheet = loc.sheetName || (opts && opts.warehouseKey) || '';
+  const locWhList = Array.isArray(loc.warehouses) ? loc.warehouses : [];
+  const hasMultiWh = locWhList.length > 1;
   const locWhBadge = (locWhLabel && typeof whOriginBadgeHtml === 'function')
-    ? whOriginBadgeHtml(locWhLabel, locWhSheet, { compact: true })
+    ? whOriginBadgeHtml(locWhLabel, locWhSheet, { compact: true, prefix: 'Gudang: ' })
     : '';
+
   const recRowsHtml = recs.map((rec, idx) => {
-    const timeStr = rec.ts ? (fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
-    const titleParts = [
-      rec.tagNo ? `Tag ${esc(rec.tagNo)}` : '',
-      rec.batch ? `Batch ${esc(rec.batch)}` : ''
-    ].filter(Boolean);
+    const timeStr = rec.ts ? (dashFormatShortDateTime(rec.ts) || fmtShortTime(rec.ts) || fmtTs(rec.ts)) : '';
+    const rawTag = rec.tagNo ? String(rec.tagNo).trim() : '';
+    const tagTokens = rawTag ? rawTag.split(',').map(s => s.trim()).filter(Boolean) : [];
+    const isMultiTag = tagTokens.length > 1;
     const recWh = rec.warehouseName || locWhLabel;
+    // Only repeat warehouse on individual rows when header has no badge or the rack mixes warehouses
+    const showRecWh = !!(recWh && (!locWhBadge || hasMultiWh || recWh !== locWhLabel));
     const metaParts = [
       rec.op ? esc(rec.op) : '-',
-      recWh ? `Gudang: ${esc(recWh)}` : '',
+      showRecWh ? `Gudang: ${esc(recWh)}` : '',
       timeStr ? esc(timeStr) : '',
       rec.method ? esc(rec.method) : '',
       activeScopeMode === 'multi' && rec.sessionId ? `Sesi ${esc(rec.sessionId.slice(-6))}` : ''
     ].filter(Boolean);
-    return `<div class="dash-lvl3-rec">
-      <div class="dash-lvl3-rec-main">
-        <div class="dash-lvl3-op">
-          ${showIdx ? `<span class="dash-lvl3-num tnum">#${idx + 1}</span>` : ''}
-          <b>${titleParts.length ? dashMetaSpansHtml(titleParts) : esc(rec.op || '-')}</b>
-          ${rec.isUnsynced ? `<span class="dash-rec-flag is-warn">Belum sinkron</span>` : ''}
-          ${!isBlind && rec.recounted ? `<span class="dash-rec-flag is-ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''}
-        </div>
-        ${metaParts.length ? `<div class="dash-lvl3-meta tnum">${dashMetaSpansHtml(titleParts.length ? metaParts : metaParts.slice(1))}</div>` : ''}
-        ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
-      </div>
-      <div class="dash-lvl3-qty tnum">${dashFormatQtyHtml(rec.qty, unit, esc)}</div>
-    </div>`;
+    const crossPosHtml = (rec.locTotal > 1 && rec.locTotal > recs.length && rec.locPos > 0)
+      ? `<span class="dash-loc-pos-note tnum">Urutan #${rec.locPos}/${rec.locTotal} di ${esc(loc.lokasi)}</span>`
+      : '';
+    const flagsHtml = [
+      crossPosHtml,
+      rec.isUnsynced ? `<span class="dash-rec-flag is-warn">Belum sinkron</span>` : '',
+      (!isBlind && rec.recounted) ? `<span class="dash-rec-flag is-ok">Terverif${rec.recountedBy ? ' · ' + esc(rec.recountedBy) : ''}</span>` : ''
+    ].filter(Boolean).join('');
+    const tagCellHtml = rawTag
+      ? `<span class="dash-lvl3-tags-val tnum">${esc(rawTag)}</span>${isMultiTag ? `<span class="dash-lvl3-tag-cnt">(${tagTokens.length} tag gabungan)</span>` : ''}`
+      : `<span class="dash-lvl3-dash">–</span>`;
+    const copyBtnHtml = isMultiTag
+      ? `<button type="button" class="dash-tag-copy-btn" data-act="dash-click" data-kind="copyTags" data-val="${esc(rawTag)}" title="Salin semua tag" aria-label="Salin ${tagTokens.length} tag">Salin</button>`
+      : '';
+    return `<tbody class="dash-lvl3-rec">
+      <tr class="dash-lvl3-tr-main">
+        ${showIdx ? `<td class="is-idx tnum"><span class="dash-lvl3-num">#${idx + 1}</span></td>` : ''}
+        <td class="is-batch tnum">${rec.batch ? esc(rec.batch) : `<span class="dash-lvl3-dash">–</span>`}</td>
+        <td class="is-tag">${tagCellHtml}</td>
+        <td class="is-qty tnum">${dashFormatQtyHtml(rec.qty, unit, esc)}</td>
+      </tr>
+      <tr class="dash-lvl3-tr-meta">
+        <td colspan="${colSpan}">
+          <div class="dash-lvl3-meta-bar">
+            <div class="dash-lvl3-meta tnum">${dashMetaSpansHtml(metaParts)}${flagsHtml}</div>
+            ${copyBtnHtml}
+          </div>
+          ${isMultiTag ? `<div class="dash-lvl3-merged-note">Total gabungan — rincian qty per tag tidak tersimpan</div>` : ''}
+          ${rec.note ? `<div class="dash-lvl3-note">${esc(rec.note)}</div>` : ''}
+        </td>
+      </tr>
+    </tbody>`;
   }).join('');
 
   const uncountedRowsHtml = uncountedDets.map((det, idx) => {
-    const titleParts = [
-      det.tagNo ? `Tag ${esc(det.tagNo)}` : '',
-      det.batch ? `Batch ${esc(det.batch)}` : 'Tanpa Batch'
-    ].filter(Boolean);
+    const rawDetTag = det.tagNo ? String(det.tagNo).trim() : '';
     const sysPart = (!isBlind && det.sistem !== null && det.sistem !== undefined) ? `Sistem ${fmtNumId(det.sistem)}` : '';
-    return `<div class="dash-lvl3-rec is-pending">
-      <div class="dash-lvl3-rec-main">
-        <div class="dash-lvl3-op">
-          ${showIdx ? `<span class="dash-lvl3-num tnum">#${recs.length + idx + 1}</span>` : ''}
-          <b>${dashMetaSpansHtml(titleParts)}</b>
-          <span class="dash-rec-flag">Belum dihitung</span>
-        </div>
-        ${sysPart ? `<div class="dash-lvl3-meta tnum">${dashMetaSpansHtml([sysPart])}</div>` : ''}
-      </div>
-      <div class="dash-lvl3-qty is-idle tnum">–</div>
-    </div>`;
+    return `<tbody class="dash-lvl3-rec is-pending">
+      <tr class="dash-lvl3-tr-main">
+        ${showIdx ? `<td class="is-idx tnum"><span class="dash-lvl3-num">#${recs.length + idx + 1}</span></td>` : ''}
+        <td class="is-batch tnum">${det.batch ? esc(det.batch) : `<span class="dash-lvl3-dash">Tanpa Batch</span>`}</td>
+        <td class="is-tag">${rawDetTag ? `<span class="dash-lvl3-tags-val tnum">${esc(rawDetTag)}</span>` : `<span class="dash-lvl3-dash">–</span>`}</td>
+        <td class="is-qty is-idle tnum">–</td>
+      </tr>
+      <tr class="dash-lvl3-tr-meta">
+        <td colspan="${colSpan}">
+          <div class="dash-lvl3-meta-bar">
+            <div class="dash-lvl3-meta tnum"><span class="dash-rec-flag">Belum dihitung</span>${sysPart ? dashMetaSpansHtml([sysPart]) : ''}</div>
+          </div>
+        </td>
+      </tr>
+    </tbody>`;
   }).join('');
 
   return `
     <div class="dash-lvl3-list" role="region" aria-label="Rincian hitungan di ${esc(loc.lokasi)}">
       <div class="dash-lvl3-head">
-        <span>${headLabel}${locWhBadge ? ` ${locWhBadge}` : ''}</span>
+        <span class="dash-lvl3-head-title"${locWhBadge ? ` title="Gudang: ${esc(locWhLabel)}"` : ''}>${headLabel}${locWhBadge ? ` ${locWhBadge}` : ''}</span>
         ${totalLines > 1 ? `<span class="tnum">Total: <b>${dashFormatQtyHtml(loc.displayQty, unit, esc)}</b></span>` : ''}
       </div>
-      ${recRowsHtml}
-      ${uncountedRowsHtml}
+      <table class="dash-lvl3-table${showIdx ? ' has-idx' : ''}">
+        <thead>
+          <tr>
+            ${showIdx ? '<th class="is-idx">#</th>' : ''}
+            <th class="is-batch">Batch</th>
+            <th class="is-tag">Tag STO</th>
+            <th class="is-qty">Qty</th>
+          </tr>
+        </thead>
+        ${recRowsHtml}
+        ${uncountedRowsHtml}
+      </table>
     </div>`;
 }
 
@@ -2556,14 +2664,18 @@ function renderLevel2Html(it, opts) {
     ? whOriginBadgeHtml(itemWhLabel, it.sheetName || warehouseKey, { compact: true, prefix: 'Gudang: ' })
     : '';
   const locs = it.locations || [];
+  const allLocsAdded = locs.length > 1 && locs.every(l => l.rakAdded && !l.hasBatchlessMaster);
+  const hasStickyCtx = locs.length >= 3;
   const locOpts = { ...opts, warehouseName: itemWhLabel, warehouseKey: it.sheetName || warehouseKey, unit: it.unit || '' };
+  const totalActualHtml = it.displayQty === null ? 'Belum dihitung' : dashFormatQtyHtml(it.displayQty, it.unit, esc);
   return `
     <div class="dash-lvl2-panel" role="region" aria-label="Distribusi lokasi ${esc(it.kode)}">
       <div class="dash-lvl2-head">
         <div class="dash-lvl2-head-info">
           <b>Distribusi Lokasi (${locs.length} rak)</b>
           ${itemWhBadge ? ` ${itemWhBadge}` : ''}
-          <span class="dash-lvl2-sub tnum">· Total aktual: <b>${it.displayQty === null ? 'Belum dihitung' : dashFormatQtyHtml(it.displayQty, it.unit, esc)}</b></span>
+          ${allLocsAdded ? ` <span class="dash-lvl2-note-muted">· Semua di luar master</span>` : ''}
+          <span class="dash-lvl2-sub tnum">· Total aktual: <b>${totalActualHtml}</b></span>
           ${it.spesifikasi ? `<div class="dash-lvl2-spek">${esc(it.kode)} · ${esc(it.nama)} — <b>${esc(it.spesifikasi)}</b></div>` : ''}
         </div>
         <div class="dash-lvl2-acts">
@@ -2571,6 +2683,10 @@ function renderLevel2Html(it, opts) {
           <button type="button" class="dash-row-btn" data-act="dash-cycle-sku" data-code="${esc(it.kode)}" data-sheet="${esc(warehouseKey)}" title="Hitung / Cycle Count" aria-label="Hitung / Cycle Count ${esc(it.kode)}">Cycle Count</button>
         </div>
       </div>
+      ${hasStickyCtx ? `<div class="dash-lvl2-sticky-bar" aria-label="Ringkasan item aktif">
+        <span class="dash-lvl2-sticky-sku"><b class="dash-lvl2-sticky-code">${esc(it.kode)}</b>${it.nama ? ` · ${esc(it.nama)}` : ''}</span>
+        <span class="dash-lvl2-sticky-qty tnum">${totalActualHtml}</span>
+      </div>` : ''}
       <div class="dash-lvl2-list">
         ${locs.map(loc => {
           const locOpen = _dash.expandedLocs.has(loc.compositeKey);
@@ -2581,11 +2697,11 @@ function renderLevel2Html(it, opts) {
           const qtyTx = dashFormatQtyHtml(loc.displayQty, it.unit, esc);
           const flags = [];
           if (loc.batchlessCovered) flags.push('Tanpa batch master');
-          if (loc.rakAdded && !loc.hasBatchlessMaster) flags.push('Lokasi baru');
+          if (loc.rakAdded && !loc.hasBatchlessMaster && !allLocsAdded) flags.push('Lokasi baru');
           if (loc.movedFrom && loc.movedFrom !== loc.lokasi) flags.push(`Asal ${esc(loc.movedFrom)}`);
           if (loc.hasUnsynced) flags.push('Belum sinkron');
           const opTx = loc.operators.length ? loc.operators.join(', ') : (loc.batchlessCovered ? 'Dihitung di rak lain' : (loc.locCountedRows > 0 ? '-' : 'Belum dihitung'));
-          const timeTx = loc.lastCountedAt ? (fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
+          const timeTx = loc.lastCountedAt ? (dashFormatShortDateTime(loc.lastCountedAt) || fmtShortTime(loc.lastCountedAt) || fmtTs(loc.lastCountedAt)) : '';
           const tagSummary = loc.tags.length === 1
             ? `Tag ${esc(loc.tags[0])}`
             : (loc.tags.length > 1 ? `${loc.tags.length} tag` : '');
@@ -3810,6 +3926,15 @@ function renderDashboard(renderOpts) {
       <div class="dash-empty-act">${emptyActionHtml}</div>
     </div>`;
 
+  const codeUnitsMap = new Map();
+  shownItems.forEach(x => {
+    const k = String(x.kode || '').trim().toLowerCase();
+    const u = String(x.unit || '').trim().toLowerCase();
+    if (!k || !u) return;
+    let s = codeUnitsMap.get(k);
+    if (!s) { s = new Set(); codeUnitsMap.set(k, s); }
+    s.add(u);
+  });
   const buildItemMetaPills = (it) => {
     const parts = [];
     if (it.kategori) parts.push(`<span>${esc(it.kategori)}</span>`);
@@ -3818,8 +3943,11 @@ function renderDashboard(renderOpts) {
     if (it.tags && it.tags.length) parts.push(`<span class="tnum">${it.tags.length} tag</span>`);
     if (it.isNewItem) parts.push(`<span class="is-info">Item baru</span>`);
     else if (it.rakAddedCount) parts.push(`<span class="is-warn tnum">${it.rakAddedCount} lokasi baru</span>`);
+    const uSet = codeUnitsMap.get(String(it.kode || '').trim().toLowerCase());
     if (it.unit && typeof isAmbiguousUnit === 'function' && isAmbiguousUnit(it.unit)) {
       parts.push(`<span class="is-warn">Satuan: ${esc(it.unit)}</span>`);
+    } else if (it.unit && (it.displayQty === null || (uSet && uSet.size > 1))) {
+      parts.push(`<span>Satuan: ${esc(it.unit)}</span>`);
     }
     return parts.length ? `<div class="dash-meta-inline">${dashMetaSpansHtml(parts)}</div>` : '';
   };
@@ -3889,7 +4017,6 @@ function renderDashboard(renderOpts) {
                 <button type="button" class="dash-lvl1-link" data-act="dash-click" data-kind="toggleItem" data-val="${esc(it.itemKey)}" aria-expanded="${isOpen ? 'true' : 'false'}">
                   <div class="dash-item-code-row">
                     <span class="sto-rpt-code dash-code-badge">${esc(it.kode)}</span>
-                    ${it.unit ? `<span class="dash-unit-tag">${esc(it.unit)}</span>` : ''}
                   </div>
                   <div class="sto-rpt-name">${esc(it.nama)}</div>
                   ${it.spesifikasi ? `<div class="dash-item-spek">${esc(it.spesifikasi)}</div>` : ''}
@@ -3946,7 +4073,9 @@ function renderDashboard(renderOpts) {
           <div class="dash-mcard-head-left">
             <span class="dash-chev ${isOpen ? 'is-open' : ''}" aria-hidden="true">▸</span>
             <div class="dash-mcard-id">
-              <span class="mcard-code">${esc(it.kode)}</span>
+              <div class="dash-mcard-code-row">
+                <span class="mcard-code">${esc(it.kode)}</span>
+              </div>
               <div class="dash-mcard-st-row">${statusParts.join('<span class="dash-mcard-sep" aria-hidden="true">·</span>')}</div>
             </div>
           </div>

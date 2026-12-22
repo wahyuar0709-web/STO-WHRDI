@@ -1229,15 +1229,46 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
   // Hitung jumlah item dengan Kode + Batch + Lokasi sama untuk memberi label urutan (#1/2)
   const binCounts = new Map();
   const binSeen = new Map();
-  items.forEach(it => {
+  // Hitung urutan kronologis lintas semua barang di lokasi yang sama (tanpa input tambahan operator)
+  const locTimelineMap = new Map();
+  items.forEach((it, itemIdx) => {
     if (!it) return;
     const bk = `${String(it.kode || '').trim().toLowerCase()}\u0001${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || it.lokasi || '').trim().toLowerCase()}`;
     binCounts.set(bk, (binCounts.get(bk) || 0) + 1);
+    if (!it.hasValue && !(Array.isArray(it.records) && it.records.length)) return;
+    const lk = `${String(it.sheetName || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || it.lokasi || '').trim().toLowerCase()}`;
+    if (!lk.endsWith('\u0001')) {
+      let arr = locTimelineMap.get(lk);
+      if (!arr) { arr = []; locTimelineMap.set(lk, arr); }
+      const recsAll = Array.isArray(it.records) ? it.records.filter(Boolean) : [];
+      if (recsAll.length > 1) {
+        recsAll.forEach((rec, ri) => {
+          arr.push({ key: `${itemIdx}::${ri}`, ts: String(rec.ts || it.countedAt || it.sessionUpdatedAt || ''), tag: String(rec.tagNo || ''), kode: String(it.kode || '') });
+        });
+      } else {
+        arr.push({ key: `${itemIdx}::0`, ts: String(it.countedAt || (recsAll[0] && recsAll[0].ts) || it.sessionUpdatedAt || ''), tag: String(it.tagNo || ''), kode: String(it.kode || '') });
+      }
+    }
+  });
+  const locOrderLookup = new Map();
+  locTimelineMap.forEach(arr => {
+    if (arr.length <= 1) return;
+    arr.sort((a, b) => {
+      if (a.ts && b.ts && a.ts !== b.ts) return a.ts.localeCompare(b.ts);
+      if (a.ts && !b.ts) return -1;
+      if (!a.ts && b.ts) return 1;
+      const tg = a.tag.localeCompare(b.tag, undefined, { numeric: true });
+      if (tg !== 0) return tg;
+      return a.kode.localeCompare(b.kode, undefined, { numeric: true });
+    });
+    arr.forEach((entry, i) => {
+      locOrderLookup.set(entry.key, { pos: i + 1, total: arr.length });
+    });
   });
 
   // Pecah sub-entri per-tag bila 1 baris gabungan (mis. Sesi Bersama) memiliki >1 tag berbeda
   const expanded = [];
-  items.forEach(it => {
+  items.forEach((it, itemIdx) => {
     if (!it) return;
     const bk = `${String(it.kode || '').trim().toLowerCase()}\u0001${String(it.batch || '').trim().toLowerCase()}\u0001${String(it.lokasiKey || it.lokasi || '').trim().toLowerCase()}`;
     const binTotal = binCounts.get(bk) || 1;
@@ -1245,6 +1276,7 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     binSeen.set(bk, binPos);
 
     const recs = Array.isArray(it.records) ? it.records.filter(rec => rec && rec.tagNo) : [];
+    const allRecs = Array.isArray(it.records) ? it.records.filter(Boolean) : [];
     const matchedRecs = recs.length > 1
       ? recs.filter(rec => {
         const rt = String(rec.tagNo || '').toLowerCase();
@@ -1254,13 +1286,17 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     if (matchedRecs.length) {
       matchedRecs.forEach((rec) => {
         const recIdx = recs.indexOf(rec) + 1;
+        const origIdx = Math.max(0, allRecs.indexOf(rec));
+        const ord = locOrderLookup.get(`${itemIdx}::${origIdx}`) || null;
         expanded.push({
           ...it,
           tagNo: rec.tagNo,
           fisik: Number(rec.qty) || 0,
           hasValue: true,
           opNames: rec.op ? [rec.op] : it.opNames,
-          subItemLabel: `Item #${recIdx}/${recs.length}`
+          subItemLabel: `Item #${recIdx}/${recs.length}`,
+          locPos: ord ? ord.pos : 0,
+          locTotal: ord ? ord.total : 1
         });
       });
       return;
@@ -1269,9 +1305,12 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     if (!it.tagNo) return;
     const tLow = String(it.tagNo).toLowerCase();
     if (qToks.every(t => tLow.includes(t))) {
+      const ord = locOrderLookup.get(`${itemIdx}::0`) || null;
       expanded.push({
         ...it,
-        subItemLabel: binTotal > 1 ? `Item #${binPos}/${binTotal}` : ''
+        subItemLabel: binTotal > 1 ? `Item #${binPos}/${binTotal}` : '',
+        locPos: ord ? ord.pos : 0,
+        locTotal: ord ? ord.total : 1
       });
     }
   });
@@ -1291,6 +1330,7 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     const metaParts = [
       whBadge,
       `<span class="smp-tag-loc-pill">${esc(it.lokasi || '(Tanpa Lokasi)')}</span>`,
+      it.locTotal > 1 && it.locPos > 0 ? `<span class="sto-loc-order-note tnum">Urutan #${it.locPos} dari ${it.locTotal}</span>` : '',
       it.lokasiAsal && it.lokasiAsal !== it.lokasi ? `<span>(asal ${esc(it.lokasiAsal)})</span>` : '',
       it.batch ? `<span>Batch: <b>${esc(it.batch)}</b></span>` : '',
       `<span>Sistem: <b>${sisTx}</b></span>`,
@@ -1300,9 +1340,9 @@ function buildTagSpotlightHtml(items, rawQuery, opts) {
     return `<div class="smp-tag-row">
       <div class="smp-tag-row-main">
         <div class="smp-tag-row-top">
+          <span class="smp-tag-row-code">${esc(it.kode || '-')}</span>
           <span class="wk-tag-badge">🏷 ${esc(it.tagNo)}</span>
           ${it.subItemLabel ? `<span class="sto-child-part-badge">${esc(it.subItemLabel)}</span>` : ''}
-          <span class="smp-tag-row-code">${esc(it.kode || '-')}</span>
         </div>
         <div class="smp-tag-row-name">${esc(it.nama || '-')}</div>
         ${it.spesifikasi ? `<div class="smp-tag-spek">${esc(it.spesifikasi)}</div>` : ''}

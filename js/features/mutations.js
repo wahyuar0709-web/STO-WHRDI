@@ -1142,10 +1142,10 @@ function renderMutasiActivitySection() {
         <div class="mut-log-main">
           <div class="mut-log-title">
             <span class="mcard-code">${esc(m.code)}</span>
-            <b>${esc(m.name || '-')}</b>
             ${m._pendingSync ? '<span class="mut-chip-pend">Menunggu Sinyal</span>' : ''}
             ${isVoid ? '<span class="mut-chip-void">VOID</span>' : ''}
           </div>
+          <div class="mut-log-name">${esc(m.name || '-')}</div>
           <div class="mut-log-sub">
             Rak: <b>${locTx}</b>${m.batch ? ` · Batch ${esc(m.batch)}` : ''} · Oleh <b>${esc(m.createdBy || '-')}</b> · ${esc(timeTx)}
           </div>
@@ -1235,7 +1235,8 @@ function renderMutasiPage() {
   const selectedMetaHtml = _mutState.code && !_mutState.manualMode ? `
     <div class="mut-selected-chip">
       <div style="min-width:0;flex:1">
-        <div><span class="mcard-code">${esc(_mutState.code)}</span> <b>${esc(_mutState.name || '-')}</b></div>
+        <div class="mcard-code">${esc(_mutState.code)}</div>
+        <div class="mut-log-name">${esc(_mutState.name || '-')}</div>
         <div style="font-size:12px;color:var(--tx3)">${[_mutState.spek, _mutState.kategori, _mutState.unit].filter(Boolean).map(esc).join(' · ')}</div>
       </div>
       <button type="button" class="btn btn-secondary btn-sm" style="width:auto" data-act="open-stock-card" data-code="${esc(_mutState.code)}" data-batch="${esc(_mutState.batch || '')}" data-lokasi="${esc(typ === 'IN' ? _mutState.toLokasi : _mutState.fromLokasi)}">Kartu Stok</button>
@@ -1457,8 +1458,9 @@ async function openStockCardModal(code, batch, lokasi, opts) {
 
   bodyEl.innerHTML = `
     <div style="margin-bottom:12px">
-      <div style="font-weight:800;font-size:15.5px;color:var(--tx)">${esc(name)}</div>
-      <div style="font-size:12.5px;color:var(--tx3)"><span class="mcard-code">${esc(code)}</span>${lokasi ? ' · Rak: <b>' + esc(lokasi) + '</b>' : ''}${batch ? ' · Batch: <b>' + esc(batch) + '</b>' : ''}</div>
+      <div class="mcard-code" style="font-size:16px">${esc(code)}</div>
+      <div style="font-weight:600;font-size:13.5px;color:var(--tx2);margin-top:2px">${esc(name)}</div>
+      <div style="font-size:12px;color:var(--tx3);margin-top:2px">${[lokasi ? 'Rak: <b>' + esc(lokasi) + '</b>' : '', batch ? 'Batch: <b>' + esc(batch) + '</b>' : ''].filter(Boolean).join(' · ')}</div>
     </div>
     ${summaryHtml}
     <div class="section-label" style="margin-top:14px">Riwayat Mutasi (${matchingMuts.length})</div>

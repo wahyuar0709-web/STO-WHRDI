@@ -1782,6 +1782,56 @@ function refreshTagLookupUi(rows) {
       ${trimmedQ ? `Tidak ada barang dengan No Tag STO <b>${esc(trimmedQ.toUpperCase())}</b> di sesi ini.` : 'Belum ada barang yang ditempeli No Tag STO di sesi ini.'}
     </div>`;
   } else {
+    // Hitung urutan kronologis lintas barang di setiap lokasi aktif (0 input tambahan)
+    const locTimeline = new Map();
+    for (let i = 0; i < rows.length; i++) {
+      const rr = rows[i];
+      if (!rr) continue;
+      const lk = rakKey(rr);
+      if (!lk || lk === '__tanpa_lokasi__') continue;
+      const opsArr = Array.isArray(rr.operators) ? rr.operators.filter(o => o && !o.del && o.op) : [];
+      if (opsArr.length > 1) {
+        let arr = locTimeline.get(lk);
+        if (!arr) { arr = []; locTimeline.set(lk, arr); }
+        opsArr.forEach(o => {
+          arr.push({
+            key: `${i}|${String(o.tagNo || '').trim()}|${String(o.ts || '')}`,
+            rowKey: `${i}|0`,
+            ts: String(o.ts || rr.countedAt || ''),
+            tag: String(o.tagNo || ''),
+            code: String(rr['Material Code'] || '')
+          });
+        });
+      } else if (hasStokValue(rr.stokFisik)) {
+        let arr = locTimeline.get(lk);
+        if (!arr) { arr = []; locTimeline.set(lk, arr); }
+        arr.push({
+          key: `${i}|${String(rr.tagNo || '').trim()}|${String(rr.countedAt || '')}`,
+          rowKey: `${i}|0`,
+          ts: String(rr.countedAt || (opsArr[0] && opsArr[0].ts) || ''),
+          tag: String(rr.tagNo || ''),
+          code: String(rr['Material Code'] || '')
+        });
+      }
+    }
+    const locOrderMap = new Map();
+    locTimeline.forEach(arr => {
+      if (arr.length <= 1) return;
+      arr.sort((a, b) => {
+        if (a.ts && b.ts && a.ts !== b.ts) return a.ts.localeCompare(b.ts);
+        if (a.ts && !b.ts) return -1;
+        if (!a.ts && b.ts) return 1;
+        const tg = a.tag.localeCompare(b.tag, undefined, { numeric: true });
+        if (tg !== 0) return tg;
+        return a.code.localeCompare(b.code, undefined, { numeric: true });
+      });
+      arr.forEach((entry, p) => {
+        const info = { pos: p + 1, total: arr.length };
+        locOrderMap.set(entry.key, info);
+        if (!locOrderMap.has(entry.rowKey)) locOrderMap.set(entry.rowKey, info);
+      });
+    });
+
     const shown = matches.slice(0, 40);
     bodyHtml = shown.map(m => {
       const r = m.r;
@@ -1794,8 +1844,13 @@ function refreshTagLookupUi(rows) {
       const tagsHtml = m.tags.map(t => `<span class="wk-tag-badge">🏷 ${esc(t)}</span>`).join(' ');
       const opWho = m.subOp || r.countedBy || '';
       const tsWhen = m.subTs || r.countedAt || '';
+      const matchTagKey = m.tags.length === 1 ? m.tags[0] : String(r.tagNo || '').trim();
+      const locOrd = hasVal
+        ? (locOrderMap.get(`${m.idx}|${matchTagKey}|${String(tsWhen || '')}`) || locOrderMap.get(`${m.idx}|0`) || null)
+        : null;
       const metaParts = [
         `<span class="smp-tag-loc-pill">📍 ${esc(rakLabel(rakKey(r)))}</span>`,
+        locOrd && locOrd.total > 1 ? `<span class="sto-loc-order-note tnum">Urutan #${locOrd.pos} dari ${locOrd.total}</span>` : '',
         r.lokasiAsal && r.lokasiAsal !== r['Lokasi'] ? `<span>(asal ${esc(r.lokasiAsal)})</span>` : '',
         r['Batch'] ? `<span>Batch: <b>${esc(r['Batch'])}</b></span>` : '',
         !blind ? `<span>Sistem: <b>${fmtNumId(Number(r.stokSistem) || 0)}</b></span>` : '',
@@ -1805,9 +1860,9 @@ function refreshTagLookupUi(rows) {
       return `<div class="smp-tag-row">
         <div class="smp-tag-row-main">
           <div class="smp-tag-row-top">
+            <span class="smp-tag-row-code">${esc(r['Material Code'] || '-')}</span>
             ${tagsHtml}
             ${m.itemLabel ? `<span class="sto-child-part-badge">${esc(m.itemLabel)}</span>` : ''}
-            <span class="smp-tag-row-code">${esc(r['Material Code'] || '-')}</span>
           </div>
           <div class="smp-tag-row-name">${esc(r['Material Name'] || '-')}</div>
           ${r['Spesifikasi'] ? `<div style="font-size:12px;color:var(--tx2);margin-top:2px;overflow-wrap:anywhere">${esc(r['Spesifikasi'])}</div>` : ''}
@@ -2369,6 +2424,8 @@ function walkTagHint() {
     const cf = findTagConflict(tagRaw);
     if (cf) {
       msgs.push(`<span style="color:var(--err);font-weight:800">${SVG.error} No Tag ${escapeHtml(formatTagConflictLabel(cf))} sudah dipakai untuk ${escapeHtml(cf.code || '-')}${cf.lokasi ? ' (' + escapeHtml(cf.lokasi) + ')' : ''}${cf.op ? ' oleh ' + escapeHtml(cf.op) : ''} — berisiko hitung dobel!</span>`);
+    } else if (parseTagTokens(tagRaw).length > 1) {
+      msgs.push(`<span style="color:var(--warn);font-weight:700">⚠ Terdeteksi ${parseTagTokens(tagRaw).length} Tag sekaligus — disarankan simpan 1 Tag per input agar jumlah tiap Tag tercatat terpisah.</span>`);
     } else {
       msgs.push(`<span style="color:var(--green)">✓ No Tag unik, siap dicatat</span>`);
     }
@@ -2615,6 +2672,16 @@ async function walkSave() {
       cancelText: 'Periksa Lagi'
     });
     if (okBig !== 'ok') { $id('wk-qty')?.focus(); return; }
+  }
+  if (tagNo && parseTagTokens(tagNo).length > 1) {
+    const tagList = parseTagTokens(tagNo);
+    const okMulti = await confirmDialog({
+      title: `${tagList.length} Nomor Tag sekaligus`,
+      html: `Anda memasukkan <b>${tagList.length} Tag</b> dalam 1 kali simpan (<b>${escapeHtml(tagList.join(', '))}</b>) dengan total <b>${fmtNumId(qty)}</b>.<br><br>Jika disimpan bersamaan, aplikasi <b>tidak dapat memisahkan jumlah per Tag</b> di laporan nanti. Disarankan simpan <b>1 Tag = 1 kali input</b>.`,
+      okText: 'Tetap Gabung & Simpan',
+      cancelText: 'Ubah Jadi 1 Tag'
+    });
+    if (okMulti !== 'ok') { $id('wk-tag')?.focus(); return; }
   }
   if (appState.shared) { await shWalkSaveGuarded(batch, lok, qty, tagNo); return; }
   const rows = appState.rows;
@@ -3502,7 +3569,12 @@ function saveNewItem() {
 
   if (appState.shared && SH) {
     if (!lokasi) { showError('newitem-status', 'Lokasi wajib diisi di sesi bersama'); return; }
-    shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, qtyNum, 'add', 'Item baru', tagNo);
+    const existingNewMine = typeof shMyEntriesAt === 'function' ? shMyEntriesAt(code, batch, lokasi) : [];
+    if (existingNewMine.length) {
+      shAddSplitMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, qtyNum, 'Item baru', tagNo);
+    } else {
+      shSetMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, qtyNum, 'add', 'Item baru', tagNo);
+    }
     try { walkTouch(code, batch); } catch (e) { reportLocalError('new_item_walk_touch', e); }
     expandedGroups.add(code.toLowerCase());
     closeNewItemModal();

@@ -6889,9 +6889,9 @@ async function main() {
     assert.ok(!mCollapsed.includes('dash-lvl2-items'), 'Level 2 tidak boleh menumpuk daftar #1..#4 duplikat');
 
     // Level 3 opened: each tag appears ONCE (no double-list), ordered chronologically (#1 = 4752, #4 = 4771)
-    assert.strictEqual((mOpen.match(/Tag 4752/g) || []).length, 1, 'Tag 4752 harus muncul tepat 1 kali (tidak dobel)');
-    assert.strictEqual((mOpen.match(/Tag 4771/g) || []).length, 1, 'Tag 4771 harus muncul tepat 1 kali (tidak dobel)');
-    assert.ok(mOpen.indexOf('Tag 4752') < mOpen.indexOf('Tag 4765') && mOpen.indexOf('Tag 4765') < mOpen.indexOf('Tag 4766') && mOpen.indexOf('Tag 4766') < mOpen.indexOf('Tag 4771'), 'Urutan rincian di C8 harus kronologis #1 (4752) sampai #4 (4771)');
+    assert.strictEqual((mOpen.match(/dash-lvl3-tags-val[^>]*>4752</g) || []).length, 1, 'Tag 4752 harus muncul tepat 1 kali (tidak dobel)');
+    assert.strictEqual((mOpen.match(/dash-lvl3-tags-val[^>]*>4771</g) || []).length, 1, 'Tag 4771 harus muncul tepat 1 kali (tidak dobel)');
+    assert.ok(mOpen.indexOf('>4752<') < mOpen.indexOf('>4765<') && mOpen.indexOf('>4765<') < mOpen.indexOf('>4766<') && mOpen.indexOf('>4766<') < mOpen.indexOf('>4771<'), 'Urutan rincian di C8 harus kronologis #1 (4752) sampai #4 (4771)');
     assert.ok(mOpen.includes('Rincian C8 (4 hitungan)') && mOpen.includes('Total: <b>66.336</b>'));
   });
 
@@ -7471,6 +7471,228 @@ async function main() {
     assert.ok(!a.includes('<img src=x') && a.includes('&lt;img src=x'), 'Nama operator berbahaya harus di-escape');
 
     assert.ok(!res.opHtml.includes('% Sesuai') && !res.opHtml.includes('Perlu Cek') && res.opHtml.includes('760') && res.opHtml.includes('6.447'), 'Beranda operator tetap ringkas tanpa metrik IRA/Perlu Cek');
+  });
+
+  await test('Reg-53 (Dasbor L2/L3 Mobile Polish): tag penuh tidak terpotong + salin, gudang tidak ganda, tanggal pendek, ringkas lokasi baru & sticky bar', () => {
+    const { ctx } = createAppSandbox();
+    const out = vm.runInContext(`
+      (() => {
+        appState.accounts = [
+          { id: 'w1', name: 'Sheet10', sheetName: 'Sheet10' },
+          { id: 'w2', name: 'Gudang Cadangan', sheetName: 'WH2' }
+        ];
+        _dash.warehouseKey = 'Sheet10';
+        const mkLoc = (kode, lokasi, extra) => Object.assign({
+          compositeKey: kode + '::' + lokasi,
+          lokasi,
+          locStatus: 'COUNTED_WITH_QTY',
+          displayQty: 500,
+          operators: ['nadila'],
+          lastCountedAt: '2026-12-17T14:56:00.000Z',
+          tags: ['A021', 'A022', 'A023', 'A024', 'A025', 'A026'],
+          batches: [{ batch: 'TW-2642', qty: 3600 }],
+          rakAdded: true,
+          hasBatchlessMaster: false,
+          hasUnsynced: false,
+          warehouses: ['Sheet10'],
+          warehouseLabel: 'Sheet10',
+          sheetName: 'Sheet10',
+          detailEntries: [],
+          countRecords: [{
+            tagNo: 'A021, A022, A023, A024, A025, A026',
+            batch: 'TW-2642',
+            op: 'nadila',
+            warehouseName: 'Sheet10',
+            ts: '2026-12-17T14:56:00.000Z',
+            method: 'Sesi Bersama',
+            qty: 3600
+          }]
+        }, extra || {});
+
+        const itemSingleWh = {
+          kode: 'MAT-01', nama: 'UV Filler IKEA', unit: 'kg', displayQty: 4700,
+          warehouseLabel: 'Sheet10', sheetName: 'Sheet10',
+          locations: [
+            mkLoc('MAT-01', 'E6', { tags: ['D80'], displayQty: 500, lastCountedAt: '2026-12-17T10:32:00.000Z', countRecords: [{ tagNo: 'D80', batch: 'TW-2647', op: 'Kendro', warehouseName: 'Sheet10', ts: '2026-12-17T10:32:00.000Z', method: 'Sesi Bersama', qty: 500 }] }),
+            mkLoc('MAT-01', 'E10', { displayQty: 3600 }),
+            mkLoc('MAT-01', 'E13', { tags: ['D142'], displayQty: 600, countRecords: [{ tagNo: 'D142', batch: 'TW-2647', op: 'Kendro', warehouseName: 'Sheet10', ts: '2026-12-17T14:35:00.000Z', method: 'Sesi Bersama', qty: 600 }] })
+          ]
+        };
+        _dash.expandedLocs.add('MAT-01::E10');
+        const singleHtml = renderLevel2Html(itemSingleWh, { warehouseName: 'Sheet10', warehouseKey: 'Sheet10', isBlind: false });
+
+        const multiWhLoc = mkLoc('MAT-02', 'B1', {
+          warehouses: ['Sheet10', 'Gudang Cadangan'],
+          warehouseLabel: 'Sheet10, Gudang Cadangan',
+          countRecords: [
+            { tagNo: '<img src=x>', batch: '', op: 'budi', warehouseName: 'Sheet10', ts: '2026-12-17T08:15:00.000Z', qty: 10 },
+            { tagNo: 'T1, T2', batch: '', op: 'siti', warehouseName: 'Gudang Cadangan', ts: '2026-12-18T09:20:00.000Z', qty: 20 }
+          ]
+        });
+        const multiHtml = renderLevel3Html(multiWhLoc, { unit: 'pcs', warehouseName: 'Sheet10, Gudang Cadangan', warehouseKey: 'Sheet10' });
+
+        const noBatchMultiTag = mkLoc('MAT-03', 'C2', {
+          countRecords: [{
+            tagNo: 'A001, A002, A003',
+            batch: '',
+            op: 'nadila',
+            warehouseName: 'Sheet10',
+            ts: '2026-12-17T14:56:00.000Z',
+            method: 'Sesi Bersama',
+            qty: 900
+          }]
+        });
+        const noBatchHtml = renderLevel3Html(noBatchMultiTag, { unit: 'kg', warehouseName: 'Sheet10', warehouseKey: 'Sheet10' });
+
+        return { singleHtml, multiHtml, noBatchHtml };
+      })()
+    `, ctx);
+
+    const s = out.singleHtml;
+    assert.ok(s.includes('dash-lvl3-table') && s.includes('<th class="is-batch">Batch</th>') && s.includes('<th class="is-tag">Tag STO</th>') && s.includes('<th class="is-qty">Qty</th>'), 'Level 3 harus tampil sebagai tabel terstruktur (Batch, Tag STO, Qty)');
+    assert.ok(s.includes('dash-lvl3-tags-val') && s.includes('A021, A022, A023, A024, A025, A026'), 'Semua 6 tag harus tampil utuh di kolom Tag STO');
+    assert.ok(s.includes('6 tag gabungan') && s.includes('Total gabungan — rincian qty per tag tidak tersimpan'), 'Catatan gabungan lama harus menampilkan keterangan transparan');
+    assert.ok(s.includes('data-kind="copyTags"') && s.includes('>Salin<'), 'Catatan multi-tag harus memiliki tombol Salin');
+    const l3Start = s.indexOf('class="dash-lvl3-list"');
+    const l3Chunk = s.slice(l3Start, s.indexOf('class="dash-lvl2-loc', l3Start));
+    const l3HeadEnd = l3Chunk.indexOf('class="dash-lvl3-rec"');
+    const l3RecChunk = l3HeadEnd >= 0 ? l3Chunk.slice(l3HeadEnd) : '';
+    assert.strictEqual((l3Chunk.match(/class="wh-origin-pfx">Gudang: <\/span><span class="wh-origin-txt">Sheet10<\/span>/g) || []).length, 1, 'Badge visual Gudang: Sheet10 hanya tampil 1x di header Level 3');
+    assert.ok(!l3RecChunk.includes('Gudang:'), 'Baris catatan Level 3 gudang tunggal tidak boleh mengulang teks Gudang: Sheet10');
+    assert.ok(s.includes('17 Des 14.56') && s.includes('17 Des 10.32'), 'Waktu di Level 2 & 3 harus menyertakan tanggal pendek');
+    assert.ok(s.includes('Semua di luar master') && !s.includes('Lokasi baru'), 'Jika semua >=2 lokasi rakAdded, ringkas 1x di header tanpa banjir label Lokasi baru');
+    assert.ok(s.includes('dash-lvl2-sticky-bar') && s.includes('MAT-01') && s.includes('4.700'), 'Sticky bar item harus aktif untuk item dengan >=3 rak');
+
+    assert.ok(out.multiHtml.includes('Gudang: Sheet10') && out.multiHtml.includes('Gudang: Gudang Cadangan'), 'Lokasi campuran multi-gudang tetap wajib menampilkan gudang asal tiap catatan');
+    assert.ok(!out.multiHtml.includes('<img src=x>') && out.multiHtml.includes('&lt;img src=x&gt;'), 'Tag berbahaya harus di-escape');
+    assert.strictEqual((out.noBatchHtml.match(/nadila/g) || []).length, 1, 'Catatan multi-tag tanpa batch tidak boleh mengulang nama operator 2x');
+
+    const cssSrc = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+    assert.ok(cssSrc.includes('.dash-lvl1-mcard.is-open{overflow:visible}'), 'Kartu Level 1 terbuka harus overflow:visible agar sticky bar berfungsi');
+    assert.ok(cssSrc.includes('.dash-lvl3-tags-val') && cssSrc.includes('white-space:normal;overflow-wrap:anywhere'), 'Sel Tag STO Level 3 harus wrap penuh tanpa ellipsis');
+    assert.ok(cssSrc.includes('.dash-lvl1-mcard .dash-lvl2-row-btn .dash-chev') && cssSrc.includes('font-size:16px'), 'Ikon chevron Level 2 mobile harus diperbesar');
+
+    const smpSrc = fs.readFileSync(path.join(ROOT, 'js', 'features', 'sampling.js'), 'utf8');
+    assert.ok(smpSrc.includes('Terdeteksi ${parseTagTokens(tagRaw).length} Tag sekaligus') && smpSrc.includes('Tetap Gabung & Simpan'), 'Input multi-tag harus memberi peringatan & konfirmasi sebelum menyimpan');
+    assert.ok(smpSrc.includes('const existingNewMine = typeof shMyEntriesAt') && smpSrc.includes("shAddSplitMine({ code, name, spek, unit, supplier: '' }, batch, lokasi, qtyNum, 'Item baru', tagNo)"), 'Item Baru di Sesi Bersama harus dipisah jika sudah ada entri di lokasi yang sama');
+  });
+
+  await test('Reg-54 (Urutan Otomatis Lintas Barang per Lokasi): zero-input posisi #X/Y di Dasbor L3, Tag Spotlight & pencarian No Tag aktif', () => {
+    const { ctx, ensureEl } = createAppSandbox();
+    ensureEl('smp-tag-result', 'div');
+    const out = vm.runInContext(`
+      (() => {
+        appState.auth = { token: 'adm', username: 'admin', role: 'admin' };
+        appState.accounts = [{ id: 'a1', name: 'Gudang Utama', sheetName: 'WH1' }];
+        _dash.warehouseKey = 'WH1';
+
+        const flatRows = [
+          {
+            'Material Code': 'SKU-A', 'Material Name': 'Item A', 'Batch': 'B1', 'Lokasi': 'A30', 'Unit': 'kg',
+            stokSistem: 100, stokFisik: 100, tagNo: 'T101', countedBy: 'sto', countedAt: '2026-12-22T10:00:00.000Z',
+            sheetName: 'WH1', warehouseName: 'Gudang Utama',
+            operators: [{ op: 'sto', qty: 100, ts: '2026-12-22T10:00:00.000Z', tagNo: 'T101' }]
+          },
+          {
+            'Material Code': 'SKU-B', 'Material Name': 'Item B', 'Batch': 'B2', 'Lokasi': 'A30', 'Unit': 'kg',
+            stokSistem: 200, stokFisik: 200, tagNo: 'T102', countedBy: 'sto', countedAt: '2026-12-22T10:05:00.000Z',
+            sheetName: 'WH1', warehouseName: 'Gudang Utama',
+            operators: [{ op: 'sto', qty: 200, ts: '2026-12-22T10:05:00.000Z', tagNo: 'T102' }]
+          },
+          {
+            'Material Code': 'SKU-A', 'Material Name': 'Item A', 'Batch': 'B3', 'Lokasi': 'A30', 'Unit': 'kg',
+            stokSistem: 50, stokFisik: 50, tagNo: 'T103', countedBy: 'nadila', countedAt: '2026-12-22T10:10:00.000Z',
+            sheetName: 'WH1', warehouseName: 'Gudang Utama',
+            operators: [{ op: 'nadila', qty: 50, ts: '2026-12-22T10:10:00.000Z', tagNo: 'T103' }]
+          },
+          {
+            'Material Code': 'SKU-C', 'Material Name': 'Item C', 'Batch': 'B4', 'Lokasi': 'E6', 'Unit': 'pcs',
+            stokSistem: 10, stokFisik: 10, tagNo: 'T201', countedBy: 'sto', countedAt: '2026-12-22T10:15:00.000Z',
+            sheetName: 'WH1', warehouseName: 'Gudang Utama',
+            operators: [{ op: 'sto', qty: 10, ts: '2026-12-22T10:15:00.000Z', tagNo: 'T201' }]
+          }
+        ];
+
+        const modelRows = flatRows.map(r => ({
+          _rawRow: r,
+          kode: r['Material Code'],
+          nama: r['Material Name'],
+          unit: r['Unit'],
+          batch: r['Batch'],
+          lokasi: r['Lokasi'],
+          sheetName: 'WH1',
+          warehouseName: 'Gudang Utama',
+          sessionStatus: 'final',
+          sessionId: 'S-R54',
+          hasValue: true,
+          fisik: r.stokFisik,
+          sistem: r.stokSistem
+        }));
+        const opModel = dashBuildOperationalModel(modelRows, { blindContext: false, warehouseName: 'Gudang Utama', warehouseKey: 'WH1' });
+        const itemB = opModel.items.find(x => x.kode === 'SKU-B');
+        const itemC = opModel.items.find(x => x.kode === 'SKU-C');
+        const dashBHtml = renderLevel3Html(itemB.locations[0], { unit: 'kg', warehouseName: 'Gudang Utama', warehouseKey: 'WH1' });
+        const dashCHtml = renderLevel3Html(itemC.locations[0], { unit: 'pcs', warehouseName: 'Gudang Utama', warehouseKey: 'WH1' });
+
+        const spotItems = [
+          { kode: 'SKU-A', nama: 'Item A', batch: 'B1', lokasi: 'A30', lokasiKey: 'a30', unit: 'kg', sheetName: 'WH1', warehouseName: 'Gudang Utama', hasValue: true, fisik: 100, sistem: 100, tagNo: 'T101', countedAt: '2026-12-22T10:00:00.000Z', statusLabel: 'Sesuai', statusColor: 'green', opNames: ['sto'] },
+          { kode: 'SKU-B', nama: 'Item B', batch: 'B2', lokasi: 'A30', lokasiKey: 'a30', unit: 'kg', sheetName: 'WH1', warehouseName: 'Gudang Utama', hasValue: true, fisik: 200, sistem: 200, tagNo: 'T102', countedAt: '2026-12-22T10:05:00.000Z', statusLabel: 'Sesuai', statusColor: 'green', opNames: ['sto'] },
+          { kode: 'SKU-A', nama: 'Item A', batch: 'B3', lokasi: 'A30', lokasiKey: 'a30', unit: 'kg', sheetName: 'WH1', warehouseName: 'Gudang Utama', hasValue: true, fisik: 50, sistem: 50, tagNo: 'T103', countedAt: '2026-12-22T10:10:00.000Z', statusLabel: 'Sesuai', statusColor: 'green', opNames: ['nadila'] },
+          { kode: 'SKU-C', nama: 'Item C', batch: 'B4', lokasi: 'E6', lokasiKey: 'e6', unit: 'pcs', sheetName: 'WH1', warehouseName: 'Gudang Utama', hasValue: true, fisik: 10, sistem: 10, tagNo: 'T201', countedAt: '2026-12-22T10:15:00.000Z', statusLabel: 'Sesuai', statusColor: 'green', opNames: ['sto'] }
+        ];
+        const spotB = buildTagSpotlightHtml(spotItems, 'T102');
+        const spotC = buildTagSpotlightHtml(spotItems, 'T201');
+
+        appState.rows = flatRows.slice();
+        _tagQuery = 'T102';
+        refreshTagLookupUi(appState.rows);
+        const smpB = document.getElementById('smp-tag-result').innerHTML;
+        _tagQuery = 'T201';
+        refreshTagLookupUi(appState.rows);
+        const smpC = document.getElementById('smp-tag-result').innerHTML;
+
+        return { dashBHtml, dashCHtml, spotB, spotC, smpB, smpC };
+      })()
+    `, ctx);
+
+    assert.ok(out.dashBHtml.includes('Urutan #2/3 di A30'), 'Dasbor L3 SKU-B di A30 harus menampilkan urutan lintas barang #2/3');
+    assert.ok(!out.dashCHtml.includes('Urutan #'), 'Lokasi tunggal E6 tidak boleh diberi label urutan tambahan');
+    assert.ok(out.spotB.includes('Urutan #2 dari 3'), 'Tag Spotlight harus menampilkan Urutan #2 dari 3 untuk T102 di A30');
+    assert.ok(!out.spotC.includes('Urutan #'), 'Tag Spotlight lokasi tunggal E6 harus bersih tanpa Urutan #');
+    assert.ok(out.smpB.includes('Urutan #2 dari 3'), 'Pencarian No Tag sesi STO aktif harus menampilkan Urutan #2 dari 3 untuk T102');
+    assert.ok(out.smpC.includes('Urutan #') === false, 'Pencarian No Tag lokasi tunggal E6 harus bersih tanpa Urutan #');
+  });
+
+  await test('Reg-55 (Hierarki Visual Material Code): ukuran, kontras & urutan utama Material Code di seluruh layar', async () => {
+    const css = fs.readFileSync(path.join(ROOT, 'styles', 'app.css'), 'utf8');
+    const dashJs = fs.readFileSync(path.join(ROOT, 'js', 'features', 'dashboard.js'), 'utf8');
+    const rptJs = fs.readFileSync(path.join(ROOT, 'js', 'features', 'reports-upload.js'), 'utf8');
+    const smpJs = fs.readFileSync(path.join(ROOT, 'js', 'features', 'sampling.js'), 'utf8');
+    const mutJs = fs.readFileSync(path.join(ROOT, 'js', 'features', 'mutations.js'), 'utf8');
+
+    assert.match(css, /\.mcard-code\{[^}]*font-size:15px[^}]*font-weight:800[^}]*color:var\(--tx\)/, 'mcard-code harus 15px bold kontras tinggi');
+    assert.match(css, /\.dash-lvl1-mcard \.mcard-code\{[^}]*font-size:15\.5px[^}]*font-weight:800[^}]*color:var\(--tx\)/, 'Material Code kartu mobile Dasbor harus 15.5px bold');
+    assert.match(css, /\.dash-code-badge\{[^}]*color:var\(--tx\);font-size:14\.5px;font-weight:800/, 'dash-code-badge desktop Dasbor harus 14.5px bold var(--tx)');
+    assert.match(css, /\.sto-rpt-code\{[^}]*font-weight:800;font-size:14\.5px;color:var\(--tx\)/, 'sto-rpt-code harus 14.5px bold');
+    assert.match(css, /\.smp-tag-row-code\{[^}]*font-weight:800;font-size:15px;color:var\(--tx\)/, 'smp-tag-row-code harus 15px bold');
+    assert.match(css, /\.mut-search-code\{[^}]*font-size:14\.5px;font-weight:800;color:var\(--tx\)/, 'mut-search-code harus 14.5px bold tanpa kotak kecil');
+    assert.match(css, /\.data-table td\.code\{[^}]*font-weight:800;font-size:13\.5px;color:var\(--tx\)/, 'td.code pada tabel preview upload harus tegas');
+    assert.match(css, /\.dash-lvl2-sticky-code\{[^}]*font-size:13\.5px;font-weight:800;color:var\(--tx\)/, 'Sticky bar Level 2 harus menonjolkan Material Code');
+
+    assert.match(dashJs, /class="dash-lvl2-sticky-code"/, 'Sticky bar Level 2 harus memakai class dash-lvl2-sticky-code');
+    assert.match(dashJs, /class="dash-mcard-code-row"[\s\S]{0,120}class="mcard-code"/, 'Kartu mobile Dasbor harus menampilkan Material Code berdiri sendiri di baris utama');
+    assert.ok(!dashJs.includes('dash-unit-tag'), 'Satuan tidak boleh diletakkan di samping Material Code');
+
+    const rptIdxCode = rptJs.indexOf('<span class="smp-tag-row-code">${esc(it.kode');
+    const rptIdxTag = rptJs.indexOf('<span class="wk-tag-badge">🏷 ${esc(it.tagNo)}');
+    assert.ok(rptIdxCode > 0 && rptIdxTag > rptIdxCode, 'Tag Spotlight harus menempatkan Material Code sebelum badge Tag STO');
+
+    const smpIdxCode = smpJs.indexOf("<span class=\"smp-tag-row-code\">${esc(r['Material Code']");
+    const smpIdxTag = smpJs.indexOf('${tagsHtml}', smpIdxCode - 120);
+    assert.ok(smpIdxCode > 0 && smpIdxTag > smpIdxCode, 'Pencarian No Tag aktif harus menempatkan Material Code sebelum badge Tag STO');
+
+    assert.match(mutJs, /<span class="mcard-code">\$\{esc\(m\.code\)\}<\/span>[\s\S]{0,300}<div class="mut-log-name">/, 'Log mutasi harus memisahkan Material Code di atas nama barang');
+    assert.match(mutJs, /<div class="mcard-code" style="font-size:16px">\$\{esc\(code\)\}<\/div>/, 'Header Kartu Stok harus menampilkan Material Code paling atas dan besar');
   });
 
   console.log(`\nSummary: ${passed} passed, ${failed} failed`);
